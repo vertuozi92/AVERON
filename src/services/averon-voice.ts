@@ -64,6 +64,8 @@ export class AveronVoiceSession {
   onLocalSpeakingChange?: (speaking: boolean) => void;
   onInputLevelChange?: (level: number) => void;
   onScreenSharesChange?: (shares: VoiceScreenShare[]) => void;
+  onModeratedMute?: (muted: boolean) => void;
+  onKicked?: () => void;
   configureAudioDevices(inputDeviceId: string, outputDeviceId: string): void {
     this.inputDeviceId = inputDeviceId;
     this.outputDeviceId = outputDeviceId;
@@ -163,6 +165,15 @@ export class AveronVoiceSession {
   };
   private publishParticipants() { this.onParticipantsChange?.([...this.participants.values()]); }
   private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };
+  private onModeratedMute = (payload: { muted?: boolean }) => {
+    if (typeof payload?.muted !== 'boolean') return;
+    if (payload.muted) this.setMuted(true);
+    this.onModeratedMute?.(payload.muted);
+  };
+  private onKicked = () => {
+    this.onKicked?.();
+    void this.leave();
+  };
   private onNewProducer = (peer: VoicePeer) => {
     if (!this.device || !this.recvTransport || !this.channelId) {
       this.pendingProducers.push(peer);
@@ -182,6 +193,8 @@ export class AveronVoiceSession {
     socket.on('averon:voice:peer-left', this.onPeerLeft);
     socket.on('averon:voice:speaking', this.onPeerSpeaking);
     socket.on('averon:voice:producer-closed', this.onProducerClosed);
+    socket.on('averon:voice:moderated-mute', this.onModeratedMute);
+    socket.on('averon:voice:kicked', this.onKicked);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
         ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
@@ -395,6 +408,8 @@ export class AveronVoiceSession {
       socket.off('averon:voice:peer-left', this.onPeerLeft);
       socket.off('averon:voice:speaking', this.onPeerSpeaking);
       socket.off('averon:voice:producer-closed', this.onProducerClosed);
+      socket.off('averon:voice:moderated-mute', this.onModeratedMute);
+      socket.off('averon:voice:kicked', this.onKicked);
       if (this.localSpeaking) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: false });
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
