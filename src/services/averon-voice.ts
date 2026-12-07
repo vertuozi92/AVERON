@@ -112,7 +112,7 @@ export class AveronVoiceSession {
       });
       const audioTrack = this.stream.getAudioTracks()[0];
       if (!audioTrack) throw new Error('Микрофон не найден');
-      this.startSpeakingDetection(audioTrack);\n      await this.sendTransport.produce({ track: audioTrack });
+      this.startSpeakingDetection();\n      await this.sendTransport.produce({ track: audioTrack });
       for (const peer of [...(joined.peers ?? []), ...this.pendingProducers]) await this.consume(peer);
       this.pendingProducers = [];
     } catch (error) {
@@ -121,7 +121,7 @@ export class AveronVoiceSession {
     }
   }
 
-  private startSpeakingDetection(track: MediaStreamTrack): void {
+  private startSpeakingDetection(): void {
     const Context = window.AudioContext;
     if (!Context || !this.stream) return;
     try {
@@ -141,9 +141,9 @@ export class AveronVoiceSession {
         }
         const rms = Math.sqrt(sum / samples.length);
         const now = performance.now();
-        const nextSpeaking = rms > 0.035 || (this.localSpeaking && now - this.quietSince < 450);
-        if (rms <= 0.035 && this.localSpeaking && this.quietSince === 0) this.quietSince = now;
         if (rms > 0.035) this.quietSince = 0;
+        else if (this.localSpeaking && this.quietSince === 0) this.quietSince = now;
+        const nextSpeaking = rms > 0.035 || (this.localSpeaking && this.quietSince > 0 && now - this.quietSince < 450);
         if (nextSpeaking !== this.localSpeaking) {
           this.localSpeaking = nextSpeaking;
           this.onLocalSpeakingChange?.(nextSpeaking);
