@@ -70,6 +70,7 @@ export class AveronVoiceSession {
   };
   private publishParticipants() { this.onParticipantsChange?.([...this.participants.values()]); }
   private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };
+  private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };
   private onNewProducer = (peer: VoicePeer) => {
     if (!this.device || !this.recvTransport || !this.channelId) {
       this.pendingProducers.push(peer);
@@ -88,6 +89,7 @@ export class AveronVoiceSession {
     socket.on('averon:voice:peer-joined', this.onPeerJoined);
     socket.on('averon:voice:peer-left', this.onPeerLeft);
     socket.on('averon:voice:speaking', this.onPeerSpeaking);
+    socket.on('averon:voice:producer-closed', this.onProducerClosed);
     socket.on('averon:voice:producer-closed', this.onProducerClosed);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
@@ -192,7 +194,9 @@ export class AveronVoiceSession {
         this.audioElements.set(consumer.id, { element, userId: peer.userId });
         document.body.appendChild(element);
       } else {
-        element.className = 'averon-remote-video';
+        this.remoteScreens.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', stream });
+        this.videoConsumerUsers.set(consumer.id, peer.userId);
+        this.publishScreenShares();
       }
       await emitAck('averon:voice:consumer:resume', { channelId: this.channelId, consumerId: consumer.id });
       consumer.on('transportclose', () => this.removeMedia(consumer.id));
@@ -204,6 +208,12 @@ export class AveronVoiceSession {
   }
 
   private removeMedia(consumerId: string) {
+    const videoUserId = this.videoConsumerUsers.get(consumerId);
+    if (videoUserId) {
+      this.videoConsumerUsers.delete(consumerId);
+      this.remoteScreens.delete(videoUserId);
+      this.publishScreenShares();
+    }
     const entry = this.audioElements.get(consumerId);
     if (entry) {
       entry.element.pause();
@@ -221,12 +231,14 @@ export class AveronVoiceSession {
     const track = capture.getVideoTracks()[0];
     if (!track) { capture.getTracks().forEach((item) => item.stop()); throw new Error('Не удалось получить изображение экрана'); }
     this.screenStream = capture;
+    this.publishScreenShares();
     track.onended = () => { void this.stopScreenShare(); };
     try {
       this.screenProducer = await this.sendTransport.produce({ track, appData: { source: 'screen' } });
     } catch (error) {
       capture.getTracks().forEach((item) => item.stop());
       this.screenStream = null;
+      this.publishScreenShares();
       throw error;
     }
   }
@@ -236,6 +248,7 @@ export class AveronVoiceSession {
     this.screenProducer = null;
     this.screenStream?.getTracks().forEach((track) => track.stop());
     this.screenStream = null;
+    this.publishScreenShares();
   }
 
   setPeerVolume(userId: string, volume: number): void {
@@ -256,6 +269,7 @@ export class AveronVoiceSession {
       socket.off('averon:voice:peer-left', this.onPeerLeft);
       socket.off('averon:voice:speaking', this.onPeerSpeaking);
       socket.off('averon:voice:producer-closed', this.onProducerClosed);
+      socket.off('averon:voice:producer-closed', this.onProducerClosed);
       if (this.localSpeaking) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: false });
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
@@ -269,6 +283,7 @@ export class AveronVoiceSession {
     this.onLocalSpeakingChange?.(false);
     await this.stopScreenShare();
     this.remoteScreens.clear();
+    this.videoConsumerUsers.clear();
     this.publishScreenShares();
     this.sendTransport?.close();
     this.recvTransport?.close();
