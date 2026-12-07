@@ -13,7 +13,3 @@ ALTER TABLE account_security_events ADD CONSTRAINT account_security_events_event
   'email_changed','email_verification_sent','email_verified','session_revoked','sessions_revoked_all',
   'device_trusted','device_trust_revoked'
 ));
-INSERT INTO trusted_devices(user_id,session_id,label)
-SELECT user_id,id,COALESCE(NULLIF(left(user_agent,80),''),'Текущее устройство')
-FROM refresh_sessions WHERE revoked_at IS NULL AND expires_at>now()
-ON CONFLICT (session_id) DO NOTHING;
