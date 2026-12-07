@@ -1,0 +1,203 @@
+import { io, type Socket } from 'socket.io-client';
+
+import Env from '@/utils/env';
+
+type ApiError = { error?: string; message?: string; details?: unknown };
+type User = { id: string; username: string; email?: string; bio?: string; avatarUrl?: string | null; status: 'online' | 'away' | 'busy' | 'offline'; lastSeenAt?: string };
+type Message = {
+  id: string;
+  senderId: string;
+  recipientId?: string;
+  channelId?: string;
+  serverId?: string;
+  content: string;
+  createdAt: string;
+  editedAt?: string | null;
+  readAt?: string | null;
+  deleted?: boolean;
+};
+type Page<T> = { messages: T[]; hasMore: boolean };
+
+let accessToken: string | null = null;
+let realtime: Socket | null = null;
+
+function apiUrl(): string {
+  const value = Env.get().AVERON_API_URL.trim().replace(/\/+$/, '');
+  if (!value) throw new Error('AVERON_API_URL is not configured');
+  return value;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('Accept', 'application/json');
+  if (init.body) headers.set('Content-Type', 'application/json');
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+
+  const response = await fetch(`${apiUrl()}${path}`, { ...init, headers });
+  if (response.status === 204) return undefined as T;
+
+  const body = await response.json().catch(() => ({})) as T & ApiError;
+  if (!response.ok) {
+    const error = new Error(body.message || body.error || `AVERON API error: ${response.status}`);
+    Object.assign(error, { status: response.status, details: body.details });
+    throw error;
+  }
+  return body;
+}
+
+export const averon = {
+  setAccessToken(token: string | null): void {
+    accessToken = token;
+  },
+
+  async register(input: { username: string; email: string; password: string }) {
+    return await request<{ user: Pick<User, 'id' | 'username'>; accessToken: string; refreshToken: string; tokenType: string }>(
+      '/auth/register', { method: 'POST', body: JSON.stringify(input) }
+    );
+  },
+
+  async login(input: { email: string; password: string }) {
+    return await request<{ user: User; accessToken: string; refreshToken: string; tokenType: string }>(
+      '/auth/login', { method: 'POST', body: JSON.stringify(input) }
+    );
+  },
+
+  async refresh(refreshToken: string) {
+    return await request<{ user: User; accessToken: string; refreshToken: string; tokenType: string }>(
+      '/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }
+    );
+  },
+
+  async logout(refreshToken: string): Promise<void> {
+    await request<void>('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) });
+    accessToken = null;
+    this.disconnect();
+  },
+
+  async me() {
+    return (await request<{ user: User }>('/api/me')).user;
+  },
+
+  async updateProfile(update: { username?: string; bio?: string; avatarUrl?: string | null; status?: 'online' | 'away' | 'busy' }) {
+    return (await request<{ user: User }>('/api/me', { method: 'PATCH', body: JSON.stringify(update) })).user;
+  },
+
+  async searchUsers(q: string) {
+    return (await request<{ users: User[] }>(`/api/users/search?q=${encodeURIComponent(q)}`)).users;
+  },
+
+  async friends() {
+    return (await request<{ friends: User[] }>('/api/friends')).friends;
+  },
+
+  async friendRequests() {
+    return (await request<{ requests: Array<{ id: string; senderId: string; receiverId: string; senderUsername: string; createdAt: string }> }>('/api/friend-requests')).requests;
+  },
+
+  async sendFriendRequest(userId: string) {
+    return await request<{ request: { id: string; senderId: string; receiverId: string; createdAt: string } }>(
+      `/api/friend-requests/${encodeURIComponent(userId)}`, { method: 'POST' }
+    );
+  },
+
+  async acceptFriendRequest(requestId: string) {
+    return await request<{ accepted: boolean }>(`/api/friend-requests/${encodeURIComponent(requestId)}/accept`, { method: 'POST' });
+  },
+
+  async servers() {
+    return (await request<{ servers: Array<{ id: string; ownerId: string; name: string; description: string; visibility: string; role: string }> }>('/api/servers')).servers;
+  },
+
+  async discoverServers(q = '') {
+    return (await request<{ servers: Array<{ id: string; name: string; description: string; memberCount: number }> }>(`/api/servers/discover?q=${encodeURIComponent(q)}`)).servers;
+  },
+
+  async createServer(input: { name: string; description?: string; visibility?: 'public' | 'private' }) {
+    return (await request<{ server: { id: string; name: string; description: string; visibility: string } }>('/api/servers', {
+      method: 'POST', body: JSON.stringify(input)
+    })).server;
+  },
+
+  async channels(serverId: string) {
+    return (await request<{ channels: Array<{ id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number }> }>(
+      `/api/servers/${encodeURIComponent(serverId)}/channels`
+    )).channels;
+  },
+
+  async channelHistory(serverId: string, channelId: string, options: { limit?: number; before?: string } = {}): Promise<Page<Message>> {
+    const query = new URLSearchParams();
+    if (options.limit) query.set('limit', String(options.limit));
+    if (options.before) query.set('before', options.before);
+    return await request<Page<Message>>(
+      `/api/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/messages?${query}`
+    );
+  },
+
+  async directHistory(userId: string, options: { limit?: number; before?: string } = {}): Promise<Page<Message>> {
+    const query = new URLSearchParams();
+    if (options.limit) query.set('limit', String(options.limit));
+    if (options.before) query.set('before', options.before);
+    return await request<Page<Message>>(`/api/messages/${encodeURIComponent(userId)}?${query}`);
+  },
+
+  async sendDirectMessage(userId: string, content: string) {
+    return (await request<{ message: Message }>(`/api/messages/${encodeURIComponent(userId)}`, {
+      method: 'POST', body: JSON.stringify({ content })
+    })).message;
+  },
+
+  async editDirectMessage(messageId: string, content: string) {
+    return (await request<{ message: Message }>(`/api/messages/${encodeURIComponent(messageId)}`, {
+      method: 'PATCH', body: JSON.stringify({ content })
+    })).message;
+  },
+
+  async deleteDirectMessage(messageId: string) {
+    return await request<{ message: Message }>(`/api/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' });
+  },
+
+  connect(): Socket {
+    if (!accessToken) throw new Error('Sign in to AVERON before connecting realtime');
+    const endpoint = Env.get().AVERON_WS_URL.trim();
+    if (!endpoint) throw new Error('AVERON_WS_URL is not configured');
+    this.disconnect();
+    realtime = io(endpoint, {
+      transports: ['websocket'],
+      reconnection: true,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 20000,
+      timeout: 10000,
+      auth: { token: accessToken }
+    });
+    return realtime;
+  },
+
+  socket(): Socket | null {
+    return realtime;
+  },
+
+  joinChannel(serverId: string, channelId: string) {
+    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
+    realtime.emit('averon:channel:join', { serverId, channelId });
+  },
+
+  sendChannelMessage(serverId: string, channelId: string, content: string) {
+    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
+    realtime.emit('averon:message:send', { serverId, channelId, content });
+  },
+
+  sendRealtimeDirectMessage(recipientId: string, content: string) {
+    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
+    realtime.emit('averon:dm:send', { recipientId, content });
+  },
+
+  markDirectMessagesRead(senderId: string) {
+    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
+    realtime.emit('averon:dm:read', { senderId });
+  },
+
+  disconnect(): void {
+    realtime?.disconnect();
+    realtime = null;
+  }
+};
