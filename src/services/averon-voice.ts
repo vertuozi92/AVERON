@@ -189,7 +189,8 @@ export class AveronVoiceSession {
       if (element instanceof HTMLAudioElement) {
         element.controls = false;
         element.volume = this.peerVolumes.get(peer.userId) ?? 1;
-        this.audioElements.set(consumer.id, { element, userId: peer.userId });\n        document.body.appendChild(element);
+        this.audioElements.set(consumer.id, { element, userId: peer.userId });
+        document.body.appendChild(element);
       } else {
         element.className = 'averon-remote-video';
       }
