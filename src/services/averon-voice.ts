@@ -40,6 +40,9 @@ export class AveronVoiceSession {
   private microphoneProducer: MediasoupTypes.Producer | null = null;
   private inputDeviceId = '';
   private outputDeviceId = '';
+  private noiseSuppression = true;
+  private autoGainControl = true;
+  private vadThreshold = 0.035;
   private screenStream: MediaStream | null = null;
   private screenProducer: MediasoupTypes.Producer | null = null;
   private screenAudioProducer: MediasoupTypes.Producer | null = null;
@@ -65,6 +68,42 @@ export class AveronVoiceSession {
     this.outputDeviceId = outputDeviceId;
     for (const { element } of this.audioElements.values()) void this.applyOutputDevice(element);
   }
+  configureAudioProcessing(options: { noiseSuppression: boolean; autoGainControl: boolean; vadThreshold: number }): void {
+    this.noiseSuppression = options.noiseSuppression;
+    this.autoGainControl = options.autoGainControl;
+    this.vadThreshold = Math.max(0.005, Math.min(0.12, options.vadThreshold));
+  }
+  async setAudioProcessing(options: { noiseSuppression: boolean; autoGainControl: boolean }): Promise<void> {
+    if (!this.channelId || !this.sendTransport || !this.microphoneProducer) {
+      this.noiseSuppression = options.noiseSuppression;
+      this.autoGainControl = options.autoGainControl;
+      return;
+    }
+    const nextStream = await navigator.mediaDevices.getUserMedia({ audio: {
+      ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
+      echoCancellation: true,
+      noiseSuppression: options.noiseSuppression,
+      autoGainControl: options.autoGainControl
+    }, video: false });
+    const nextTrack = nextStream.getAudioTracks()[0];
+    if (!nextTrack) { nextStream.getTracks().forEach((track) => track.stop()); throw new Error('Микрофон не предоставил аудиопоток'); }
+    try {
+      await this.microphoneProducer.replaceTrack({ track: nextTrack });
+      const previous = this.stream;
+      this.stream = nextStream;
+      this.noiseSuppression = options.noiseSuppression;
+      this.autoGainControl = options.autoGainControl;
+      previous?.getTracks().forEach((track) => track.stop());
+      this.stopSpeakingDetection();
+      this.startSpeakingDetection();
+    } catch (error) {
+      nextStream.getTracks().forEach((track) => track.stop());
+      throw error;
+    }
+  }
+  setVadThreshold(value: number): void {
+    this.vadThreshold = Math.max(0.005, Math.min(0.12, value));
+  }
   private async applyOutputDevice(element: HTMLAudioElement): Promise<void> {
     if (!this.outputDeviceId) return;
     const media = element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> };
@@ -77,7 +116,7 @@ export class AveronVoiceSession {
     }
     const nextStream = await navigator.mediaDevices.getUserMedia({ audio: {
       ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true
+      echoCancellation: true, noiseSuppression: this.noiseSuppression, autoGainControl: this.autoGainControl
     }, video: false });
     const nextTrack = nextStream.getAudioTracks()[0];
     if (!nextTrack) { nextStream.getTracks().forEach((track) => track.stop()); throw new Error('Выбранный микрофон не предоставил аудиопоток'); }
@@ -145,7 +184,7 @@ export class AveronVoiceSession {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
         ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
-        echoCancellation: true, noiseSuppression: true, autoGainControl: true
+        echoCancellation: true, noiseSuppression: this.noiseSuppression, autoGainControl: this.autoGainControl
       }, video: false });
       const joined = await emitAck<VoiceAck>('averon:voice:join', { serverId, channelId });
       if (!joined.routerRtpCapabilities) throw new Error('Сервер не передал RTP-возможности');
@@ -215,9 +254,9 @@ export class AveronVoiceSession {
         const rms = Math.sqrt(sum / samples.length);
         this.onInputLevelChange?.(Math.min(1, rms * 4));
         const now = performance.now();
-        if (rms > 0.035) this.quietSince = 0;
+        if (rms > this.vadThreshold) this.quietSince = 0;
         else if (this.localSpeaking && this.quietSince === 0) this.quietSince = now;
-        const nextSpeaking = rms > 0.035 || (this.localSpeaking && this.quietSince > 0 && now - this.quietSince < 450);
+        const nextSpeaking = rms > this.vadThreshold || (this.localSpeaking && this.quietSince > 0 && now - this.quietSince < 450);
         if (nextSpeaking !== this.localSpeaking) {
           this.localSpeaking = nextSpeaking;
           this.onLocalSpeakingChange?.(nextSpeaking);
