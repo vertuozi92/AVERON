@@ -1,11 +1,17 @@
 import type { Server as HttpServer } from 'node:http';
-import { Server } from 'socket.io';
+import { Server, type Socket } from 'socket.io';
 import { jwtVerify } from 'jose';
+import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './db.js';
 
 type AuthenticatedUser = { id: string; email: string };
 type SocketData = { user: AuthenticatedUser };
+type Ack = (result: { ok: boolean; error?: string; message?: unknown; seq?: number; t?: number }) => void;
+
+const channelJoinSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid()});
+const channelMessageSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().min(1).max(4000)});
+const directMessageSchema=z.object({recipientId:z.string().uuid(),content:z.string().trim().min(1).max(4000)});
 
 export function attachRealtime(httpServer: HttpServer) {
   const io = new Server(httpServer, {
@@ -29,20 +35,15 @@ export function attachRealtime(httpServer: HttpServer) {
           ? socket.handshake.query.token
           : '';
       if (!token) return next(new Error('unauthorized'));
-
       const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
       if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return next(new Error('unauthorized'));
-
       const user = await db.query<{ id: string; email: string }>(
         'SELECT id, email FROM users WHERE id = $1 LIMIT 1', [payload.sub]
       );
       if (!user.rows[0]) return next(new Error('unauthorized'));
-
       (socket.data as SocketData).user = { id: user.rows[0].id, email: user.rows[0].email };
       next();
-    } catch {
-      next(new Error('unauthorized'));
-    }
+    } catch { next(new Error('unauthorized')); }
   });
 
   io.on('connection', async (socket) => {
@@ -57,21 +58,83 @@ export function attachRealtime(httpServer: HttpServer) {
       broadcastPresence(user.id, true);
     }
 
-    socket.emit('averon:ready', {
-      userId: user.id,
-      serverTime: new Date().toISOString()
-    });
+    socket.emit('averon:ready', { userId: user.id, serverTime: new Date().toISOString() });
 
     socket.on('heartbeat', (payload: { seq?: number } | undefined, ack?: (result: { seq: number; t: number }) => void) => {
-      if (typeof ack === 'function') ack({
-        seq: Number.isInteger(payload?.seq) ? Number(payload?.seq) : 0,
-        t: Date.now()
-      });
+      if (typeof ack === 'function') ack({ seq: Number.isInteger(payload?.seq) ? Number(payload?.seq) : 0, t: Date.now() });
     });
-
-    socket.on('disconnectUser', () => socket.disconnect(true));
     socket.on('averon:ping', (ack?: (result: { ok: true; time: number }) => void) => {
       if (typeof ack === 'function') ack({ ok: true, time: Date.now() });
+    });
+    socket.on('disconnectUser', () => socket.disconnect(true));
+
+    socket.on('averon:channel:join', async (payload: unknown, ack?: Ack) => {
+      const parsed=channelJoinSchema.safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      try{
+        const membership=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
+        const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
+        if(!channel.rowCount){ack?.({ok:false,error:'text_channel_not_found'});return;}
+        const room=`channel:${parsed.data.channelId}`;
+        await socket.join(room);
+        ack?.({ok:true});
+      }catch{ack?.({ok:false,error:'internal_error'});}
+    });
+
+    socket.on('averon:channel:leave', async (payload: unknown, ack?: Ack) => {
+      const parsed=channelJoinSchema.safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      await socket.leave(`channel:${parsed.data.channelId}`);
+      ack?.({ok:true});
+    });
+
+    socket.on('averon:message:send', async (payload: unknown, ack?: Ack) => {
+      const parsed=channelMessageSchema.safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      try{
+        const membership=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
+        const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
+        if(!channel.rowCount){ack?.({ok:false,error:'text_channel_not_found'});return;}
+        const inserted=await db.query(
+          `INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4)
+           RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
+          [parsed.data.channelId,parsed.data.serverId,user.id,parsed.data.content]);
+        const message=inserted.rows[0];
+        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message});
+        ack?.({ok:true,message});
+      }catch{ack?.({ok:false,error:'internal_error'});}
+    });
+
+    socket.on('averon:dm:send', async (payload: unknown, ack?: Ack) => {
+      const parsed=directMessageSchema.safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      try{
+        const friendship=await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2',[user.id,parsed.data.recipientId]);
+        if(!friendship.rowCount){ack?.({ok:false,error:'friendship_required'});return;}
+        const inserted=await db.query(
+          `INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3)
+           RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,created_at AS "createdAt",read_at AS "readAt"`,
+          [user.id,parsed.data.recipientId,parsed.data.content]);
+        const message=inserted.rows[0];
+        io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message});
+        ack?.({ok:true,message});
+      }catch{ack?.({ok:false,error:'internal_error'});}
+    });
+
+    socket.on('averon:dm:read', async (payload: unknown, ack?: Ack) => {
+      const parsed=z.object({senderId:z.string().uuid()}).safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      try{
+        const friendship=await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2',[user.id,parsed.data.senderId]);
+        if(!friendship.rowCount){ack?.({ok:false,error:'friendship_required'});return;}
+        const result=await db.query(
+          `UPDATE direct_messages SET read_at=now() WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NULL
+           RETURNING id,read_at AS "readAt"`,[parsed.data.senderId,user.id]);
+        io.to(`user:${parsed.data.senderId}`).emit('averon:dm:read',{readerId:user.id,messageIds:result.rows.map(row=>row.id),readAt:result.rows[0]?.readAt??null});
+        ack?.({ok:true,message:{count:result.rowCount}});
+      }catch{ack?.({ok:false,error:'internal_error'});}
     });
 
     socket.on('disconnect', async () => {
@@ -80,11 +143,8 @@ export function attachRealtime(httpServer: HttpServer) {
         onlineCounts.delete(user.id);
         await db.query("UPDATE users SET last_seen_at = now() WHERE id = $1", [user.id]);
         broadcastPresence(user.id, false);
-      } else {
-        onlineCounts.set(user.id, current - 1);
-      }
+      } else onlineCounts.set(user.id, current - 1);
     });
   });
-
   return io;
 }
