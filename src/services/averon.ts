@@ -58,9 +58,31 @@ export const averon = {
   },
 
   async login(input: { email: string; password: string }) {
-    return await request<{ user: User; accessToken: string; refreshToken: string; tokenType: string }>(
+    return await request<{ user?: User; accessToken?: string; refreshToken?: string; tokenType?: string; requiresTwoFactor?: boolean; challengeToken?: string }>(
       '/auth/login', { method: 'POST', body: JSON.stringify(input) }
     );
+  },
+
+  async verifyTwoFactorLogin(challengeToken: string, code: string) {
+    return await request<{ user: User; accessToken: string; refreshToken: string; tokenType: string }>(
+      '/auth/2fa/verify-login', { method: 'POST', body: JSON.stringify({ challengeToken, code }) }
+    );
+  },
+
+  async twoFactorStatus() {
+    return await request<{ enabled: boolean }>('/auth/2fa/status');
+  },
+
+  async setupTwoFactor() {
+    return await request<{ secret: string; otpauthUri: string }>('/auth/2fa/setup', { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  async enableTwoFactor(code: string) {
+    return await request<{ enabled: boolean; recoveryCodes: string[] }>('/auth/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+  },
+
+  async disableTwoFactor(password: string, code: string) {
+    return await request<{ disabled: boolean }>('/auth/2fa/disable', { method: 'POST', body: JSON.stringify({ password, code }) });
   },
 
   async refresh(refreshToken: string) {
