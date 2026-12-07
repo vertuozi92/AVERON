@@ -12,8 +12,20 @@ export type AveronSessionUser = {
 };
 
 export const averonSession = {
-  async signIn(email: string, password: string): Promise<AveronSessionUser> {
+  async signIn(email: string, password: string): Promise<AveronSessionUser | { requiresTwoFactor: true; challengeToken: string }> {
     const session = await averon.login({ email: email.trim(), password });
+    if (session.requiresTwoFactor && session.challengeToken) {
+      return { requiresTwoFactor: true, challengeToken: session.challengeToken };
+    }
+    if (!session.accessToken || !session.refreshToken || !session.user) throw new Error('Сервер вернул неполный ответ авторизации.');
+    averon.setAccessToken(session.accessToken);
+    await modules.default.saveAveronRefreshToken(session.refreshToken);
+    averon.connect();
+    return session.user;
+  },
+
+  async completeTwoFactorSignIn(challengeToken: string, code: string): Promise<AveronSessionUser> {
+    const session = await averon.verifyTwoFactorLogin(challengeToken, code.trim());
     averon.setAccessToken(session.accessToken);
     await modules.default.saveAveronRefreshToken(session.refreshToken);
     averon.connect();
