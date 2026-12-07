@@ -115,8 +115,8 @@ export const averon = {
     return await request<{ accepted: boolean }>('/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email }) });
   },
 
-  async resetPassword(token: string, password: string) {
-    return await request<{ reset: boolean }>('/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password }) });
+  async resetPassword(token: string, password: string, code?: string) {
+    return await request<{ reset: boolean }>('/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password, code }) });
   },
 
   async refresh(refreshToken: string) {
@@ -153,6 +153,10 @@ export const averon = {
 
   async revokeAllSessions(password: string, code?: string) {
     return await request<{ revoked: number; currentSessionRevoked: boolean }>('/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify({ password, code }) });
+  },
+
+  async activateSecurityHold(password: string, code?: string, reason: 'suspicious_login'|'device_lost'|'account_compromised' = 'suspicious_login') {
+    return await request<{ activated: boolean; revoked: number; currentSessionRevoked: boolean }>('/auth/security-hold/activate', { method: 'POST', body: JSON.stringify({ password, code, reason }) });
   },
 
   async revokeOtherSessions() {
