@@ -8,6 +8,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerProfileRoutes } from './routes/profile.js';
 import { registerSocialRoutes } from './routes/social.js';
 import { registerCommunityRoutes } from './routes/communities.js';
+import { registerGovernanceRoutes } from './routes/governance.js';
 import { attachRealtime } from './realtime.js';
 
 const app = Fastify({
@@ -30,6 +31,7 @@ await app.register(registerAuthRoutes, { prefix: '/auth' });
 await app.register(registerProfileRoutes, { prefix: '/api' });
 await app.register(registerSocialRoutes, { prefix: '/api' });
 await app.register(registerCommunityRoutes, { prefix: '/api' });
+await app.register(registerGovernanceRoutes, { prefix: '/api' });
 
 app.get('/health', async () => ({
   service: 'AVERON API',
