@@ -19,6 +19,8 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
   const comboRef = useRef<HTMLDivElement>(null);
   const [account, setAccount] = useState<string>('');
   const [password, setPassword] = useState<string>('');
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<string>('');
+  const [twoFactorCode, setTwoFactorCode] = useState<string>('');
   const [rememberAccount, setRememberAccount] = useState<boolean>(false);
   const [isAutoLoginEnabled, setIsAutoLoginEnabled] = useState<boolean>(false);
   const [accounts, setAccounts] = useState<Record<string, { isAutoLoginEnabled: boolean; rememberAccount: boolean; password: string }>>({});
@@ -63,11 +65,21 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
-    if (!account || !password) return;
+    if (twoFactorChallenge ? !twoFactorCode.trim() : (!account || !password)) return;
     setIsLoading(true);
 
     try {
-      await averonSession.signIn(account, password);
+      if (twoFactorChallenge) {
+        await averonSession.completeTwoFactorSignIn(twoFactorChallenge, twoFactorCode);
+      } else {
+        const result = await averonSession.signIn(account, password);
+        if ('requiresTwoFactor' in result && result.requiresTwoFactor) {
+          setTwoFactorChallenge(result.challengeToken);
+          setTwoFactorCode('');
+          setIsLoading(false);
+          return;
+        }
+      }
       localStorage.setItem('login-account', account);
       window.location.href = '/averon';
     } catch (error) {
@@ -124,6 +136,13 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
             </>
           ) : (
             <>
+              {twoFactorChallenge ? (
+                <div className="flex flex-col w-full max-w-[400px] gap-3">
+                  <div className="text-sm text-text-color-secondary">Двухфакторная защита включена. Введи код из приложения-аутентификатора или резервный код.</div>
+                  <input autoFocus inputMode="numeric" autoComplete="one-time-code" value={twoFactorCode} onChange={(e) => setTwoFactorCode(e.target.value)} placeholder="Код подтверждения или резервный код" className="h-[38px] rounded border border-border bg-background px-3 text-center tracking-[0.12em]" />
+                  <button type="button" onClick={() => { setTwoFactorChallenge(''); setTwoFactorCode(''); setPassword(''); }} className="text-xs text-text-color-quaternary hover:text-text-color-secondary">Назад ко входу</button>
+                </div>
+              ) : <>
               <div className="flex flex-col w-full max-w-[400px]">
                 <div className="block w-auto mb-[5px] text-text-color-secondary text-left">{t('email')}</div>
                 <div className="group relative flex border border-border shadow-[inset_1px_1px_3px_#0000001f] hover:border-border-secondary" ref={comboRef}>
@@ -205,13 +224,14 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
                   {t('auto-login')}
                 </div>
               </div>
+              </>}
               <button
                 className="w-[200px] h-[42px] mt-[10px] text-white cursor-pointer bg-[#1680ce] rounded-[4px] hover:bg-[#419ddd] active:bg-[#1680ce] disabled:cursor-not-allowed disabled:bg-[#1680ce] disabled:opacity-60"
                 onClick={handleSubmit}
                 tabIndex={-1}
-                disabled={!account || !password}
+                disabled={twoFactorChallenge ? !twoFactorCode.trim() : (!account || !password)}
               >
-                {t('login')}
+                {twoFactorChallenge ? 'Подтвердить код' : t('login')}
               </button>
             </>
           )}
