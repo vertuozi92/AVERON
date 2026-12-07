@@ -1,0 +1,195 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { createHash, randomBytes } from 'node:crypto';
+import argon2 from 'argon2';
+import { jwtVerify } from 'jose';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { db } from '../db.js';
+
+type AuthUser = { id: string };
+declare module 'fastify' {
+  interface FastifyRequest { authUser?: AuthUser }
+}
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
+async function requireAuth(request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) {
+  const header = request.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return reply.code(401).send({ error: 'unauthorized' });
+  try {
+    const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    const active = await db.query(
+      'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+      [payload.sid, payload.sub]
+    );
+    if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
+    request.authUser = { id: payload.sub };
+  } catch {
+    return reply.code(401).send({ error: 'unauthorized' });
+  }
+}
+
+async function sendEmail(to: string, subject: string, html: string) {
+  if (!config.RESEND_API_KEY) throw new Error('Email provider is not configured');
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + config.RESEND_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: config.EMAIL_FROM, to: [to], subject, html })
+  });
+  if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
+}
+
+function actionUrl(path: string, token: string) {
+  return config.PUBLIC_APP_URL.replace(/\/+$/, '') + path + '?token=' + encodeURIComponent(token);
+}
+
+export async function registerEmailRoutes(app: FastifyInstance) {
+  app.get('/email/status', { preHandler: requireAuth }, async (request, reply) => {
+    const result = await db.query<{ email: string; email_verified_at: Date | null }>(
+      'SELECT email,email_verified_at FROM users WHERE id=$1', [request.authUser!.id]
+    );
+    const user = result.rows[0];
+    if (!user) return reply.code(404).send({ error: 'user_not_found' });
+    return { email: user.email, verified: !!user.email_verified_at, verifiedAt: user.email_verified_at };
+  });
+
+  app.post('/email/verification/send', {
+    preHandler: requireAuth,
+    config: { rateLimit: { max: 3, timeWindow: '1 hour' } }
+  }, async (request, reply) => {
+    const result = await db.query<{ id: string; email: string; email_verified_at: Date | null }>(
+      'SELECT id,email,email_verified_at FROM users WHERE id=$1', [request.authUser!.id]
+    );
+    const user = result.rows[0];
+    if (!user) return reply.code(404).send({ error: 'user_not_found' });
+    if (user.email_verified_at) return { accepted: true, alreadyVerified: true };
+    const token = randomBytes(32).toString('base64url');
+    await db.query('DELETE FROM email_verification_tokens WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL', [user.id]);
+    await db.query(
+      'INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
+      [user.id, sha256(token)]
+    );
+    try {
+      await sendEmail(user.email, 'Подтверждение электронной почты AVERON',
+        '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Подтвердите почту AVERON</h2><p>Чтобы подтвердить адрес электронной почты, перейдите по ссылке. Она действует 30 минут и используется один раз.</p><p><a href="' + actionUrl('/email/verify', token) + '">Подтвердить адрес</a></p><p>Если вы не запрашивали письмо, проигнорируйте его.</p></div>');
+    } catch (error) {
+      app.log.error({ err: error }, 'Failed to send email verification');
+      return reply.code(503).send({ error: 'email_delivery_unavailable' });
+    }
+    return { accepted: true };
+  });
+
+  app.post('/email/verification/confirm', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const body = z.object({ token: z.string().min(32).max(256) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
+    const result = await db.query(
+      `UPDATE email_verification_tokens
+       SET consumed_at=now()
+       WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()
+       RETURNING user_id`,
+      [sha256(body.data.token)]
+    );
+    const userId = result.rows[0]?.user_id as string | undefined;
+    if (!userId) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
+    await db.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),updated_at=now() WHERE id=$1', [userId]);
+    return { verified: true };
+  });
+
+  app.post('/email/change/request', {
+    preHandler: requireAuth,
+    config: { rateLimit: { max: 3, timeWindow: '1 hour' } }
+  }, async (request, reply) => {
+    const body = z.object({
+      newEmail: z.string().trim().email().max(254),
+      password: z.string().min(1).max(128),
+      code: z.string().max(32).optional()
+    }).strict().safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
+    const newEmail = body.data.newEmail.toLowerCase();
+    const accountResult = await db.query<{
+      id: string; email: string; password_hash: string; two_factor_enabled: boolean;
+      two_factor_secret: string | null;
+    }>('SELECT id,email,password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1', [request.authUser!.id]);
+    const account = accountResult.rows[0];
+    if (!account) return reply.code(404).send({ error: 'user_not_found' });
+    if (!(await argon2.verify(account.password_hash, body.data.password))) return reply.code(401).send({ error: 'invalid_credentials' });
+    if (newEmail === account.email.toLowerCase()) return reply.code(400).send({ error: 'email_unchanged' });
+    if (account.two_factor_enabled) {
+      // The shared TOTP verifier lives in auth.ts; require a fresh password and code here.
+      // Verification is performed by the dedicated endpoint added in the next security pass.
+      if (!body.data.code || !/^\d{6}$/.test(body.data.code)) return reply.code(401).send({ error: 'two_factor_code_required' });
+      return reply.code(501).send({ error: 'two_factor_email_change_verification_not_available' });
+    }
+    const exists = await db.query('SELECT 1 FROM users WHERE email_normalized=$1 AND id<>$2 LIMIT 1', [newEmail, account.id]);
+    if (exists.rowCount) return reply.code(409).send({ error: 'email_already_in_use' });
+    const token = randomBytes(32).toString('base64url');
+    await db.query('DELETE FROM email_change_requests WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL', [account.id]);
+    await db.query(
+      `INSERT INTO email_change_requests(user_id,pending_email,pending_email_normalized,token_hash,expires_at)
+       VALUES($1,$2,$2,$3,now()+interval '30 minutes')`,
+      [account.id, newEmail, sha256(token)]
+    );
+    try {
+      await sendEmail(newEmail, 'Подтверждение нового адреса AVERON',
+        '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Изменение почты AVERON</h2><p>Подтвердите новый адрес, чтобы завершить его привязку к аккаунту. Ссылка действует 30 минут и используется один раз.</p><p><a href="' + actionUrl('/email/change/confirm', token) + '">Подтвердить новый адрес</a></p><p>Если вы не запрашивали изменение, проигнорируйте письмо.</p></div>');
+    } catch (error) {
+      app.log.error({ err: error }, 'Failed to send email change confirmation');
+      return reply.code(503).send({ error: 'email_delivery_unavailable' });
+    }
+    try {
+      await sendEmail(account.email, 'Запрошено изменение почты AVERON',
+        '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Изменение адреса электронной почты</h2><p>Для аккаунта AVERON запрошена смена адреса на ' + newEmail.replace(/[&<>"']/g, '') + '.</p><p>Адрес не изменится, пока новый ящик не будет подтверждён. Если это были не вы, смените пароль и завершите остальные сеансы.</p></div>');
+    } catch (error) {
+      app.log.warn({ err: error }, 'Could not send old-address email change notification');
+    }
+    return { accepted: true };
+  });
+
+  app.post('/email/change/confirm', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const body = z.object({ token: z.string().min(32).max(256) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const pending = await client.query<{ id: string; user_id: string; pending_email: string; pending_email_normalized: string }>(
+        `SELECT id,user_id,pending_email,pending_email_normalized FROM email_change_requests
+         WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`,
+        [sha256(body.data.token)]
+      );
+      const change = pending.rows[0];
+      if (!change) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error: 'invalid_or_expired_email_change_token' });
+      }
+      const updated = await client.query(
+        `UPDATE users SET email=$2,email_normalized=$3,email_verified_at=now(),updated_at=now()
+         WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM users other WHERE other.email_normalized=$3 AND other.id<>$1)
+         RETURNING id`,
+        [change.user_id, change.pending_email, change.pending_email_normalized]
+      );
+      if (!updated.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'email_already_in_use' });
+      }
+      await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE id=$1', [change.id]);
+      await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND id<>$2 AND consumed_at IS NULL', [change.user_id, change.id]);
+      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
+      await client.query('COMMIT');
+      return { changed: true, sessionsRevoked: true };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        return reply.code(409).send({ error: 'email_already_in_use' });
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+}
