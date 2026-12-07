@@ -121,7 +121,7 @@ export function attachVoice(io: Server) {
             producerId: producer.id, userId: item.userId, username: item.username, kind: producer.kind
           })));
         ack?.({ ok: true, routerRtpCapabilities: room.router.rtpCapabilities, peers: existingProducers });
-        io.to(`voice:${parsed.data.channelId}`).emit('averon:voice:peer-joined', {
+        socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:peer-joined', {
           userId, username, socketId: socket.id, count: room.peers.size
         });
       } catch {
@@ -241,6 +241,17 @@ export function attachVoice(io: Server) {
       if (!consumer) { ack?.({ ok: false, error: 'consumer_not_found' }); return; }
       try { await consumer.resume(); ack?.({ ok: true }); }
       catch { ack?.({ ok: false, error: 'consumer_resume_failed' }); }
+    });
+
+    socket.on('averon:voice:speaking', (payload: unknown) => {
+      const parsed = z.object({ channelId: z.string().uuid(), speaking: z.boolean() }).safeParse(payload);
+      if (!parsed.success) return;
+      const room = rooms.get(parsed.data.channelId);
+      const peer = room && findPeer(room, socket);
+      if (!peer) return;
+      socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:speaking', {
+        userId, speaking: parsed.data.speaking
+      });
     });
 
     socket.on('averon:voice:leave', async (payload: unknown, ack?: Ack) => {
