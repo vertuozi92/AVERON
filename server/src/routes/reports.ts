@@ -74,7 +74,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
       `SELECT r.id,r.reporter_id AS "reporterId",reporter.username AS "reporterUsername",
               r.target_user_id AS "targetUserId",target.username AS "targetUsername",
               r.channel_id AS "channelId",r.community_message_id AS "communityMessageId",
-              CASE WHEN cm.deleted_at IS NULL THEN cm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
+              CASE WHEN r.community_message_id IS NULL THEN NULL WHEN cm.deleted_at IS NULL THEN cm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
               r.category,r.description,r.status,r.reviewed_by AS "reviewedBy",
               r.reviewed_at AS "reviewedAt",r.resolution_note AS "resolutionNote",r.created_at AS "createdAt"
        FROM user_reports r JOIN users reporter ON reporter.id=r.reporter_id
@@ -128,7 +128,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
       `SELECT r.id,r.reporter_id AS "reporterId",reporter.username AS "reporterUsername",
               r.target_user_id AS "targetUserId",target.username AS "targetUsername",
               r.direct_message_id AS "directMessageId",
-              CASE WHEN dm.deleted_at IS NULL THEN dm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
+              CASE WHEN r.direct_message_id IS NULL THEN NULL WHEN dm.deleted_at IS NULL THEN dm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
               r.category,r.description,r.status,
               r.reviewed_by AS "reviewedBy",r.reviewed_at AS "reviewedAt",
               r.resolution_note AS "resolutionNote",r.created_at AS "createdAt"
