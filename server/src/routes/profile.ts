@@ -3,7 +3,8 @@ import { jwtVerify } from 'jose';
 import { createReadStream } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { extname, join, resolve } from 'node:path';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
@@ -36,7 +37,7 @@ const updateSchema = z.object({
 }).strict().refine((value) => Object.keys(value).length > 0);
 
 export async function registerProfileRoutes(app: FastifyInstance) {
-  const avatarDirectory = resolve(process.cwd(), 'uploads', 'avatars');
+  const avatarDirectory = fileURLToPath(new URL('../../uploads/avatars/', import.meta.url));
   const avatarTypes = new Map([
     ['image/jpeg', '.jpg'],
     ['image/png', '.png'],
