@@ -23,12 +23,12 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
 }
 
 export async function registerNotificationRoutes(app: FastifyInstance) {
-  app.get('/notifications', { preHandler: requireAuth }, async (request) => {
+  app.get('/notifications', { preHandler: requireAuth }, async (request, reply) => {
     const query = z.object({
       limit: z.coerce.number().int().min(1).max(100).default(30),
       before: z.string().datetime().optional()
     }).safeParse(request.query);
-    if (!query.success) return { notifications: [], unreadCount: 0 };
+    if (!query.success) return reply.code(400).send({ error: 'invalid_query' });
     const userId = request.authUser!.id;
     const result = await db.query(
       `SELECT n.id, n.kind, n.title, n.body, n.resource_id AS "resourceId",
