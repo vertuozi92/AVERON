@@ -1,0 +1,48 @@
+# AVERON Voice (WebRTC + mediasoup)
+
+The voice channel signaling and SFU foundation uses mediasoup v3. The AVERON Socket.IO server authenticates the user, verifies community membership and the channel kind, and then coordinates mediasoup WebRTC transports, producers, and consumers.
+
+## Current implementation
+
+- Voice channel join/leave with membership checks.
+- One mediasoup Router per active voice channel (in-memory).
+- Separate send and receive WebRTC transports per connected socket.
+- Audio capture with echo cancellation, noise suppression, and automatic gain control.
+- Audio producer creation and remote producer consumption.
+- Consumer resume and remote audio playback.
+- Microphone mute by disabling the local audio track.
+- Worker shutdown during graceful server termination.
+
+## Server configuration
+
+Set these variables in `server/.env`:
+
+```dotenv
+MEDIASOUP_LISTEN_IP=0.0.0.0
+MEDIASOUP_ANNOUNCED_IP=203.0.113.10
+MEDIASOUP_RTC_MIN_PORT=40000
+MEDIASOUP_RTC_MAX_PORT=49999
+```
+
+Replace the example public address with the actual public IP or DNS-resolved address of the media host. If AVERON runs behind NAT, the announced address must be reachable by clients. Open the configured UDP port range on the host firewall and cloud firewall. TCP fallback is also configured for the WebRTC transports, so allow the same range over TCP if that fallback is required.
+
+The API and Socket.IO endpoint should be served over HTTPS/WSS in production. Browsers generally require a secure context for microphone access, except localhost.
+
+## Client events
+
+- `averon:voice:join`
+- `averon:voice:leave`
+- `averon:voice:transport:create`
+- `averon:voice:transport:connect`
+- `averon:voice:produce`
+- `averon:voice:consume`
+- `averon:voice:consumer:resume`
+- `averon:voice:new-producer`
+- `averon:voice:peer-left`
+- `averon:voice:producer-closed`
+
+## Deployment and scaling notes
+
+This first implementation keeps workers, routers, peers, transports, and producers in process memory. Run a single AVERON media-server instance for now. Multiple instances require a voice-room coordinator and routing layer so that participants in one room are assigned to the same worker/host, plus a distributed presence/room registry. Production deployment also needs TURN servers for restrictive NAT/firewall networks, monitoring, capacity limits, abuse protection, and load testing.
+
+The browser client currently connects audio only. Video codec capability is registered in the router for future work, but video UI and camera publishing are not implemented. This code is a development foundation, not a claim that public production voice hosting is already deployed.
