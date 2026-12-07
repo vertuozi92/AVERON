@@ -34,6 +34,7 @@ export class AveronVoiceSession {
   private stream: MediaStream | null = null;
   private screenStream: MediaStream | null = null;
   private screenProducer: MediasoupTypes.Producer | null = null;
+  private screenAudioProducer: MediasoupTypes.Producer | null = null;
   private readonly remoteScreens = new Map<string, VoiceScreenShare>();
   private readonly videoConsumerUsers = new Map<string, string>();
   private channelId: string | null = null;
@@ -223,7 +224,7 @@ export class AveronVoiceSession {
     if (!this.channelId || !this.sendTransport) throw new Error('Сначала подключитесь к голосовому каналу');
     if (this.screenProducer) return;
     if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Демонстрация экрана не поддерживается этим браузером');
-    const capture = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+    const capture = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: true });
     const track = capture.getVideoTracks()[0];
     if (!track) { capture.getTracks().forEach((item) => item.stop()); throw new Error('Не удалось получить изображение экрана'); }
     this.screenStream = capture;
@@ -231,6 +232,14 @@ export class AveronVoiceSession {
     track.onended = () => { void this.stopScreenShare(); };
     try {
       this.screenProducer = await this.sendTransport.produce({ track, appData: { source: 'screen' } });
+      const systemAudioTrack = capture.getAudioTracks()[0];
+      if (systemAudioTrack) {
+        try {
+          this.screenAudioProducer = await this.sendTransport.produce({ track: systemAudioTrack, appData: { source: 'screen-audio' } });
+        } catch {
+          systemAudioTrack.stop();
+        }
+      }
     } catch (error) {
       capture.getTracks().forEach((item) => item.stop());
       this.screenStream = null;
@@ -240,13 +249,16 @@ export class AveronVoiceSession {
   }
 
   async stopScreenShare(): Promise<void> {
-    const producerId = this.screenProducer?.id;
-    if (producerId && this.channelId) {
-      const socket = averon.socket();
-      if (socket?.connected) socket.emit('averon:voice:producer:close', { channelId: this.channelId, producerId });
+    const socket = averon.socket();
+    for (const producerId of [this.screenProducer?.id, this.screenAudioProducer?.id]) {
+      if (producerId && this.channelId && socket?.connected) {
+        socket.emit('averon:voice:producer:close', { channelId: this.channelId, producerId });
+      }
     }
     this.screenProducer?.close();
     this.screenProducer = null;
+    this.screenAudioProducer?.close();
+    this.screenAudioProducer = null;
     this.screenStream?.getTracks().forEach((track) => track.stop());
     this.screenStream = null;
     this.publishScreenShares();
