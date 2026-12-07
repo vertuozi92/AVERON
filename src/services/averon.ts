@@ -81,7 +81,10 @@ export const averon = {
     return await request<{ enabled: boolean; recoveryCodes: string[] }>('/auth/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
   },
 
-  async regenerateRecoveryCodes(password:string,code:string) {\n    return await request<{recoveryCodes:string[];remainingRecoveryCodes:number}>('/auth/2fa/recovery-codes/regenerate',{method:'POST',body:JSON.stringify({password,code})});\n  },\n  async disableTwoFactor(password: string, code: string) {
+  async regenerateRecoveryCodes(password:string,code:string) {
+    return await request<{recoveryCodes:string[];remainingRecoveryCodes:number}>('/auth/2fa/recovery-codes/regenerate',{method:'POST',body:JSON.stringify({password,code})});
+  },
+  async disableTwoFactor(password: string, code: string) {
     return await request<{ disabled: boolean }>('/auth/2fa/disable', { method: 'POST', body: JSON.stringify({ password, code }) });
   },
 
