@@ -296,10 +296,14 @@ export default function AveronHomePage() {
   }
 
   async function changeInputDevice(deviceId: string) {
-    setInputDeviceId(deviceId);
-    window.localStorage.setItem('averon.audio.input', deviceId);
-    try { await voiceSession.current?.setInputDevice(deviceId); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось переключить микрофон'); }
+    try {
+      await voiceSession.current?.setInputDevice(deviceId);
+      setInputDeviceId(deviceId);
+      window.localStorage.setItem('averon.audio.input', deviceId);
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось переключить микрофон');
+    }
   }
 
   async function changeOutputDevice(deviceId: string) {
