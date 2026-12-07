@@ -157,7 +157,7 @@ export default function SecurityPage() {
             <div className="break-all rounded-lg bg-black/25 p-3 font-mono text-sm select-all">{totpSecret}</div>
             <div className="break-all text-xs text-white/35">{totpUri}</div>
             <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} inputMode="numeric" placeholder="6-значный код из приложения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
-            <button onClick={confirmTwoFactor} disabled={busy !== '' || !/^\\d{6}$/.test(totpCode)} className="rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === '2fa-enable' ? 'Проверяем…' : 'Подтвердить и включить'}</button>
+            <button onClick={confirmTwoFactor} disabled={busy !== '' || !/^\d{6}$/.test(totpCode)} className="rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === '2fa-enable' ? 'Проверяем…' : 'Подтвердить и включить'}</button>
           </div>}
           {twoFactorEnabled && <div className="mt-4 space-y-3">
             <input value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} type="password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
