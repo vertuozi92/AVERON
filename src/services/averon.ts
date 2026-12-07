@@ -186,6 +186,16 @@ export const averon = {
     realtime.emit('averon:message:send', { serverId, channelId, content });
   },
 
+  editChannelMessage(serverId: string, channelId: string, messageId: string, content: string) {
+    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
+    realtime.emit('averon:message:edit', { serverId, channelId, messageId, content });
+  },
+
+  deleteChannelMessage(serverId: string, channelId: string, messageId: string) {
+    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
+    realtime.emit('averon:message:delete', { serverId, channelId, messageId });
+  },
+
   sendRealtimeDirectMessage(recipientId: string, content: string) {
     if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
     realtime.emit('averon:dm:send', { recipientId, content });
