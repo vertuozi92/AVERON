@@ -243,7 +243,8 @@ export function attachVoice(io: Server) {
         if (!allowed || !targetRole) {
           ack?.({ ok: false, error: 'moderation_permission_required' }); return;
         }
-        if (targetRole === 'owner' || (actorRole === 'moderator' && ['admin', 'moderator'].includes(targetRole)) || (actorRole === 'admin' && targetRole === 'admin')) {
+        const roleRank: Record<string, number> = { owner: 4, admin: 3, moderator: 2, member: 1 };
+        if (targetRole === 'owner' || (actorRole !== 'owner' && (roleRank[targetRole] ?? 99) >= (roleRank[actorRole ?? ''] ?? 0))) {
           ack?.({ ok: false, error: 'insufficient_role' }); return;
         }
         if (parsed.data.action === 'kick') {
