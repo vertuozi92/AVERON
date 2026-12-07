@@ -320,6 +320,96 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return { disabled:true };
   });
 
+  app.post('/password/change', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128), code: z.string().max(32).optional() }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
+    if (body.data.currentPassword === body.data.newPassword) return reply.code(400).send({ error: 'password_unchanged' });
+    const result = await db.query<{ password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
+      'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1', [request.authUser!.id]
+    );
+    const user = result.rows[0];
+    if (!user || !(await argon2.verify(user.password_hash, body.data.currentPassword))) return reply.code(401).send({ error: 'invalid_credentials' });
+    if (user.two_factor_enabled) {
+      let valid = false;
+      try { valid = !!body.data.code && !!user.two_factor_secret && verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
+      if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
+    }
+    const passwordHash = await argon2.hash(body.data.newPassword, { type: argon2.argon2id });
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [request.authUser!.id, passwordHash]);
+      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [request.authUser!.id]);
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
+      await client.query('COMMIT');
+      return { changed: true, sessionsRevoked: true };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  });
+
+  app.post('/password/forgot', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async (request) => {
+    const body = z.object({ email: z.string().trim().email().max(254) }).safeParse(request.body);
+    if (!body.success) return { accepted: true };
+    const email = body.data.email.toLowerCase();
+    const result = await db.query<{ id: string; username: string }>(
+      'SELECT id,username FROM users WHERE email_normalized=$1 LIMIT 1', [email]
+    );
+    const user = result.rows[0];
+    if (user && config.RESEND_API_KEY) {
+      const token = randomBytes(32).toString('base64url');
+      await db.query('INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES ($1,$2,now()+interval \'30 minutes\')', [user.id, sha256(token)]);
+      const resetUrl = config.PUBLIC_APP_URL.replace(/\/+$/, '') + '/password/reset?token=' + encodeURIComponent(token);
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + config.RESEND_API_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: config.EMAIL_FROM,
+            to: [email],
+            subject: 'Сброс пароля AVERON',
+            html: '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Сброс пароля AVERON</h2><p>Здравствуйте, ' + user.username.replace(/[&<>"]/g, '') + '.</p><p>Для создания нового пароля перейдите по ссылке. Она действует 30 минут и используется один раз.</p><p><a href="' + resetUrl + '">Сбросить пароль</a></p><p>Если вы не запрашивали сброс, просто проигнорируйте это письмо.</p></div>'
+          })
+        });
+        if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
+      } catch (error) {
+        app.log.error({ err: error }, 'Failed to send password reset email');
+      }
+    } else if (user) {
+      app.log.warn('Password reset requested but RESEND_API_KEY is not configured');
+    }
+    return { accepted: true };
+  });
+
+  app.post('/password/reset', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = z.object({ token: z.string().min(32).max(256), password: z.string().min(12).max(128) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const tokenResult = await client.query<{ id: string; user_id: string }>(
+        'SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+        [sha256(body.data.token)]
+      );
+      const reset = tokenResult.rows[0];
+      if (!reset) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
+      }
+      const passwordHash = await argon2.hash(body.data.password, { type: argon2.argon2id });
+      await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [reset.user_id, passwordHash]);
+      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [reset.user_id]);
+      await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE id=$1', [reset.id]);
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [reset.user_id]);
+      await client.query('COMMIT');
+      return { reset: true };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  });
+
   app.get('/sessions', { preHandler: requireAuth }, async (request) => {
     const result = await db.query(
       `SELECT id, user_agent AS "userAgent", ip_address AS "ipAddress",
