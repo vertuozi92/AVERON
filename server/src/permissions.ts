@@ -15,12 +15,12 @@ export type RolePermissions = Record<PermissionKey, boolean>;
 
 const defaults: Record<'admin'|'moderator'|'member', RolePermissions> = {
   admin: { manage_server:true, manage_channels:true, manage_roles:true, create_invite:true, kick_members:true, ban_members:true, moderate_voice:true, manage_reports:true },
-  moderator: { manage_server:false, manage_channels:false, manage_roles:false, create_invite:false, kick_members:true, ban_members:true, moderate_voice:true },
+  moderator: { manage_server:false, manage_channels:false, manage_roles:false, create_invite:false, kick_members:true, ban_members:true, moderate_voice:true, manage_reports:true },
   member: { manage_server:false, manage_channels:false, manage_roles:false, create_invite:false, kick_members:false, ban_members:false, moderate_voice:false, manage_reports:false }
 };
 
 export async function getRolePermissions(serverId:string, role:string):Promise<RolePermissions> {
-  if(role==='owner') return { manage_server:true,manage_channels:true,manage_roles:true,create_invite:true,kick_members:true,ban_members:true,moderate_voice:true };
+  if(role==='owner') return { manage_server:true,manage_channels:true,manage_roles:true,create_invite:true,kick_members:true,ban_members:true,moderate_voice:true,manage_reports:true };
   if(!(role in defaults)) return defaults.member;
   const result=await db.query<{permissions:Partial<RolePermissions>}>(
     'SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',[serverId,role]
