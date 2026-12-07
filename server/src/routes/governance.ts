@@ -23,10 +23,6 @@ async function roleOf(serverId:string,userId:string):Promise<string|null>{
  const r=await db.query<{role:string}>('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]);
  return r.rows[0]?.role??null;
 }
-async function hasManageRole(serverId:string,userId:string){ return hasPermission(serverId,userId,'manage_server'); }
-async function hasModerationRole(serverId:string,userId:string){
- return ['owner','admin','moderator'].includes((await roleOf(serverId,userId))??'');
-}
 const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
 const roleRank:Record<string,number>={owner:4,admin:3,moderator:2,member:1};
 function cannotModerate(actorRole:string|null,targetRole:string|null){return !targetRole||targetRole==='owner'||(actorRole!=='owner'&&(roleRank[targetRole]??99)>=(roleRank[actorRole??'']??0));}
@@ -63,9 +59,6 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   if(!b.success)return reply.code(400).send({error:'invalid_permissions'});
   const actorRole=await roleOf(p.data.serverId,request.authUser!.id);
   if(actorRole!=='owner')return reply.code(403).send({error:'owner_only'});
-  if(p.data.role==='admin'&&b.data.manage_roles===false){
-   // The owner can restrict admin permissions, but ownership remains unaffected.
-  }
   await db.query(
    `INSERT INTO community_role_permissions(server_id,role,permissions)
     VALUES($1,$2,$3::jsonb) ON CONFLICT(server_id,role) DO UPDATE
