@@ -17,6 +17,14 @@ The voice channel signaling and SFU foundation uses mediasoup v3. The AVERON Soc
 - Remote screen-share consumption and in-channel video previews.
 - Stop sharing from the AVERON control or the browser's native share-stop control.
 
+## Client audio controls
+
+- The client can select an input microphone and output device where the browser supports output routing.
+- Noise suppression and automatic gain control are configurable capture constraints. Actual support depends on the browser and device.
+- The input meter reports the local microphone level; the speaker test plays a short generated tone through the selected output device.
+- The voice-activity detector uses an RMS threshold with a short release interval to drive local and remote speaking indicators. In open-microphone mode it is an activity indicator, not a transmission gate.
+- Push-to-talk mutes the outgoing microphone except while Space or the on-screen hold-to-talk control is held. The selected input mode and audio-processing preferences are stored locally in the browser.
+
 ## Server configuration
 
 Set these variables in `server/.env`:
