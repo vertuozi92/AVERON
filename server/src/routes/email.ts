@@ -1,12 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createHash, randomBytes } from 'node:crypto';
+import { createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 
-type AuthUser = { id: string };
+type AuthUser = { id: string; email: string };
 declare module 'fastify' {
   interface FastifyRequest { authUser?: AuthUser }
 }
@@ -19,16 +19,55 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
   if (!token) return reply.code(401).send({ error: 'unauthorized' });
   try {
     const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
-    if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string' || typeof payload.email !== 'string') return reply.code(401).send({ error: 'unauthorized' });
     const active = await db.query(
       'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
       [payload.sid, payload.sub]
     );
     if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
-    request.authUser = { id: payload.sub };
+    request.authUser = { id: payload.sub, email: payload.email };
   } catch {
     return reply.code(401).send({ error: 'unauthorized' });
   }
+}
+
+
+const base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function decryptTotpSecret(value: string) {
+  const [iv, tag, data] = value.split('.');
+  if (!iv || !tag || !data) throw new Error('Invalid encrypted TOTP secret');
+  const key = createHash('sha256').update(config.jwtSecret).digest();
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
+}
+function decodeBase32(input: string) {
+  let bits = 0, value = 0;
+  const output: number[] = [];
+  for (const char of input.replace(/=+$/g, '').toUpperCase()) {
+    const index = base32Alphabet.indexOf(char);
+    if (index < 0) throw new Error('Invalid base32 secret');
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) { output.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(output);
+}
+function verifyTotp(secret: string, code: string) {
+  if (!/^\\d{6}$/.test(code)) return false;
+  const key = decodeBase32(secret);
+  for (const drift of [-1, 0, 1]) {
+    const counter = Math.floor(Date.now() / 30000) + drift;
+    const message = Buffer.alloc(8);
+    message.writeBigUInt64BE(BigInt(counter));
+    const digest = createHmac('sha1', key).update(message).digest();
+    const offset = digest[digest.length - 1]! & 15;
+    const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16) | ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
+    const expected = Buffer.from(String(binary % 1_000_000).padStart(6, '0'));
+    const supplied = Buffer.from(code);
+    if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) return true;
+  }
+  return false;
 }
 
 async function sendEmail(to: string, subject: string, html: string) {
@@ -119,10 +158,13 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     if (!(await argon2.verify(account.password_hash, body.data.password))) return reply.code(401).send({ error: 'invalid_credentials' });
     if (newEmail === account.email.toLowerCase()) return reply.code(400).send({ error: 'email_unchanged' });
     if (account.two_factor_enabled) {
-      // The shared TOTP verifier lives in auth.ts; require a fresh password and code here.
-      // Verification is performed by the dedicated endpoint added in the next security pass.
-      if (!body.data.code || !/^\d{6}$/.test(body.data.code)) return reply.code(401).send({ error: 'two_factor_code_required' });
-      return reply.code(501).send({ error: 'two_factor_email_change_verification_not_available' });
+      let valid = false;
+      try {
+        if (body.data.code && account.two_factor_secret) {
+          valid = verifyTotp(decryptTotpSecret(account.two_factor_secret), body.data.code);
+        }
+      } catch { valid = false; }
+      if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
     }
     const exists = await db.query('SELECT 1 FROM users WHERE email_normalized=$1 AND id<>$2 LIMIT 1', [newEmail, account.id]);
     if (exists.rowCount) return reply.code(409).send({ error: 'email_already_in_use' });
