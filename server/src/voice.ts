@@ -12,6 +12,7 @@ type Peer = {
   transports: Map<string, WebRtcTransport>;
   producers: Map<string, Producer>;
   consumers: Map<string, Consumer>;
+  moderatedMuted: boolean;
 };
 type VoiceRoom = { router: Router; peers: Map<string, Peer> };
 
@@ -112,7 +113,7 @@ export function attachVoice(io: Server) {
         const room = await getRoom(parsed.data.channelId);
         const profile = await db.query<{ username: string }>('SELECT username FROM users WHERE id=$1', [userId]);
         const username = profile.rows[0]?.username ?? 'Участник';
-        const peer: Peer = { socket, userId, username, transports: new Map(), producers: new Map(), consumers: new Map() };
+        const peer: Peer = { socket, userId, username, transports: new Map(), producers: new Map(), consumers: new Map(), moderatedMuted: false };
         room.peers.set(socket.id, peer);
         await socket.join(`voice:${parsed.data.channelId}`);
         const existingProducers = [...room.peers.values()]
@@ -190,6 +191,7 @@ export function attachVoice(io: Server) {
           rtpParameters: parsed.data.rtpParameters as RtpParameters
         });
         peer.producers.set(producer.id, producer);
+        if (producer.kind === 'audio' && peer.moderatedMuted) await producer.pause();
         producer.on('transportclose', () => peer.producers.delete(producer.id));
         socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:new-producer', {
           producerId: producer.id, userId, username: peer.username, kind: producer.kind
@@ -209,6 +211,56 @@ export function attachVoice(io: Server) {
       producer.close();
       socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:producer-ended', { producerId: producer.id, userId });
       ack?.({ ok: true });
+    });
+
+    socket.on('averon:voice:moderate', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({
+        channelId: z.string().uuid(),
+        targetUserId: z.string().uuid(),
+        action: z.enum(['mute', 'unmute', 'kick'])
+      }).strict().safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      try {
+        const room = rooms.get(parsed.data.channelId);
+        const actorPeer = room && findPeer(room, socket);
+        const targetPeer = room && [...room.peers.values()].find((item) => item.userId === parsed.data.targetUserId);
+        if (!room || !actorPeer || !targetPeer) { ack?.({ ok: false, error: 'participant_not_found' }); return; }
+        if (actorPeer.userId === targetPeer.userId) { ack?.({ ok: false, error: 'cannot_moderate_self' }); return; }
+        const membership = await db.query<{ role: string }>(
+          'SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',
+          [(await db.query<{ server_id: string }>('SELECT server_id FROM community_channels WHERE id=$1', [parsed.data.channelId])).rows[0]?.server_id, actorPeer.userId]
+        );
+        const targetMembership = await db.query<{ role: string }>(
+          'SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',
+          [(await db.query<{ server_id: string }>('SELECT server_id FROM community_channels WHERE id=$1', [parsed.data.channelId])).rows[0]?.server_id, targetPeer.userId]
+        );
+        const actorRole = membership.rows[0]?.role;
+        const targetRole = targetMembership.rows[0]?.role;
+        if (!['owner', 'admin', 'moderator'].includes(actorRole ?? '') || !targetRole) {
+          ack?.({ ok: false, error: 'moderation_permission_required' }); return;
+        }
+        if (targetRole === 'owner' || (actorRole === 'moderator' && ['admin', 'moderator'].includes(targetRole)) || (actorRole === 'admin' && targetRole === 'admin')) {
+          ack?.({ ok: false, error: 'insufficient_role' }); return;
+        }
+        if (parsed.data.action === 'kick') {
+          targetPeer.socket.emit('averon:voice:kicked', { channelId: parsed.data.channelId, reason: 'moderator_action' });
+          await leaveVoice(io, targetPeer.socket, targetPeer.userId, parsed.data.channelId);
+        } else {
+          targetPeer.moderatedMuted = parsed.data.action === 'mute';
+          for (const producer of targetPeer.producers.values()) {
+            if (producer.kind !== 'audio') continue;
+            if (targetPeer.moderatedMuted) await producer.pause();
+            else await producer.resume();
+          }
+          targetPeer.socket.emit('averon:voice:moderated-mute', { muted: targetPeer.moderatedMuted });
+          socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:participant-muted', {
+            userId: targetPeer.userId, muted: targetPeer.moderatedMuted
+          });
+        }
+        ack?.({ ok: true });
+      } catch {
+        ack?.({ ok: false, error: 'voice_moderation_failed' });
+      }
     });
 
     socket.on('averon:voice:consume', async (payload: unknown, ack?: Ack) => {
