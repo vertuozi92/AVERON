@@ -56,6 +56,8 @@ export default function SecurityPage() {
   const [emailPassword, setEmailPassword] = useState('');
   const [emailCode, setEmailCode] = useState('');
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
+  const [revokeAllPassword, setRevokeAllPassword] = useState('');
+  const [revokeAllCode, setRevokeAllCode] = useState('');
 
   async function load() {
     setError('');
@@ -172,6 +174,16 @@ export default function SecurityPage() {
     }
   }
 
+  async function revokeAllSessions() {
+    setBusy('all-sessions'); setError(''); setMessage('');
+    try {
+      const result = await averon.revokeAllSessions(revokeAllPassword, revokeAllCode || undefined);
+      setMessage('Завершено сеансов: ' + result.revoked + '. Выполняется выход из аккаунта.');
+      setRevokeAllPassword(''); setRevokeAllCode('');
+      await averonSession.signOut(); window.location.replace('/auth');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось завершить все сеансы'); setBusy(''); }
+  }
+
   async function revokeOthers() {
     setBusy('others');
     setError('');
@@ -266,6 +278,15 @@ export default function SecurityPage() {
                 <div className="mt-1 text-xs text-white/40">IP: {event.ipAddress || 'Не определён'} · {deviceName(event.userAgent)}</div>
               </div>
             ))}
+          </div>
+        </section>
+        <section className="mb-5 rounded-xl border border-red-400/20 bg-[#171a21] p-4">
+          <h2 className="font-semibold text-red-200">Аварийный выход со всех устройств</h2>
+          <p className="mt-1 text-xs text-white/45">Завершит все активные сеансы, включая текущий. Подтверди действие паролем, а при включённой 2FA ещё и кодом.</p>
+          <div className="mt-3 space-y-3">
+            <input value={revokeAllPassword} onChange={(e) => setRevokeAllPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-red-400" />
+            {twoFactorEnabled && <input value={revokeAllCode} onChange={(e) => setRevokeAllCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-red-400" />}
+            <button onClick={revokeAllSessions} disabled={busy !== '' || !revokeAllPassword || (twoFactorEnabled && !/^\d{6}$/.test(revokeAllCode))} className="rounded-lg border border-red-400/40 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-40">{busy === 'all-sessions' ? 'Завершаем все сеансы…' : 'Завершить все сеансы и выйти'}</button>
           </div>
         </section>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#171a21] p-4">
