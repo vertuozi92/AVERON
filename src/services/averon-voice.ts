@@ -50,7 +50,7 @@ export class AveronVoiceSession {
   onParticipantsChange?: (participants: VoiceParticipant[]) => void;
   onLocalSpeakingChange?: (speaking: boolean) => void;
   onScreenSharesChange?: (shares: VoiceScreenShare[]) => void;
-  private publishScreenShares() { this.onScreenSharesChange?.([...this.remoteScreens.values()]); }
+  private publishScreenShares() { this.onScreenSharesChange?.([...this.remoteScreens.values(), ...(this.screenStream ? [{ userId: '__local__', username: 'Вы', stream: this.screenStream }] : [])]); }
   private onPeerJoined = (peer: { userId: string; username?: string }) => {
     if (!peer?.userId) return;
     this.participants.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', speaking: false });
@@ -189,7 +189,7 @@ export class AveronVoiceSession {
       if (element instanceof HTMLAudioElement) {
         element.controls = false;
         element.volume = this.peerVolumes.get(peer.userId) ?? 1;
-        this.audioElements.set(consumer.id, { element, userId: peer.userId });
+        this.audioElements.set(consumer.id, { element, userId: peer.userId });\n        document.body.appendChild(element);
       } else {
         element.className = 'averon-remote-video';
       }
