@@ -82,6 +82,24 @@ export const averon = {
     return (await request<{ user: User & { createdAt?: string } }>(`/api/users/${encodeURIComponent(userId)}`)).user;
   },
 
+  async uploadAvatar(file: File) {
+    const response = await fetch(`${apiUrl()}/api/me/avatar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type,
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+      },
+      body: file
+    });
+    const body = await response.json().catch(() => ({})) as { user?: User; error?: string; message?: string };
+    if (!response.ok || !body.user) {
+      const error = new Error(body.message || body.error || `AVERON API error: ${response.status}`);
+      Object.assign(error, { status: response.status });
+      throw error;
+    }
+    return body.user;
+  },
+
   async updateProfile(update: { username?: string; bio?: string; avatarUrl?: string | null; status?: 'online' | 'away' | 'busy' }) {
     return (await request<{ user: User }>('/api/me', { method: 'PATCH', body: JSON.stringify(update) })).user;
   },
