@@ -17,7 +17,7 @@ function decryptSecret(value: string) {
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
 }
 function verifyTotp(secret: string, code: string) {
-  if (!/^\\d{6}$/.test(code)) return false;
+  if (!/^\d{6}$/.test(code)) return false;
   let bits = 0, value = 0; const bytes: number[] = [];
   for (const char of secret.replace(/=+$/g, '').toUpperCase()) {
     const n = alphabet.indexOf(char); if (n < 0) return false;
