@@ -9,10 +9,10 @@ type Member = { userId: string; username: string; avatarUrl?: string | null; rol
 type Ban = { userId: string; username: string; reason: string; expiresAt: string | null; createdAt: string };
 type Community = { id: string; name: string; description: string; visibility: 'public' | 'private'; role: string };
 type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
-type PermissionName = 'manage_server'|'manage_channels'|'manage_roles'|'create_invite'|'kick_members'|'ban_members'|'moderate_voice';
+type PermissionName = 'manage_server'|'manage_channels'|'manage_roles'|'create_invite'|'kick_members'|'ban_members'|'moderate_voice'|'manage_reports';
 const permissionLabels: Record<PermissionName,string> = {
  manage_server:'Изменять настройки сообщества',manage_channels:'Создавать и изменять каналы',manage_roles:'Управлять ролями и разрешениями',
- create_invite:'Создавать приглашения',kick_members:'Исключать участников',ban_members:'Блокировать и разблокировать участников',moderate_voice:'Отключать микрофоны в голосовых каналах'
+ create_invite:'Создавать приглашения',kick_members:'Исключать участников',ban_members:'Блокировать и разблокировать участников',moderate_voice:'Отключать микрофоны в голосовых каналах',manage_reports:'Просматривать жалобы и журнал действий'
 };
 
 export default function CommunityManagePage() {
@@ -170,6 +170,7 @@ export default function CommunityManagePage() {
           </div>
           <button disabled={busy !== null} onClick={() => void savePermissions()} className="mt-4 rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === 'permissions' ? 'Сохраняем…' : 'Сохранить разрешения'}</button>
         </section>}
+        {server && (server.role === 'owner' || server.role === 'admin' || server.role === 'moderator') && <section className="rounded-2xl border border-white/10 bg-[#171a21] p-5"><h2 className="font-semibold">Безопасность и модерация</h2><p className="mt-1 text-xs text-white/40">Очередь жалоб и журнал административных действий. Доступ определяется разрешением manage_reports.</p><a href={`/averon/manage/${serverId}/moderation`} className="mt-3 inline-flex rounded-lg bg-[#465bd0] px-4 py-2 text-sm">Открыть модерацию</a></section>}
         <section className="rounded-2xl border border-white/10 bg-[#171a21] p-5">
           <h2 className="font-semibold">Каналы ({channels.length})</h2>
           <p className="mt-1 text-xs text-white/40">Изменение названия, описания и порядка. Удаление канала удаляет его сообщения и вложения.</p>
