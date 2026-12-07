@@ -3,6 +3,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { hasPermission } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -37,8 +38,8 @@ async function memberRole(serverId: string, userId: string) {
   );
   return result.rows[0]?.role ?? null;
 }
-async function canManage(serverId: string, userId: string) {
-  return ['owner','admin'].includes((await memberRole(serverId,userId)) ?? '');
+async function canManage(serverId: string, userId: string, permission: 'manage_server'|'manage_channels' = 'manage_server') {
+  return hasPermission(serverId,userId,permission);
 }
 
 export async function registerCommunityRoutes(app: FastifyInstance) {
@@ -74,7 +75,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     }).strict().refine((value) => Object.keys(value).length > 0).safeParse(request.body);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_server_update', details: body.error.flatten() });
-    if (!await canManage(params.data.serverId, request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    if (!await canManage(params.data.serverId, request.authUser!.id, 'manage_server')) return reply.code(403).send({ error: 'manage_permission_required' });
     const result = await db.query(
       `UPDATE community_servers SET name=COALESCE($2,name), description=COALESCE($3,description),
        visibility=COALESCE($4,visibility), updated_at=now()
@@ -146,7 +147,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     const params=idParams.safeParse(request.params), body=createChannelSchema.safeParse(request.body);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_channel',details:body.error.flatten() });
-    if (!await canManage(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
     const result=await db.query(
       `INSERT INTO community_channels (server_id,name,description,kind,position)
        VALUES ($1,$2,$3,$4,$5)
@@ -161,7 +162,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     const body=z.object({name:z.string().trim().min(1).max(64).optional(),description:z.string().trim().max(240).optional(),position:z.number().int().min(0).max(10000).optional()}).strict().refine(v=>Object.keys(v).length>0).safeParse(request.body);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_channel_update' });
-    if (!await canManage(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
     const result=await db.query(
       `UPDATE community_channels SET name=COALESCE($3,name),description=COALESCE($4,description),
        position=COALESCE($5,position),updated_at=now() WHERE server_id=$1 AND id=$2
@@ -175,7 +176,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.delete('/servers/:serverId/channels/:channelId', { preHandler: requireAuth }, async (request, reply) => {
     const params=channelParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
-    if (!await canManage(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
     const result=await db.query('DELETE FROM community_channels WHERE server_id=$1 AND id=$2 RETURNING id',[params.data.serverId,params.data.channelId]);
     if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
     return { deleted: true };
