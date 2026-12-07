@@ -20,15 +20,81 @@ function PendingAudioPreview({ file }: { file: File }) {
   return url ? <audio controls preload="metadata" src={url} className="mt-2 w-full" /> : null;
 }
 
+function formatAudioTime(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
 function AttachmentAudio({ attachment }: { attachment: Attachment }) {
-  const [url,setUrl] = useState('');
+  const [url, setUrl] = useState('');
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(1);
+  const [waveform, setWaveform] = useState<number[]>([]);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
   useEffect(() => {
-    let active=true, objectUrl='';
-    averon.downloadAttachment(attachment.id).then((blob)=>{objectUrl=URL.createObjectURL(blob);if(active)setUrl(objectUrl);else URL.revokeObjectURL(objectUrl);}).catch(()=>undefined);
-    return ()=>{active=false;if(objectUrl)URL.revokeObjectURL(objectUrl);};
-  },[attachment.id]);
-  if(!url)return <div className="mt-2 text-[10px] text-white/35">Загрузка аудио…</div>;
-  return <audio controls preload="metadata" src={url} className="mt-2 w-full" />;
+    let active = true;
+    let objectUrl = '';
+    averon.downloadAttachment(attachment.id).then(async (blob) => {
+      objectUrl = URL.createObjectURL(blob);
+      if (active) setUrl(objectUrl); else URL.revokeObjectURL(objectUrl);
+      try {
+        const AudioContextClass = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioContextClass) return;
+        const context = new AudioContextClass();
+        try {
+          const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+          const channel = decoded.getChannelData(0);
+          const bars = 56;
+          const values = Array.from({ length: bars }, (_, index) => {
+            const start = Math.floor(index * channel.length / bars);
+            const end = Math.max(start + 1, Math.floor((index + 1) * channel.length / bars));
+            let sum = 0;
+            for (let i = start; i < end; i += 1) sum += Math.abs(channel[i]);
+            return Math.max(0.12, Math.min(1, (sum / (end - start)) * 4.5));
+          });
+          if (active) setWaveform(values);
+        } finally {
+          await context.close();
+        }
+      } catch {
+        if (active) setWaveform(Array.from({ length: 56 }, (_, i) => 0.22 + ((i * 17) % 31) / 55));
+      }
+    }).catch(() => undefined);
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [attachment.id]);
+
+  function togglePlayback() {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+    else { audio.pause(); setPlaying(false); }
+  }
+
+  function changeRate() {
+    const next = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
+    setRate(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  }
+
+  if (!url) return <div className="mt-2 text-[10px] text-white/35">Загрузка аудио…</div>;
+  return <div className="mt-3 rounded-lg bg-[#11151d] p-3">
+    <audio ref={audioRef} src={url} preload="metadata" onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onEnded={() => setPlaying(false)} onPause={() => setPlaying(false)} onPlay={() => setPlaying(true)} />
+    <div className="flex items-center gap-3">
+      <button type="button" onClick={togglePlayback} aria-label={playing ? 'Пауза' : 'Воспроизвести'} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#586ff0] text-sm font-bold">{playing ? 'Ⅱ' : '▶'}</button>
+      <div className="min-w-0 flex-1">
+        <div className="mb-1 flex items-center justify-between text-[10px] tabular-nums text-white/50"><span>{formatAudioTime(currentTime)}</span><span>{formatAudioTime(duration)}</span></div>
+        <input aria-label="Позиция воспроизведения" type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)} onChange={(event) => { const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} className="h-1 w-full cursor-pointer accent-[#8292ff]" />
+      </div>
+      <button type="button" onClick={changeRate} className="rounded-md border border-white/10 px-2 py-1 text-[10px] font-semibold text-white/75">{rate}×</button>
+    </div>
+    <div className="mt-2 flex h-7 items-center gap-[2px]" aria-label="Волновая форма аудиозаписи">
+      {waveform.map((height, index) => <span key={index} className="min-w-0 flex-1 rounded-full" style={{ height: `${Math.round(height * 100)}%`, background: duration > 0 && index / waveform.length <= currentTime / duration ? '#91a2ff' : 'rgba(255,255,255,0.22)' }} />)}
+    </div>
+  </div>;
 }
 
 function AttachmentImage({ attachment }: { attachment: Attachment }) {
@@ -60,6 +126,7 @@ export default function FriendsPage() {
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -120,6 +187,12 @@ export default function FriendsPage() {
       socket.off('averon:dm:updated', onUpdated); socket.off('averon:dm:deleted', onDeleted);
     };
   }, [selected, user]);
+
+  useEffect(() => {
+    if (!recordingVoice) return;
+    const timer = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingVoice]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
@@ -222,6 +295,7 @@ export default function FriendsPage() {
       recordingStreamRef.current = stream;
       recorderRef.current = recorder;
       recorder.start(250);
+      setRecordingSeconds(0);
       setRecordingVoice(true);
       setError('');
     } catch (e) {
@@ -301,7 +375,7 @@ export default function FriendsPage() {
               {messages.map((m) => <article key={m.id} className="group flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{m.senderId === user?.id ? 'Я' : 'AV'}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-2"><span className="text-sm font-semibold">{m.senderId === user?.id ? user?.username : selected.username}</span><time className="text-[10px] text-white/30">{new Date(m.createdAt).toLocaleString()}</time>{m.editedAt && <span className="text-[10px] text-white/30">изменено</span>}{m.senderId === user?.id && <span className="text-[10px] text-[#91a2ff]">{m.readAt ? 'Прочитано' : 'Отправлено'}</span>}</div>{editingMessageId === m.id ? <form onSubmit={saveEdit} className="mt-2 flex gap-2"><input value={editDraft} onChange={(e) => setEditDraft(e.target.value)} maxLength={4000} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#202431] px-3 py-2 text-sm outline-none" /><button className="rounded-lg bg-[#586ff0] px-3 py-1 text-xs">Сохранить</button><button type="button" onClick={() => setEditingMessageId(null)} className="text-xs text-white/50">Отмена</button></form> : <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{m.deleted ? 'Сообщение удалено' : m.content}</p>} {!m.deleted && m.attachment && <div className="mt-2 max-w-sm rounded-lg border border-white/10 bg-[#1b1f28] p-3"><div className="text-xs font-medium">{m.attachment.originalName}</div><div className="mt-1 text-[10px] text-white/40">{(m.attachment.sizeBytes / 1024).toFixed(1)} КБ · {m.attachment.mimeType}</div>{m.attachment.mimeType.startsWith("image/") && <AttachmentImage attachment={m.attachment} />}{m.attachment.mimeType.startsWith("audio/") && <AttachmentAudio attachment={m.attachment} />}<button onClick={async () => { try { const blob = await averon.downloadAttachment(m.attachment!.id); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = m.attachment!.originalName; link.click(); URL.revokeObjectURL(url); } catch (e) { setError(e instanceof Error ? e.message : "Ошибка скачивания"); } }} className="mt-2 rounded-md bg-[#303957] px-3 py-1.5 text-xs">Скачать файл</button></div>} {!m.deleted && editingMessageId !== m.id && <div className="mt-1 flex gap-3 opacity-60 transition group-hover:opacity-100"><button onClick={() => startReply(m)} className="text-[10px] text-[#9eacff] hover:text-white">Ответить</button>{m.senderId === user?.id && <><button onClick={() => startEdit(m)} className="text-[10px] text-white/50 hover:text-white">Изменить</button><button onClick={() => deleteMessage(m)} className="text-[10px] text-red-300/70 hover:text-red-200">Удалить</button></>}</div>}</div></article>)}
               {messages.length === 0 && <div className="flex h-full min-h-48 items-center justify-center text-sm text-white/35">Начни личную переписку.</div>}<div ref={bottom} />
             </div>
-            <form onSubmit={sendMessage} className="border-t border-white/10 p-4">{replyTo && <div className="mb-2 flex items-center justify-between rounded-lg bg-[#242b40] px-3 py-2 text-xs text-white/70"><span>Ответ на сообщение: {(replyTo.content || 'Сообщение удалено').slice(0, 120)}</span><button type="button" onClick={() => setReplyTo(null)} className="ml-3 text-white/50">×</button></div>}{attachmentFile && <div className="mb-2 flex items-center justify-between rounded-lg bg-[#202431] px-3 py-2 text-xs"><span className="min-w-0 flex-1 truncate">{attachmentFile.type.startsWith("audio/") ? "Голосовое: " : ""}{attachmentFile.name}{attachmentFile.type.startsWith("audio/") && <PendingAudioPreview file={attachmentFile} />}</span><button type="button" onClick={() => setAttachmentFile(null)} className="ml-3 text-white/50">×</button></div>}<div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2"><button type="button" onClick={recordingVoice ? stopVoiceRecording : startVoiceRecording} disabled={sending} className={recordingVoice ? "rounded-lg bg-red-500/20 px-3 py-2 text-xs text-red-200" : "rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70"}>{recordingVoice ? "■ Стоп" : "🎙 Запись"}</button><label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs">＋<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,audio/webm,audio/ogg,audio/mp4" className="hidden" onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)} /></label><textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(e as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={'Сообщение для ' + selected.username} className="min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none" /><button disabled={(!draft.trim() && !attachmentFile) || sending} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">{sending ? "Отправка…" : "Отправить"}</button></div></form>
+            <form onSubmit={sendMessage} className="border-t border-white/10 p-4">{replyTo && <div className="mb-2 flex items-center justify-between rounded-lg bg-[#242b40] px-3 py-2 text-xs text-white/70"><span>Ответ на сообщение: {(replyTo.content || 'Сообщение удалено').slice(0, 120)}</span><button type="button" onClick={() => setReplyTo(null)} className="ml-3 text-white/50">×</button></div>}{attachmentFile && <div className="mb-2 flex items-center justify-between rounded-lg bg-[#202431] px-3 py-2 text-xs"><span className="min-w-0 flex-1 truncate">{attachmentFile.type.startsWith("audio/") ? "Голосовое: " : ""}{attachmentFile.name}{attachmentFile.type.startsWith("audio/") && <PendingAudioPreview file={attachmentFile} />}</span><button type="button" onClick={() => setAttachmentFile(null)} title={attachmentFile.type.startsWith("audio/") ? "Удалить голосовую запись" : "Убрать вложение"} className="ml-3 text-white/50">×</button></div>}<div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2"><button type="button" onClick={recordingVoice ? stopVoiceRecording : startVoiceRecording} disabled={sending} className={recordingVoice ? "rounded-lg bg-red-500/20 px-3 py-2 text-xs text-red-200" : "rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70"}>{recordingVoice ? `■ Стоп · ${formatAudioTime(recordingSeconds)}` : "🎙 Запись"}</button><label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs">＋<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,audio/webm,audio/ogg,audio/mp4" className="hidden" onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)} /></label><textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(e as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={'Сообщение для ' + selected.username} className="min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none" /><button disabled={(!draft.trim() && !attachmentFile) || sending} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">{sending ? "Отправка…" : "Отправить"}</button></div></form>
           </> : <div className="flex flex-1 items-center justify-center text-sm text-white/40">Выбери друга слева или найди пользователя.</div>}
         </section>
       </div>
