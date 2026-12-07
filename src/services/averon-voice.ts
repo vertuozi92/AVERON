@@ -70,8 +70,10 @@ export class AveronVoiceSession {
     if (media.setSinkId) { try { await media.setSinkId(this.outputDeviceId); } catch { /* Device may have disappeared. */ } }
   }
   async setInputDevice(deviceId: string): Promise<void> {
-    this.inputDeviceId = deviceId;
-    if (!this.channelId || !this.sendTransport || !this.microphoneProducer) return;
+    if (!this.channelId || !this.sendTransport || !this.microphoneProducer) {
+      this.inputDeviceId = deviceId;
+      return;
+    }
     const nextStream = await navigator.mediaDevices.getUserMedia({ audio: {
       ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
       echoCancellation: true, noiseSuppression: true, autoGainControl: true
@@ -80,6 +82,7 @@ export class AveronVoiceSession {
     if (!nextTrack) { nextStream.getTracks().forEach((track) => track.stop()); throw new Error('Выбранный микрофон не предоставил аудиопоток'); }
     try {
       await this.microphoneProducer.replaceTrack({ track: nextTrack });
+      this.inputDeviceId = deviceId;
       const previous = this.stream;
       this.stream = nextStream;
       previous?.getTracks().forEach((track) => track.stop());
