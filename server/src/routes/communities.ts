@@ -65,6 +65,26 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     finally { client.release(); }
   });
 
+  app.patch('/servers/:serverId', { preHandler: requireAuth }, async (request, reply) => {
+    const params = idParams.safeParse(request.params);
+    const body = z.object({
+      name: z.string().trim().min(2).max(64).optional(),
+      description: z.string().trim().max(500).optional(),
+      visibility: z.enum(['public','private']).optional()
+    }).strict().refine((value) => Object.keys(value).length > 0).safeParse(request.body);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid_server_update', details: body.error.flatten() });
+    if (!await canManage(params.data.serverId, request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    const result = await db.query(
+      `UPDATE community_servers SET name=COALESCE($3,name), description=COALESCE($4,description),
+       visibility=COALESCE($5,visibility), updated_at=now()
+       WHERE id=$1 RETURNING id, owner_id AS "ownerId", name, description, visibility, updated_at AS "updatedAt"`,
+      [params.data.serverId, request.authUser!.id, body.data.name ?? null, body.data.description ?? null, body.data.visibility ?? null]
+    );
+    if (!result.rowCount) return reply.code(404).send({ error: 'server_not_found' });
+    return { server: result.rows[0] };
+  });
+
   app.get('/servers', { preHandler: requireAuth }, async (request) => {
     const result = await db.query(
       `SELECT s.id, s.owner_id AS "ownerId", s.name, s.description, s.visibility,
