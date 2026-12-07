@@ -179,24 +179,83 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const parsed = loginSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', details: parsed.error.flatten() });
     const email = parsed.data.email.toLowerCase();
-    const result = await db.query<{ id: string; username: string; email: string; password_hash: string }>(
-      'SELECT id, username, email, password_hash FROM users WHERE email_normalized = $1 LIMIT 1', [email]
+    const result = await db.query<{
+      id: string; username: string; email: string; password_hash: string;
+      two_factor_enabled: boolean; failed_login_attempts: number; login_locked_until: Date | null;
+    }>(
+      'SELECT id, username, email, password_hash, two_factor_enabled, failed_login_attempts, login_locked_until FROM users WHERE email_normalized = $1 LIMIT 1',
+      [email]
     );
     const user = result.rows[0];
-    if (!user || !(await argon2.verify(user.password_hash, parsed.data.password))) return reply.code(401).send({ error: 'invalid_credentials' });
+    const ipAddress = request.ip;
+    const userAgent = (request.headers['user-agent'] || '').slice(0, 500);
+    if (!user) {
+      await db.query(
+        'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES(NULL,$1,$2,$3,$4::jsonb)',
+        ['login_failed', ipAddress, userAgent, JSON.stringify({ reason: 'unknown_account' })]
+      );
+      return reply.code(401).send({ error: 'invalid_credentials' });
+    }
+    if (user.login_locked_until && new Date(user.login_locked_until).getTime() > Date.now()) {
+      await db.query(
+        'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
+        [user.id, 'login_blocked', ipAddress, userAgent]
+      );
+      return reply.code(401).send({ error: 'invalid_credentials' });
+    }
+    const passwordValid = await argon2.verify(user.password_hash, parsed.data.password);
+    if (!passwordValid) {
+      const failed = await db.query<{ failed_login_attempts: number }>(
+        'UPDATE users SET failed_login_attempts = CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END, login_locked_until = CASE WHEN (CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END) >= 8 THEN now() + interval \\'15 minutes\\' ELSE login_locked_until END WHERE id=$1 RETURNING failed_login_attempts',
+        [user.id]
+      );
+      await db.query(
+        'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+        [user.id, 'login_failed', ipAddress, userAgent, JSON.stringify({ attempts: failed.rows[0]?.failed_login_attempts ?? 1 })]
+      );
+      return reply.code(401).send({ error: 'invalid_credentials' });
+    }
+    await db.query('UPDATE users SET failed_login_attempts=0, login_locked_until=NULL WHERE id=$1', [user.id]);
     if (user.two_factor_enabled) {
       const challengeToken = await new SignJWT({ purpose: 'averon-2fa-login' })
         .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuedAt()
         .setExpirationTime('5m').sign(config.jwtSecret);
       await db.query(
-        'INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \'5 minutes\')',
+        'INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \\'5 minutes\\')',
         [sha256(challengeToken), user.id]
       );
-      await db.query('DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval \'1 day\' OR consumed_at < now() - interval \'1 day\'');
+      await db.query('DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval \\'1 day\\' OR consumed_at < now() - interval \\'1 day\\'');
       return { requiresTwoFactor: true, challengeToken };
     }
+    const previousDevice = await db.query(
+      'SELECT 1 FROM refresh_sessions WHERE user_id=$1 AND ip_address IS NOT DISTINCT FROM $2::inet AND COALESCE(user_agent,\\'\\')=$3 LIMIT 1',
+      [user.id, ipAddress, userAgent]
+    );
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
-    return await issueLoginSession(user, request);
+    const session = await issueLoginSession(user, request);
+    const eventType = previousDevice.rowCount ? 'login_success' : 'new_device_login';
+    await db.query(
+      'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
+      [user.id, eventType, ipAddress, userAgent]
+    );
+    if (!previousDevice.rowCount && config.RESEND_API_KEY) {
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + config.RESEND_API_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: config.EMAIL_FROM,
+            to: [user.email],
+            subject: 'Новый вход в AVERON',
+            html: '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Новый вход в AVERON</h2><p>В аккаунт выполнен вход с нового устройства.</p><p><b>IP:</b> ' + ipAddress + '</p><p><b>Браузер:</b> ' + userAgent.replace(/[&<>"']/g, '') + '</p><p>Если это были не вы, смените пароль и завершите неизвестные сеансы в настройках безопасности.</p></div>'
+          })
+        });
+        if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
+      } catch (error) {
+        app.log.warn({ err: error }, 'Failed to send new device login notification');
+      }
+    }
+    return session;
   });
 
   app.post('/refresh', async (request, reply) => {
