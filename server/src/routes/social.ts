@@ -25,12 +25,55 @@ const requestIdSchema = z.object({ requestId: z.string().uuid() });
 const messageSchema = z.object({ content: z.string().trim().min(1).max(4000) });
 
 export async function registerSocialRoutes(app: FastifyInstance) {
+  app.get('/privacy', { preHandler: requireAuth }, async (request) => {
+    const me = request.authUser!.id;
+    const [settings, blocked] = await Promise.all([
+      db.query('SELECT dm_privacy AS "dmPrivacy" FROM users WHERE id=$1', [me]),
+      db.query(`SELECT u.id, u.username, u.avatar_url AS "avatarUrl", b.created_at AS "blockedAt"
+                FROM user_blocks b JOIN users u ON u.id=b.blocked_id
+                WHERE b.blocker_id=$1 ORDER BY b.created_at DESC`, [me])
+    ]);
+    return { dmPrivacy: settings.rows[0]?.dmPrivacy ?? 'friends', blockedUsers: blocked.rows };
+  });
+
+  app.patch('/privacy', { preHandler: requireAuth }, async (request, reply) => {
+    const body = z.object({ dmPrivacy: z.enum(['everyone', 'friends', 'nobody']) }).strict().safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_privacy_settings' });
+    await db.query('UPDATE users SET dm_privacy=$2 WHERE id=$1', [request.authUser!.id, body.data.dmPrivacy]);
+    return { dmPrivacy: body.data.dmPrivacy };
+  });
+
+  app.post('/users/:userId/block', { preHandler: requireAuth }, async (request, reply) => {
+    const params = userIdSchema.safeParse(request.params);
+    if (!params.success || params.data.userId === request.authUser!.id) return reply.code(400).send({ error: 'invalid_user_id' });
+    const me = request.authUser!.id, other = params.data.userId;
+    const exists = await db.query('SELECT 1 FROM users WHERE id=$1', [other]);
+    if (!exists.rowCount) return reply.code(404).send({ error: 'user_not_found' });
+    await db.query('BEGIN');
+    try {
+      await db.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [me, other]);
+      await db.query('DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)', [me, other]);
+      await db.query(`UPDATE friend_requests SET status='cancelled',updated_at=now()
+                      WHERE status='pending' AND ((sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1))`, [me, other]);
+      await db.query('COMMIT');
+    } catch (error) { await db.query('ROLLBACK'); throw error; }
+    return { blocked: true };
+  });
+
+  app.delete('/users/:userId/block', { preHandler: requireAuth }, async (request, reply) => {
+    const params = userIdSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
+    const result = await db.query('DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2 RETURNING blocked_id', [request.authUser!.id, params.data.userId]);
+    if (!result.rowCount) return reply.code(404).send({ error: 'block_not_found' });
+    return { unblocked: true };
+  });
   app.get('/users/search', { preHandler: requireAuth }, async (request, reply) => {
     const query = z.object({ q: z.string().trim().min(2).max(32) }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_search' });
     const result = await db.query(
       `SELECT id, username, bio, avatar_url AS "avatarUrl", status
        FROM users WHERE username_normalized LIKE $1 AND id <> $2
+         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=users.id) OR (b.blocker_id=users.id AND b.blocked_id=$2))
        ORDER BY username_normalized LIMIT 20`,
       [`${query.data.q.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`, request.authUser!.id]
     );
@@ -41,7 +84,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const result = await db.query(
       `SELECT u.id, u.username, u.bio, u.avatar_url AS "avatarUrl", u.status, u.last_seen_at AS "lastSeenAt"
        FROM friendships f JOIN users u ON u.id = f.friend_id
-       WHERE f.user_id = $1 ORDER BY u.username_normalized`,
+       WHERE f.user_id = $1 AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1)) ORDER BY u.username_normalized`,
       [request.authUser!.id]
     );
     return { friends: result.rows };
@@ -65,6 +108,8 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const targetId = params.data.userId;
     const exists = await db.query('SELECT 1 FROM users WHERE id = $1', [targetId]);
     if (!exists.rowCount) return reply.code(404).send({ error: 'user_not_found' });
+    const blocked = await db.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [request.authUser!.id, targetId]);
+    if (blocked.rowCount) return reply.code(403).send({ error: 'user_blocked' });
     const friends = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [request.authUser!.id, targetId]);
     if (friends.rowCount) return reply.code(409).send({ error: 'already_friends' });
     const pending = await db.query(
@@ -170,8 +215,13 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     }).safeParse(request.query);
     if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_pagination' });
     const me = request.authUser!.id, other = params.data.userId;
-    const friend = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [me, other]);
-    if (!friend.rowCount) return reply.code(403).send({ error: 'friendship_required' });
+    const access = await db.query(`SELECT u.dm_privacy AS privacy,
+      EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
+      EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
+      FROM users u WHERE u.id=$2`, [me, other]);
+    const policy = access.rows[0];
+    if (!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
+
     const result = await db.query(
       `SELECT id, sender_id AS "senderId", recipient_id AS "recipientId",
               CASE WHEN deleted_at IS NULL THEN content ELSE '' END AS content,
@@ -195,8 +245,13 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_message', details: body.error.flatten() });
     const me = request.authUser!.id, other = params.data.userId;
-    const friend = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [me, other]);
-    if (!friend.rowCount) return reply.code(403).send({ error: 'friendship_required' });
+    const access = await db.query(`SELECT u.dm_privacy AS privacy,
+      EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
+      EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
+      FROM users u WHERE u.id=$2`, [me, other]);
+    const policy = access.rows[0];
+    if (!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
+
     const result = await db.query(
       `INSERT INTO direct_messages (sender_id, recipient_id, content)
        VALUES ($1, $2, $3)
