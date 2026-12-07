@@ -54,6 +54,13 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     if (!extension || !Buffer.isBuffer(request.body) || request.body.length === 0) {
       return reply.code(400).send({ error: 'invalid_avatar', message: 'Поддерживаются JPEG, PNG и WebP размером до 5 МБ.' });
     }
+    const bytes = request.body;
+    const validSignature = contentType === 'image/jpeg'
+      ? bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+      : contentType === 'image/png'
+        ? bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        : bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+    if (!validSignature) return reply.code(400).send({ error: 'invalid_avatar', message: 'Содержимое файла не соответствует формату изображения.' });
     const filename = randomUUID() + extension;
     await mkdir(avatarDirectory, { recursive: true });
     await writeFile(join(avatarDirectory, filename), request.body, { flag: 'wx' });
