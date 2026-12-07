@@ -221,6 +221,7 @@ export default function AveronHomePage() {
         </div>
         <div className="flex items-center gap-4">
           <a href="/averon/friends" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">Друзья</a>
+          <a href="/averon/profile" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">Профиль</a>
           <span className="text-sm text-white/65">{user?.username ?? 'Загрузка профиля…'}</span>
           <button onClick={logout} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">Выйти</button>
         </div>
