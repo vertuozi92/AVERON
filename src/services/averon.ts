@@ -139,6 +139,24 @@ export const averon = {
     return await request<{ revoked: boolean; current: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   },
 
+  async passkeys() {
+    return await request<{passkeys:Array<{id:string;label:string;deviceType:string;backedUp:boolean;createdAt:string;lastUsedAt:string|null}>}>('/auth/passkeys');
+  },
+  async passkeyRegistrationOptions(password:string, code:string|undefined, label:string) {
+    return await request<any>('/auth/passkeys/register/options',{method:'POST',body:JSON.stringify({password,code,label})});
+  },
+  async verifyPasskeyRegistration(response:Record<string,unknown>,label:string) {
+    return await request<{verified:boolean}>('/auth/passkeys/register/verify',{method:'POST',body:JSON.stringify({response,label})});
+  },
+  async removePasskey(id:string) {
+    return await request<{removed:boolean}>(`/auth/passkeys/${encodeURIComponent(id)}`,{method:'DELETE'});
+  },
+  async passkeyLoginOptions() {
+    return await request<any>('/auth/passkeys/login/options',{method:'POST',body:JSON.stringify({})});
+  },
+  async verifyPasskeyLogin(response:Record<string,unknown>) {
+    return await request<{user?:User;accessToken?:string;refreshToken?:string;tokenType?:string;requiresTwoFactor?:boolean;challengeToken?:string}>('/auth/passkeys/login/verify',{method:'POST',body:JSON.stringify({response})});
+  },
   async trustedDevices() {
     return await request<{ devices: Array<{ id: string; label: string; trustedAt: string; lastSeenAt: string; sessionId: string; userAgent: string | null; ipAddress: string | null; sessionCreatedAt: string; sessionLastUsedAt: string | null; current: boolean }> }>('/auth/trusted-devices');
   },
