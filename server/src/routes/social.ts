@@ -13,7 +13,12 @@ async function requireAuth(request: FastifyRequest, reply: any) {
   if (!token) return reply.code(401).send({ error: 'unauthorized' });
   try {
     const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
-    if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    if (typeof payload.sub !== 'string' || typeof payload.email !== 'string' || typeof payload.sid !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    const active = await db.query(
+      'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+      [payload.sid, payload.sub]
+    );
+    if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
     request.authUser = { id: payload.sub, email: payload.email };
   } catch {
     return reply.code(401).send({ error: 'unauthorized' });
