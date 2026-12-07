@@ -40,7 +40,7 @@ async function authenticate(request:FastifyRequest,reply:any) {
   try {
     const {payload}=await jwtVerify(token,config.jwtSecret,{algorithms:['HS256']});
     if(typeof payload.sub!=='string'||typeof payload.email!=='string'||typeof payload.sid!=='string') return reply.code(401).send({error:'unauthorized'});
-    const active=await db.query('SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',[payload.sid,payload.sub]);
+    const active=await db.query('SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.security_hold_at IS NULL',[payload.sid,payload.sub]);
     if(!active.rowCount) return reply.code(401).send({error:'session_revoked'});
     request.accountControlUser={id:payload.sub,email:payload.email,sessionId:payload.sid};
   } catch { return reply.code(401).send({error:'unauthorized'}); }
