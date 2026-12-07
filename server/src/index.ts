@@ -4,6 +4,7 @@ import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { config } from './config.js';
 import { checkDatabase, db } from './db.js';
+import { registerAuthRoutes } from './routes/auth.js';
 
 const app = Fastify({
   logger: true,
@@ -20,6 +21,8 @@ await app.register(rateLimit, {
   max: 100,
   timeWindow: '1 minute'
 });
+
+await app.register(registerAuthRoutes, { prefix: '/auth' });
 
 app.get('/health', async () => ({
   service: 'AVERON API',
