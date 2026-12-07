@@ -125,6 +125,13 @@ export function attachRealtime(httpServer: HttpServer) {
            RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,created_at AS "createdAt",read_at AS "readAt"`,
           [user.id,parsed.data.recipientId,parsed.data.content]);
         const message=inserted.rows[0];
+        const actor = await db.query('SELECT username FROM users WHERE id=$1', [user.id]);
+        const notification = await db.query(
+          `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
+           VALUES($1,$2,'direct_message','Новое сообщение',$3,$4)
+           RETURNING id,kind,title,body,resource_id AS "resourceId",created_at AS "createdAt",read_at AS "readAt",actor_id AS "actorId"`,
+          [parsed.data.recipientId,user.id,actor.rows[0]?.username || 'Пользователь',message.id]);
+        io.to(`user:${parsed.data.recipientId}`).emit('averon:notification:new',{notification:notification.rows[0]});
         io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message});
         ack?.({ok:true,message});
       }catch{ack?.({ok:false,error:'internal_error'});}
