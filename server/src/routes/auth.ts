@@ -101,6 +101,45 @@ async function createRefreshSession(userId: string, request: FastifyRequest): Pr
   return sessionId ? { refreshToken, sessionId } : null;
 }
 
+
+function clientFingerprint(userAgent: string | null | undefined) {
+  const value = userAgent || '';
+  const browser = /Edg\//.test(value) ? 'edge'
+    : /OPR\//.test(value) ? 'opera'
+    : /Firefox\//.test(value) ? 'firefox'
+    : /Chrome\//.test(value) ? 'chrome'
+    : /Safari\//.test(value) ? 'safari' : 'unknown';
+  const os = /Windows/.test(value) ? 'windows'
+    : /Android/.test(value) ? 'android'
+    : /iPhone|iPad/.test(value) ? 'ios'
+    : /Mac OS/.test(value) ? 'macos'
+    : /Linux/.test(value) ? 'linux' : 'unknown';
+  return browser + ':' + os;
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
+}
+
+async function notifySessionSecurity(app: FastifyInstance, user: { email: string; email_verified_at: Date | null }, subject: string, title: string, details: string) {
+  if (!user.email_verified_at || !config.RESEND_API_KEY) return;
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + config.RESEND_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: config.EMAIL_FROM,
+        to: [user.email],
+        subject,
+        html: '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>' + escapeHtml(title) + '</h2><p>' + escapeHtml(details) + '</p><p>Если это были не вы, смените пароль AVERON и завершите остальные сеансы. Не передавайте никому коды подтверждения.</p></div>'
+      })
+    });
+    if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
+  } catch (error) {
+    app.log.warn({ err: error }, 'Failed to send session security notification');
+  }
+}
+
 async function requireAuth(request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) {
   const header = request.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
@@ -266,43 +305,129 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return session;
   });
 
-  app.post('/refresh', async (request, reply) => {
+  app.post('/refresh', { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const parsed = refreshSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input' });
+    const presentedHash = sha256(parsed.data.refreshToken);
+    const currentUserAgent = (request.headers['user-agent'] || '').slice(0, 500);
+    const currentIp = request.ip;
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const current = await client.query<{ id: string; user_id: string; expires_at: Date; revoked_at: Date | null }>(
-        'SELECT id, user_id, expires_at, revoked_at FROM refresh_sessions WHERE token_hash = $1 FOR UPDATE', [sha256(parsed.data.refreshToken)]
+      // Read the owner first, then lock user -> session. This matches the security-hold lock order.
+      const candidate = await client.query<{ id: string; user_id: string }>(
+        'SELECT id,user_id FROM refresh_sessions WHERE token_hash=$1 LIMIT 1', [presentedHash]
+      );
+
+      if (!candidate.rowCount) {
+        const oldToken = await client.query<{ history_id: string; session_id: string; user_id: string }>(
+          'SELECT h.id AS history_id,s.id AS session_id,s.user_id FROM refresh_token_history h JOIN refresh_sessions s ON s.id=h.session_id WHERE h.token_hash=$1 AND h.reuse_detected_at IS NULL LIMIT 1',
+          [presentedHash]
+        );
+        const replay = oldToken.rows[0];
+        if (!replay) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_refresh_token' });
+        }
+        const userResult = await client.query<{ email: string; email_verified_at: Date | null; security_hold_at: Date | null }>(
+          'SELECT email,email_verified_at,security_hold_at FROM users WHERE id=$1 FOR SHARE', [replay.user_id]
+        );
+        const user = userResult.rows[0];
+        const historyLock = await client.query(
+          'SELECT id FROM refresh_token_history WHERE id=$1 AND reuse_detected_at IS NULL FOR UPDATE', [replay.history_id]
+        );
+        const sessionLock = await client.query<{ revoked_at: Date | null; expires_at: Date }>(
+          'SELECT revoked_at,expires_at FROM refresh_sessions WHERE id=$1 FOR UPDATE', [replay.session_id]
+        );
+        const lockedSession = sessionLock.rows[0];
+        if (!user || user.security_hold_at || !historyLock.rowCount || !lockedSession || lockedSession.revoked_at || new Date(lockedSession.expires_at).getTime() <= Date.now()) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_refresh_token' });
+        }
+        await client.query('UPDATE refresh_token_history SET reuse_detected_at=now() WHERE id=$1', [replay.history_id]);
+        await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL', [replay.session_id]);
+        await client.query('DELETE FROM trusted_devices WHERE session_id=$1', [replay.session_id]);
+        await client.query(
+          "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'refresh_token_reuse',$2,$3,$4::jsonb)",
+          [replay.user_id,currentIp,currentUserAgent,JSON.stringify({ sessionId: replay.session_id, action: 'session_revoked' })]
+        );
+        await client.query('COMMIT');
+        if (user.email_verified_at) void notifySessionSecurity(app,user,'AVERON: обнаружено повторное использование токена','Подозрительная активность в AVERON','Обнаружено повторное использование уже заменённого токена. Подозрительный сеанс автоматически завершён.');
+        return reply.code(401).send({ error: 'refresh_token_reuse_detected' });
+      }
+
+      const ownerResult = await client.query<{ email: string; username: string; email_verified_at: Date | null; security_hold_at: Date | null }>(
+        'SELECT email,username,email_verified_at,security_hold_at FROM users WHERE id=$1 FOR SHARE', [candidate.rows[0]!.user_id]
+      );
+      const owner = ownerResult.rows[0];
+      const current = await client.query<{
+        id: string; user_id: string; expires_at: Date; revoked_at: Date | null;
+        ip_address: string | null; user_agent: string | null; ip_changed: boolean;
+      }>(
+        'SELECT id,user_id,expires_at,revoked_at,ip_address::text AS ip_address,user_agent,(ip_address IS NOT NULL AND ip_address <> $3::inet) AS ip_changed FROM refresh_sessions WHERE id=$1 AND token_hash=$2 FOR UPDATE',
+        [candidate.rows[0]!.id,presentedHash,currentIp]
       );
       const session = current.rows[0];
-      if (!session || session.revoked_at || new Date(session.expires_at).getTime() <= Date.now()) {
+      if (!session) {
         await client.query('ROLLBACK');
         return reply.code(401).send({ error: 'invalid_refresh_token' });
       }
-      const userResult = await client.query<{ id: string; email: string; username: string; security_hold_at: Date | null }>(
-        'SELECT id, email, username, security_hold_at FROM users WHERE id = $1', [session.user_id]
+      if (!owner || owner.security_hold_at || session.revoked_at || new Date(session.expires_at).getTime() <= Date.now()) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error: 'invalid_refresh_token' });
+      }
+
+      const uaChanged = !!session.user_agent && clientFingerprint(session.user_agent) !== clientFingerprint(currentUserAgent)
+        && !clientFingerprint(session.user_agent).startsWith('unknown:')
+        && !clientFingerprint(currentUserAgent).startsWith('unknown:');
+      const ipChanged = session.ip_changed;
+      const suspiciousPair = ipChanged && uaChanged;
+
+      await client.query(
+        'INSERT INTO refresh_token_history(session_id,token_hash,rotated_at) VALUES($1,$2,now())',
+        [session.id,presentedHash]
       );
-      const user = userResult.rows[0];
-      if (!user || user.security_hold_at) {
-        await client.query('ROLLBACK');
-        return reply.code(401).send({ error: 'invalid_refresh_token' });
+
+      if (suspiciousPair) {
+        await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE id=$1',[session.id]);
+        await client.query('DELETE FROM trusted_devices WHERE session_id=$1',[session.id]);
+        await client.query(
+          "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'session_anomaly_revoked',$2,$3,$4::jsonb)",
+          [session.user_id,currentIp,currentUserAgent,JSON.stringify({sessionId:session.id,previousIp:session.ip_address,currentIp,previousClient:clientFingerprint(session.user_agent),currentClient:clientFingerprint(currentUserAgent),action:'session_revoked'})]
+        );
+        await client.query('COMMIT');
+        if (owner.email_verified_at) void notifySessionSecurity(app,owner,'AVERON: подозрительный сеанс завершён','Подозрительное изменение сеанса AVERON','IP-адрес и тип браузера/устройства изменились одновременно. Для защиты аккаунта этот сеанс автоматически завершён.');
+        return reply.code(401).send({error:'suspicious_session_revoked'});
       }
+
+      const changeEvents: Array<{type:'session_ip_changed'|'session_user_agent_changed';detail:string}> = [];
+      if (ipChanged) changeEvents.push({type:'session_ip_changed',detail:'IP-адрес изменился'});
+      if (uaChanged) changeEvents.push({type:'session_user_agent_changed',detail:'Тип браузера или операционной системы изменился'});
+      for (const event of changeEvents) {
+        await client.query(
+          'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+          [session.user_id,event.type,currentIp,currentUserAgent,JSON.stringify({sessionId:session.id,previousIp:session.ip_address,currentIp,previousClient:clientFingerprint(session.user_agent),currentClient:clientFingerprint(currentUserAgent)})]
+        );
+      }
+
       const newRefreshToken = randomBytes(48).toString('base64url');
       const expiresAt = new Date(Date.now() + config.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
       await client.query(
-        'UPDATE refresh_sessions SET token_hash = $2, expires_at = $3, last_used_at = now() WHERE id = $1',
-        [session.id, sha256(newRefreshToken), expiresAt]
+        'UPDATE refresh_sessions SET token_hash=$2,expires_at=$3,last_used_at=now(),ip_address=$4,user_agent=$5 WHERE id=$1',
+        [session.id,sha256(newRefreshToken),expiresAt,currentIp,currentUserAgent]
       );
+      await client.query('DELETE FROM refresh_token_history WHERE rotated_at < now() - interval \'90 days\'');
       await client.query('COMMIT');
-      const accessToken = await issueAccessToken(user, session.id);
-      return { user: { id: user.id, username: user.username, email: user.email }, accessToken, refreshToken: newRefreshToken, tokenType: 'Bearer' };
+      if (changeEvents.length && owner.email_verified_at) {
+        void notifySessionSecurity(app,owner,'AVERON: изменение параметров сеанса','Изменились параметры активного сеанса AVERON',changeEvents.map((event)=>event.detail).join('. ')+'. Если это были не вы, смените пароль и завершите неизвестные сеансы.');
+      }
+      const accessToken = await issueAccessToken({id:session.user_id,email:owner.email},session.id);
+      return { user: { id: session.user_id, username: owner.username, email: owner.email }, accessToken, refreshToken: newRefreshToken, tokenType: 'Bearer' };
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     } finally { client.release(); }
   });
-
   app.post('/logout', async (request, reply) => {
     const parsed = refreshSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input' });
