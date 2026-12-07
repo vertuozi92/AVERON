@@ -6,7 +6,7 @@ import { averon } from '@/services/averon';
 
 type Friend = { id: string; username: string; status: 'online' | 'away' | 'busy' | 'offline'; bio?: string };
 type Request = { id: string; senderId: string; senderUsername: string; createdAt: string };
-type Message = { id: string; senderId: string; recipientId?: string; content: string; createdAt: string; readAt?: string | null; deleted?: boolean };
+type Message = { id: string; senderId: string; recipientId?: string; content: string; createdAt: string; readAt?: string | null; editedAt?: string | null; deleted?: boolean };
 type Conversation = { userId: string; username: string; status: Friend['status']; lastMessage?: string | null; lastMessageAt?: string | null; lastMessageSenderId?: string | null; unreadCount: number };
 
 export default function FriendsPage() {
@@ -20,6 +20,9 @@ export default function FriendsPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const bottom = useRef<HTMLDivElement>(null);
@@ -64,9 +67,16 @@ export default function FriendsPage() {
       if (payload.readerId !== selected?.id) return;
       setMessages((old) => old.map((m) => payload.messageIds.includes(m.id) ? { ...m, readAt: payload.readAt } : m));
     };
+    const onUpdated = (payload: { message: Message }) => setMessages((old) => old.map((m) => m.id === payload.message.id ? payload.message : m));
+    const onDeleted = (payload: { message: Message }) => setMessages((old) => old.map((m) => m.id === payload.message.id ? { ...m, content: '', deleted: true } : m));
     socket.on('averon:dm:new', onMessage);
     socket.on('averon:dm:read', onRead);
-    return () => { socket.off('averon:dm:new', onMessage); socket.off('averon:dm:read', onRead); };
+    socket.on('averon:dm:updated', onUpdated);
+    socket.on('averon:dm:deleted', onDeleted);
+    return () => {
+      socket.off('averon:dm:new', onMessage); socket.off('averon:dm:read', onRead);
+      socket.off('averon:dm:updated', onUpdated); socket.off('averon:dm:deleted', onDeleted);
+    };
   }, [selected, user]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
@@ -114,15 +124,51 @@ export default function FriendsPage() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Поиск по переписке не удался'); }
   }
 
+
+  function startReply(message: Message) {
+    setReplyTo(message);
+    setEditingMessageId(null);
+  }
+
+  function startEdit(message: Message) {
+    setEditingMessageId(message.id);
+    setEditDraft(message.content);
+    setReplyTo(null);
+  }
+
+  function saveEdit(event: React.FormEvent) {
+    event.preventDefault();
+    const socket = averon.socket();
+    if (!socket?.connected || !editingMessageId || !editDraft.trim()) return;
+    socket.emit('averon:dm:edit', { messageId: editingMessageId, content: editDraft.trim() },
+      (result: { ok: boolean; error?: string; message?: Message }) => {
+        if (!result?.ok || !result.message) { setError(result?.error || 'Не удалось изменить сообщение'); return; }
+        setMessages((old) => old.map((m) => m.id === result.message!.id ? result.message! : m));
+        setEditingMessageId(null); setEditDraft(''); setError('');
+      });
+  }
+
+  function deleteMessage(message: Message) {
+    if (!window.confirm('Удалить это сообщение у всех участников переписки?')) return;
+    const socket = averon.socket();
+    if (!socket?.connected) { setError('Нет соединения с сервером.'); return; }
+    socket.emit('averon:dm:delete', { messageId: message.id }, (result: { ok: boolean; error?: string; message?: Message }) => {
+      if (!result?.ok || !result.message) { setError(result?.error || 'Не удалось удалить сообщение'); return; }
+      setMessages((old) => old.map((m) => m.id === message.id ? { ...m, content: '', deleted: true } : m));
+    });
+  }
+
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim();
     const socket = averon.socket();
     if (!text || !selected || !socket?.connected) { if (!socket?.connected) setError('Нет соединения с сервером.'); return; }
-    socket.emit('averon:dm:send', { recipientId: selected.id, content: text }, (result: { ok: boolean; error?: string; message?: Message }) => {
+    const content = replyTo ? `↪ ${replyTo.senderId === user?.id ? 'Вы' : selected.username}: ${replyTo.content.slice(0, 180)}\n${text}` : text;
+    socket.emit('averon:dm:send', { recipientId: selected.id, content }, (result: { ok: boolean; error?: string; message?: Message }) => {
       if (!result?.ok || !result.message) { setError(result?.error || 'Сообщение не отправлено'); return; }
       setMessages((old) => old.some((x) => x.id === result.message!.id) ? old : [...old, result.message!]);
       setDraft('');
+      setReplyTo(null);
       setError('');
     });
   }
@@ -167,10 +213,10 @@ export default function FriendsPage() {
             <div className="flex items-center justify-between border-b border-white/10 px-6 py-4"><div><div className="font-semibold">{selected.username}</div><div className="mt-1 text-xs text-white/35">{selected.status === 'online' ? 'В сети' : 'Не в сети'}</div></div><button onClick={() => removeFriend(selected.id)} className="rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-200/70">Удалить из друзей</button></div>
             <form onSubmit={searchMessages} className="flex gap-2 border-b border-white/10 px-6 py-3"><input value={messageSearch} onChange={(e) => setMessageSearch(e.target.value)} placeholder="Поиск по этой переписке" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#1b1f28] px-3 py-2 text-xs outline-none focus:border-[#7186ff]" /><button className="rounded-lg border border-white/10 px-3 py-2 text-xs hover:bg-white/5">Найти</button>{messageSearch && <button type="button" onClick={async () => { setMessageSearch(''); const page = await averon.directHistory(selected.id); setMessages(page.messages); }} className="text-xs text-white/50">Сбросить</button>}</form>
             <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-              {messages.map((m) => <article key={m.id} className="flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{m.senderId === user?.id ? 'Я' : 'AV'}</div><div><div className="flex items-baseline gap-2"><span className="text-sm font-semibold">{m.senderId === user?.id ? user?.username : selected.username}</span><time className="text-[10px] text-white/30">{new Date(m.createdAt).toLocaleString()}</time>{m.senderId === user?.id && <span className="text-[10px] text-[#91a2ff]">{m.readAt ? 'Прочитано' : 'Отправлено'}</span>}</div><p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{m.deleted ? 'Сообщение удалено' : m.content}</p></div></article>)}
+              {messages.map((m) => <article key={m.id} className="group flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{m.senderId === user?.id ? 'Я' : 'AV'}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-2"><span className="text-sm font-semibold">{m.senderId === user?.id ? user?.username : selected.username}</span><time className="text-[10px] text-white/30">{new Date(m.createdAt).toLocaleString()}</time>{m.editedAt && <span className="text-[10px] text-white/30">изменено</span>}{m.senderId === user?.id && <span className="text-[10px] text-[#91a2ff]">{m.readAt ? 'Прочитано' : 'Отправлено'}</span>}</div>{editingMessageId === m.id ? <form onSubmit={saveEdit} className="mt-2 flex gap-2"><input value={editDraft} onChange={(e) => setEditDraft(e.target.value)} maxLength={4000} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#202431] px-3 py-2 text-sm outline-none" /><button className="rounded-lg bg-[#586ff0] px-3 py-1 text-xs">Сохранить</button><button type="button" onClick={() => setEditingMessageId(null)} className="text-xs text-white/50">Отмена</button></form> : <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{m.deleted ? 'Сообщение удалено' : m.content}</p>} {!m.deleted && editingMessageId !== m.id && <div className="mt-1 flex gap-3 opacity-60 transition group-hover:opacity-100"><button onClick={() => startReply(m)} className="text-[10px] text-[#9eacff] hover:text-white">Ответить</button>{m.senderId === user?.id && <><button onClick={() => startEdit(m)} className="text-[10px] text-white/50 hover:text-white">Изменить</button><button onClick={() => deleteMessage(m)} className="text-[10px] text-red-300/70 hover:text-red-200">Удалить</button></>}</div>}</div></article>)}
               {messages.length === 0 && <div className="flex h-full min-h-48 items-center justify-center text-sm text-white/35">Начни личную переписку.</div>}<div ref={bottom} />
             </div>
-            <form onSubmit={sendMessage} className="border-t border-white/10 p-4"><div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2"><textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(e as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={'Сообщение для ' + selected.username} className="min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none" /><button disabled={!draft.trim()} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">Отправить</button></div></form>
+            <form onSubmit={sendMessage} className="border-t border-white/10 p-4">{replyTo && <div className="mb-2 flex items-center justify-between rounded-lg bg-[#242b40] px-3 py-2 text-xs text-white/70"><span>Ответ на сообщение: {(replyTo.content || 'Сообщение удалено').slice(0, 120)}</span><button type="button" onClick={() => setReplyTo(null)} className="ml-3 text-white/50">×</button></div>}<div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2"><textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(e as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={'Сообщение для ' + selected.username} className="min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none" /><button disabled={!draft.trim()} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">Отправить</button></div></form>
           </> : <div className="flex flex-1 items-center justify-center text-sm text-white/40">Выбери друга слева или найди пользователя.</div>}
         </section>
       </div>
