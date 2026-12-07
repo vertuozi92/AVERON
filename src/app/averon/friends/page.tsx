@@ -67,7 +67,7 @@ export default function FriendsPage() {
     socket.on('averon:dm:new', onMessage);
     socket.on('averon:dm:read', onRead);
     return () => { socket.off('averon:dm:new', onMessage); socket.off('averon:dm:read', onRead); };
-  }, [selected]);
+  }, [selected, user]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
