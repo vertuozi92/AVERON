@@ -128,7 +128,7 @@ export const averon = {
 
   async serverReports(serverId: string, status?: 'open'|'reviewing'|'resolved'|'dismissed') {
     const query = status ? `?status=${encodeURIComponent(status)}` : '';
-    return (await request<{ reports: Array<{ id:string; reporterId:string; reporterUsername:string; targetUserId:string; targetUsername:string; category:string; description:string; status:string; resolutionNote:string; createdAt:string; communityMessageId?:string|null }> }>(`/api/servers/${encodeURIComponent(serverId)}/reports${query}`)).reports;
+    return (await request<{ reports: Array<{ id:string; reporterId:string; reporterUsername:string; targetUserId:string; targetUsername:string; category:string; description:string; reportedMessage:string|null; status:string; resolutionNote:string; createdAt:string; communityMessageId?:string|null }> }>(`/api/servers/${encodeURIComponent(serverId)}/reports${query}`)).reports;
   },
 
   async reviewServerReport(serverId: string, reportId: string, status: 'reviewing'|'resolved'|'dismissed', resolutionNote = '') {
