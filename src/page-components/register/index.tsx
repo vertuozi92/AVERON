@@ -35,9 +35,9 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
   function validatePassword(value: string): string {
     value = value.trim();
     if (!value) return t('password-required');
-    if (value.length < 8) return t('password-min-length');
-    if (value.length > 20) return t('password-max-length');
-    if (!/^[A-Za-z0-9@$!%*#?&]{8,20}$/.test(value)) return t('password-invalid-format');
+    if (value.length < 12) return t('password-min-length');
+    if (value.length > 128) return t('password-max-length');
+    if (!/^[^\\s]{12,128}$/.test(value)) return t('password-invalid-format');
     return '';
   }
 
@@ -55,7 +55,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
   function validateUsername(value: string): string {
     value = value.trim();
     if (!value) return t('username-required');
-    if (value.length < 1) return t('username-min-length');
+    if (value.length < 3) return t('username-min-length');
     if (value.length > 32) return t('username-max-length');
     if (!/^[\p{L}\p{N}_]+$/u.test(value)) return t('username-invalid-format');
     return '';
