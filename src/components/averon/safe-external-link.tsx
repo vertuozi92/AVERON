@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { averon } from '@/services/averon';
 
 type Props = {
@@ -13,15 +13,22 @@ type Props = {
 export function SafeExternalLink({ href, children, className, title }: Props) {
   const [warning, setWarning] = useState<{ hostname: string | null; reasons: string[]; url: string } | null>(null);
   const [checking, setChecking] = useState(false);
+  const pendingWindow = useRef<Window | null>(null);
   const [error, setError] = useState('');
 
   async function handleClick(event: React.MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
     setError('');
+    const popup = window.open('about:blank', '_blank');
+    if (!popup) { setError('Браузер заблокировал новую вкладку. Разреши всплывающие окна для AVERON.'); return; }
+    popup.opener = null;
+    pendingWindow.current = popup;
     setChecking(true);
     try {
       const result = await averon.checkExternalLink(href);
       if (!result.allowed || !result.normalizedUrl) {
+        popup.close();
+        pendingWindow.current = null;
         setError(result.reasons.join('. ') || 'Эту ссылку нельзя открыть.');
         return;
       }
@@ -29,8 +36,11 @@ export function SafeExternalLink({ href, children, className, title }: Props) {
         setWarning({ hostname: result.hostname, reasons: result.reasons, url: result.normalizedUrl });
         return;
       }
-      window.open(result.normalizedUrl, '_blank', 'noopener,noreferrer');
+      popup.location.href = result.normalizedUrl;
+      pendingWindow.current = null;
     } catch (reason) {
+      popup.close();
+      pendingWindow.current = null;
       setError(reason instanceof Error ? reason.message : 'Не удалось проверить ссылку');
     } finally { setChecking(false); }
   }
@@ -51,8 +61,8 @@ export function SafeExternalLink({ href, children, className, title }: Props) {
             </ul>
             <p className="mt-3 text-xs leading-5 text-white/40">Эта проверка использует эвристики и не гарантирует обнаружение всех фишинговых сайтов.</p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
-              <button onClick={() => setWarning(null)} className="rounded-lg border border-white/15 px-3 py-2 text-sm">Отмена</button>
-              <button onClick={() => { const url = warning.url; setWarning(null); window.open(url, '_blank', 'noopener,noreferrer'); }} className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-black">Всё равно открыть</button>
+              <button onClick={() => { pendingWindow.current?.close(); pendingWindow.current = null; setWarning(null); }} className="rounded-lg border border-white/15 px-3 py-2 text-sm">Отмена</button>
+              <button onClick={() => { const url = warning.url; if (pendingWindow.current) pendingWindow.current.location.href = url; pendingWindow.current = null; setWarning(null); }} className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-black">Всё равно открыть</button>
             </div>
           </div>
         </div>
