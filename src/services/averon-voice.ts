@@ -53,6 +53,7 @@ export class AveronVoiceSession {
   private readonly consumed = new Set<string>();
   private readonly audioElements = new Map<string, { element: HTMLAudioElement; userId: string }>();
   private readonly peerVolumes = new Map<string, number>();
+  private deafened = false;
   private participants = new Map<string, VoiceParticipant>();
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -370,6 +371,15 @@ export class AveronVoiceSession {
     const normalized = Math.max(0, Math.min(1, volume));
     this.peerVolumes.set(userId, normalized);
     for (const entry of this.audioElements.values()) if (entry.userId === userId) entry.element.volume = normalized;
+  }
+
+  setDeafened(deafened: boolean): void {
+    this.deafened = deafened;
+    for (const entry of this.audioElements.values()) entry.element.muted = deafened;
+  }
+
+  isDeafened(): boolean {
+    return this.deafened;
   }
 
   setMuted(muted: boolean): void {
