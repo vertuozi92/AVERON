@@ -135,7 +135,40 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       const user = result.rows[0]!;
       const session = await createRefreshSession(user.id, request);
       const accessToken = await issueAccessToken(user, session.sessionId);
-      return reply.code(201).send({ user: { id: user.id, username }, accessToken, refreshToken: session.refreshToken, tokenType: 'Bearer' });
+      let verificationEmailSent = false;
+      if (config.RESEND_API_KEY) {
+        const verificationToken = randomBytes(32).toString('base64url');
+        await db.query(
+          'INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
+          [user.id, sha256(verificationToken)]
+        );
+        const verificationUrl = config.PUBLIC_API_URL.replace(/\\/+$/, '') +
+          '/auth/email/verification/confirm?token=' + encodeURIComponent(verificationToken);
+        try {
+          const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + config.RESEND_API_KEY, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              from: config.EMAIL_FROM,
+              to: [email],
+              subject: 'Подтверждение электронной почты AVERON',
+              html: '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Добро пожаловать в AVERON</h2><p>Подтвердите адрес электронной почты, чтобы завершить настройку аккаунта. Ссылка действует 30 минут и используется один раз.</p><p><a href="' + verificationUrl + '">Подтвердить почту</a></p><p>Если вы не создавали аккаунт, проигнорируйте это письмо.</p></div>'
+            })
+          });
+          if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
+          verificationEmailSent = true;
+        } catch (error) {
+          app.log.error({ err: error }, 'Failed to send registration verification email');
+        }
+      }
+      return reply.code(201).send({
+        user: { id: user.id, username, email },
+        accessToken,
+        refreshToken: session.refreshToken,
+        tokenType: 'Bearer',
+        emailVerified: false,
+        verificationEmailSent
+      });
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') return reply.code(409).send({ error: 'account_already_exists' });
       throw error;
