@@ -452,6 +452,11 @@ export const averon = {
       timeout: 10000,
       auth: { token: accessToken }
     });
+    realtime.on('averon:session:revoked', () => {
+      accessToken = null;
+      realtime?.disconnect();
+      if (typeof window !== 'undefined') window.location.href = '/auth';
+    });
     return realtime;
   },
 
