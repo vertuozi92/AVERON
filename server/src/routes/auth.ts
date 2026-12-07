@@ -142,7 +142,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           'INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
           [user.id, sha256(verificationToken)]
         );
-        const verificationUrl = config.PUBLIC_API_URL.replace(/\\/+$/, '') +
+        const verificationUrl = config.PUBLIC_API_URL.replace(/\/+$/, '') +
           '/auth/email/verification/confirm?token=' + encodeURIComponent(verificationToken);
         try {
           const response = await fetch('https://api.resend.com/emails', {
