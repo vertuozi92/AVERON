@@ -48,10 +48,17 @@ export default function FriendsPage() {
     if (!socket) return;
     const onMessage = (payload: { message: Message }) => {
       const m = payload.message;
-      if (!selected || (m.senderId !== selected.id && m.recipientId !== selected.id)) return;
-      setMessages((old) => old.some((x) => x.id === m.id) ? old : [...old, m]);
-      if (m.senderId === selected.id) socket?.emit('averon:dm:read', { senderId: selected.id });
-      setConversations((old) => old.map((item) => item.userId === selected.id ? { ...item, unreadCount: 0, lastMessage: m.content, lastMessageAt: m.createdAt, lastMessageSenderId: m.senderId } : item));
+      const peerId = m.senderId === user?.id ? m.recipientId : m.senderId;
+      if (!peerId) return;
+      const isOpen = selected?.id === peerId;
+      if (isOpen) {
+        setMessages((old) => old.some((x) => x.id === m.id) ? old : [...old, m]);
+        if (m.senderId !== user?.id) socket.emit('averon:dm:read', { senderId: peerId });
+      }
+      setConversations((old) => old.map((item) => item.userId === peerId
+        ? { ...item, unreadCount: isOpen || m.senderId === user?.id ? 0 : item.unreadCount + 1,
+            lastMessage: m.content, lastMessageAt: m.createdAt, lastMessageSenderId: m.senderId }
+        : item));
     };
     const onRead = (payload: { readerId: string; messageIds: string[]; readAt: string | null }) => {
       if (payload.readerId !== selected?.id) return;
