@@ -109,7 +109,7 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
       return reply.code(401).send({ error: 'unauthorized' });
     }
     const active = await db.query(
-      'SELECT 1 FROM refresh_sessions WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()',
+      'SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.security_hold_at IS NULL',
       [payload.sid, payload.sub]
     );
     if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
@@ -181,9 +181,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const email = parsed.data.email.toLowerCase();
     const result = await db.query<{
       id: string; username: string; email: string; password_hash: string;
-      two_factor_enabled: boolean; failed_login_attempts: number; login_locked_until: Date | null;
+      two_factor_enabled: boolean; failed_login_attempts: number; login_locked_until: Date | null; security_hold_at: Date | null;
     }>(
-      'SELECT id, username, email, password_hash, two_factor_enabled, failed_login_attempts, login_locked_until FROM users WHERE email_normalized = $1 LIMIT 1',
+      'SELECT id, username, email, password_hash, two_factor_enabled, failed_login_attempts, login_locked_until, security_hold_at FROM users WHERE email_normalized = $1 LIMIT 1',
       [email]
     );
     const user = result.rows[0];
@@ -216,6 +216,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: 'invalid_credentials' });
     }
     await db.query('UPDATE users SET failed_login_attempts=0, login_locked_until=NULL WHERE id=$1', [user.id]);
+    if (user.security_hold_at) {
+      await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'login_blocked',$2,$3,$4::jsonb)", [user.id, ipAddress, userAgent, JSON.stringify({ reason: 'security_hold' })]);
+      return reply.code(401).send({ error: 'invalid_credentials' });
+    }
     if (user.two_factor_enabled) {
       const challengeToken = await new SignJWT({ purpose: 'averon-2fa-login' })
         .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuedAt()
@@ -272,11 +276,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         await client.query('ROLLBACK');
         return reply.code(401).send({ error: 'invalid_refresh_token' });
       }
-      const userResult = await client.query<{ id: string; email: string; username: string }>(
-        'SELECT id, email, username FROM users WHERE id = $1', [session.user_id]
+      const userResult = await client.query<{ id: string; email: string; username: string; security_hold_at: Date | null }>(
+        'SELECT id, email, username, security_hold_at FROM users WHERE id = $1', [session.user_id]
       );
       const user = userResult.rows[0];
-      if (!user) {
+      if (!user || user.security_hold_at) {
         await client.query('ROLLBACK');
         return reply.code(401).send({ error: 'invalid_refresh_token' });
       }
@@ -323,12 +327,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
       }
-      const result = await client.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[] }>(
-        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
+      const result = await client.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[]; security_hold_at: Date | null }>(
+        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes, security_hold_at FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
         [payload.sub]
       );
       const account = result.rows[0];
-      if (!account || !account.two_factor_secret) {
+      if (!account || !account.two_factor_secret || account.security_hold_at) {
         await client.query('ROLLBACK');
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
@@ -451,11 +455,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const body = z.object({ email: z.string().trim().email().max(254) }).safeParse(request.body);
     if (!body.success) return { accepted: true };
     const email = body.data.email.toLowerCase();
-    const result = await db.query<{ id: string; username: string }>(
-      'SELECT id,username FROM users WHERE email_normalized=$1 LIMIT 1', [email]
+    const result = await db.query<{ id: string; username: string; email_verified_at: Date | null }>(
+      'SELECT id,username,email_verified_at FROM users WHERE email_normalized=$1 LIMIT 1', [email]
     );
     const user = result.rows[0];
-    if (user && config.RESEND_API_KEY) {
+    if (user && user.email_verified_at && config.RESEND_API_KEY) {
       const token = randomBytes(32).toString('base64url');
       await db.query('DELETE FROM password_reset_tokens WHERE expires_at < now() OR consumed_at IS NOT NULL');
       await db.query('INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES ($1,$2,now()+interval \'30 minutes\')', [user.id, sha256(token)]);
@@ -482,7 +486,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   });
 
   app.post('/password/reset', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
-    const body = z.object({ token: z.string().min(32).max(256), password: z.string().min(12).max(128) }).safeParse(request.body);
+    const body = z.object({ token: z.string().min(32).max(256), password: z.string().min(12).max(128), code: z.string().max(32).optional() }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
     const client = await db.connect();
     try {
@@ -496,12 +500,28 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         await client.query('ROLLBACK');
         return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
       }
+      const accountResult = await client.query<{ two_factor_enabled: boolean; two_factor_secret: string | null; two_factor_recovery_hashes: string[]; security_hold_at: Date | null }>(
+        'SELECT two_factor_enabled,two_factor_secret,two_factor_recovery_hashes,security_hold_at FROM users WHERE id=$1 FOR UPDATE', [reset.user_id]
+      );
+      const account = accountResult.rows[0];
+      if (!account) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'invalid_or_expired_reset_token' }); }
+      if (account.two_factor_enabled) {
+        let valid = false;
+        try { valid = !!body.data.code && !!account.two_factor_secret && verifyTotp(decryptSecret(account.two_factor_secret), body.data.code); } catch { valid = false; }
+        if (!valid && body.data.code) {
+          const recoveryHash = sha256(body.data.code.replace(/-/g, '').toUpperCase());
+          const consumed = await client.query('UPDATE users SET two_factor_recovery_hashes=array_remove(two_factor_recovery_hashes,$2) WHERE id=$1 AND $2=ANY(two_factor_recovery_hashes) RETURNING id', [reset.user_id, recoveryHash]);
+          valid = !!consumed.rowCount;
+        }
+        if (!valid) { await client.query('ROLLBACK'); return reply.code(401).send({ error: 'two_factor_verification_required' }); }
+      }
       const passwordHash = await argon2.hash(body.data.password, { type: argon2.argon2id });
-      await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [reset.user_id, passwordHash]);
+      await client.query('UPDATE users SET password_hash=$2,security_hold_at=NULL,security_hold_reason=NULL WHERE id=$1', [reset.user_id, passwordHash]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [reset.user_id]);
       await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE id=$1', [reset.id]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [reset.user_id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [reset.user_id, 'password_reset', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
+      if (account.security_hold_at) await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'security_hold_released',$2,$3)", [reset.user_id, request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       await client.query('COMMIT');
       return { reset: true };
     } catch (error) {
