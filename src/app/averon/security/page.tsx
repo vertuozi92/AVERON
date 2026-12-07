@@ -316,7 +316,7 @@ export default function SecurityPage() {
             {securityEvents.length === 0 ? <p className="text-sm text-white/40">Событий пока нет.</p> : securityEvents.map((event) => (
               <div key={event.id} className="rounded-lg bg-black/20 p-3">
                 <div className="flex flex-wrap justify-between gap-2 text-sm">
-                  <span className="font-medium">{event.eventType === 'new_device_login' ? 'Вход с нового устройства' : event.eventType === 'login_success' ? 'Успешный вход' : event.eventType === 'login_failed' ? 'Неудачная попытка входа' : event.eventType === 'login_blocked' ? 'Вход временно заблокирован' : event.eventType}</span>
+                  <span className="font-medium">{event.eventType === 'new_device_login' ? 'Вход с нового устройства' : event.eventType === 'login_success' ? 'Успешный вход' : event.eventType === 'login_failed' ? 'Неудачная попытка входа' : event.eventType === 'login_blocked' ? 'Вход временно заблокирован' : event.eventType === 'security_hold_activated' ? 'Включён режим повышенной защиты' : event.eventType === 'security_hold_released' ? 'Режим повышенной защиты снят' : event.eventType}</span>
                   <span className="text-xs text-white/40">{date(event.createdAt)}</span>
                 </div>
                 <div className="mt-1 text-xs text-white/40">IP: {event.ipAddress || 'Не определён'} · {deviceName(event.userAgent)}</div>
