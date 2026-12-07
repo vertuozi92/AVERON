@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { db } from './db.js';
 import { attachVoice } from './voice.js';
 
-type AuthenticatedUser = { id: string; email: string };
+type AuthenticatedUser = { id: string; email: string; sessionId: string };
 type SocketData = { user: AuthenticatedUser };
 type Ack = (result: { ok: boolean; error?: string; message?: unknown; seq?: number; t?: number }) => void;
 
@@ -43,12 +43,17 @@ export function attachRealtime(httpServer: HttpServer) {
           : '';
       if (!token) return next(new Error('unauthorized'));
       const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
-      if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return next(new Error('unauthorized'));
+      if (typeof payload.sub !== 'string' || typeof payload.email !== 'string' || typeof payload.sid !== 'string') return next(new Error('unauthorized'));
+      const activeSession = await db.query(
+        'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+        [payload.sid, payload.sub]
+      );
+      if (!activeSession.rowCount) return next(new Error('session_revoked'));
       const user = await db.query<{ id: string; email: string }>(
         'SELECT id, email FROM users WHERE id = $1 LIMIT 1', [payload.sub]
       );
       if (!user.rows[0]) return next(new Error('unauthorized'));
-      (socket.data as SocketData).user = { id: user.rows[0].id, email: user.rows[0].email };
+      (socket.data as SocketData).user = { id: user.rows[0].id, email: user.rows[0].email, sessionId: payload.sid };
       next();
     } catch { next(new Error('unauthorized')); }
   });
