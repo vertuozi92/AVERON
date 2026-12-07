@@ -8,6 +8,7 @@ type Ack = (result: Record<string, unknown> & { ok: boolean; error?: string }) =
 type Peer = {
   socket: Socket;
   userId: string;
+  username: string;
   transports: Map<string, WebRtcTransport>;
   producers: Map<string, Producer>;
   consumers: Map<string, Consumer>;
@@ -109,17 +110,19 @@ export function attachVoice(io: Server) {
         }
         await leaveVoice(io, socket, userId);
         const room = await getRoom(parsed.data.channelId);
-        const peer: Peer = { socket, userId, transports: new Map(), producers: new Map(), consumers: new Map() };
+        const profile = await db.query<{ username: string }>('SELECT username FROM users WHERE id=$1', [userId]);
+        const username = profile.rows[0]?.username ?? 'Участник';
+        const peer: Peer = { socket, userId, username, transports: new Map(), producers: new Map(), consumers: new Map() };
         room.peers.set(socket.id, peer);
         await socket.join(`voice:${parsed.data.channelId}`);
         const existingProducers = [...room.peers.values()]
           .filter((item) => item.socket.id !== socket.id)
           .flatMap((item) => [...item.producers.values()].map((producer) => ({
-            producerId: producer.id, userId: item.userId, kind: producer.kind
+            producerId: producer.id, userId: item.userId, username: item.username, kind: producer.kind
           })));
         ack?.({ ok: true, routerRtpCapabilities: room.router.rtpCapabilities, peers: existingProducers });
         io.to(`voice:${parsed.data.channelId}`).emit('averon:voice:peer-joined', {
-          userId, socketId: socket.id, count: room.peers.size
+          userId, username, socketId: socket.id, count: room.peers.size
         });
       } catch {
         ack?.({ ok: false, error: 'voice_join_failed' });
@@ -189,7 +192,7 @@ export function attachVoice(io: Server) {
         peer.producers.set(producer.id, producer);
         producer.on('transportclose', () => peer.producers.delete(producer.id));
         socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:new-producer', {
-          producerId: producer.id, userId, kind: producer.kind
+          producerId: producer.id, userId, username: peer.username, kind: producer.kind
         });
         ack?.({ ok: true, producerId: producer.id });
       } catch { ack?.({ ok: false, error: 'produce_failed' }); }
