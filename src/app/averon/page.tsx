@@ -30,7 +30,10 @@ export default function AveronHomePage() {
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceParticipants, setVoiceParticipants] = useState<VoiceParticipant[]>([]);
   const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [voiceConnection, setVoiceConnection] = useState<'connected' | 'reconnecting' | 'failed'>('connected');
   const voiceSession = useRef<AveronVoiceSession | null>(null);
+  const voiceReconnectTarget = useRef<{ serverId: string; channel: Channel } | null>(null);
+  const voiceReconnectHandlers = useRef<{ onDisconnect: () => void; onConnect: () => void } | null>(null);
   const socketReady = useRef(false);
   const activeChannel = useRef<{ serverId: string; channelId: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -220,6 +223,25 @@ export default function AveronHomePage() {
       if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
       voiceSession.current.onParticipantsChange = setVoiceParticipants;
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
+      const socket = averon.socket();
+      if (socket && !voiceReconnectHandlers.current) {
+        const onDisconnect = () => {
+          if (voiceReconnectTarget.current) setVoiceConnection('reconnecting');
+        };
+        const onConnect = () => {
+          const target = voiceReconnectTarget.current;
+          if (!target) return;
+          setVoiceConnection('reconnecting');
+          void voiceSession.current?.join(target.serverId, target.channel.id)
+            .then(() => setVoiceConnection('connected'))
+            .catch(() => setVoiceConnection('failed'));
+        };
+        socket.on('disconnect', onDisconnect);
+        socket.on('connect', onConnect);
+        voiceReconnectHandlers.current = { onDisconnect, onConnect };
+      }
+      voiceReconnectTarget.current = { serverId: selectedServer.id, channel };
+      setVoiceConnection('connected');
       await voiceSession.current.join(selectedServer.id, channel.id);
       setVoiceChannel(channel);
       setVoiceMuted(false);
@@ -230,11 +252,19 @@ export default function AveronHomePage() {
   }
 
   async function leaveVoice() {
+    voiceReconnectTarget.current = null;
+    const socket = averon.socket();
+    if (socket && voiceReconnectHandlers.current) {
+      socket.off('disconnect', voiceReconnectHandlers.current.onDisconnect);
+      socket.off('connect', voiceReconnectHandlers.current.onConnect);
+      voiceReconnectHandlers.current = null;
+    }
     await voiceSession.current?.leave();
     setVoiceChannel(null);
     setVoiceMuted(false);
     setVoiceParticipants([]);
     setLocalSpeaking(false);
+    setVoiceConnection('connected');
   }
 
   function toggleMute() {
@@ -338,7 +368,7 @@ export default function AveronHomePage() {
 
         <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
           {voiceChannel && <div className="border-b border-emerald-400/20 bg-[#17241f] px-5 py-3">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-semibold text-emerald-200">Голосовое подключение активно</div><div className="text-xs text-white/45">◖ {voiceChannel.name} · микрофон {voiceMuted ? 'выключен' : 'включён'} · участников: {voiceParticipants.length + 1}</div></div><div className="flex gap-2"><button onClick={toggleMute} className="rounded-lg border border-white/15 px-3 py-2 text-xs">{voiceMuted ? 'Включить микрофон' : 'Выключить микрофон'}</button><button onClick={() => void leaveVoice()} className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">Отключиться</button></div></div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><div className={`text-sm font-semibold ${voiceConnection === 'connected' ? 'text-emerald-200' : voiceConnection === 'reconnecting' ? 'text-amber-200' : 'text-red-200'}`}>{voiceConnection === 'connected' ? 'Голосовое подключение активно' : voiceConnection === 'reconnecting' ? 'Восстанавливаем голосовое соединение…' : 'Не удалось восстановить голосовую связь'}</div><div className="text-xs text-white/45">◖ {voiceChannel.name} · микрофон {voiceMuted ? 'выключен' : 'включён'} · участников: {voiceParticipants.length + 1}</div></div><div className="flex gap-2"><button onClick={toggleMute} className="rounded-lg border border-white/15 px-3 py-2 text-xs">{voiceMuted ? 'Включить микрофон' : 'Выключить микрофон'}</button><button onClick={() => void leaveVoice()} className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">Отключиться</button></div></div>
             <div className="mt-3 flex flex-wrap gap-3">
               <div className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${localSpeaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${localSpeaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{user?.username ?? 'Вы'} · вы</span></div>
               {voiceParticipants.map((participant) => <div key={participant.userId} className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${participant.speaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${participant.speaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{participant.username}</span><input aria-label={`Громкость участника ${participant.userId}`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => voiceSession.current?.setPeerVolume(participant.userId, Number(event.target.value))} className="w-16 accent-[#7186ff]"/></div>)}</div>
