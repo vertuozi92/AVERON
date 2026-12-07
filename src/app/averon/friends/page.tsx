@@ -332,6 +332,17 @@ export default function FriendsPage() {
     }
   }
 
+  async function blockUser(id: string) {
+    if (!window.confirm('Заблокировать пользователя? Дружба будет удалена, а личные сообщения и заявки станут недоступны.')) return;
+    try {
+      await averon.blockUser(id);
+      setFriends((old) => old.filter((item) => item.id !== id));
+      setConversations((old) => old.filter((item) => item.userId !== id));
+      if (selected?.id === id) { setSelected(null); setMessages([]); }
+      setError('');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось заблокировать пользователя'); }
+  }
+
   async function removeFriend(id: string) {
     try {
       await averon.removeFriend(id);
@@ -344,7 +355,7 @@ export default function FriendsPage() {
     <main className="min-h-screen bg-[#111318] text-[#eef0f6]">
       <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
         <a href="/averon" className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#4e70ff] to-[#9b55e8] font-black italic">AV</span><span className="font-bold tracking-[0.18em]">AVERON</span></a>
-        <span className="text-sm text-white/55">{user?.username || 'Друзья'}</span>
+        <nav className="flex items-center gap-2"><a href="/averon/privacy" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/60 hover:bg-white/5">Приватность</a><a href="/averon/profile" className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/60 hover:bg-white/5">Профиль</a><span className="text-sm text-white/55">{user?.username || 'Друзья'}</span></nav>
       </header>
       <div className="mx-auto grid min-h-[calc(100vh-65px)] max-w-7xl grid-cols-1 md:grid-cols-[320px_minmax(0,1fr)]">
         <aside className="border-r border-white/10 bg-[#171a21] p-5">
@@ -369,7 +380,7 @@ export default function FriendsPage() {
         </aside>
         <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
           {selected ? <>
-            <div className="flex items-center justify-between border-b border-white/10 px-6 py-4"><div><div className="font-semibold">{selected.username}</div><div className="mt-1 text-xs text-white/35">{selected.status === 'online' ? 'В сети' : 'Не в сети'}</div></div><button onClick={() => removeFriend(selected.id)} className="rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-200/70">Удалить из друзей</button></div>
+            <div className="flex items-center justify-between border-b border-white/10 px-6 py-4"><div><div className="font-semibold">{selected.username}</div><div className="mt-1 text-xs text-white/35">{selected.status === 'online' ? 'В сети' : 'Не в сети'}</div></div><div className="flex gap-2"><button onClick={() => blockUser(selected.id)} className="rounded-lg border border-red-400/25 px-3 py-2 text-xs text-red-200/80 hover:bg-red-500/10">Заблокировать</button><button onClick={() => removeFriend(selected.id)} className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/55">Удалить из друзей</button></div></div>
             <form onSubmit={searchMessages} className="flex gap-2 border-b border-white/10 px-6 py-3"><input value={messageSearch} onChange={(e) => setMessageSearch(e.target.value)} placeholder="Поиск по этой переписке" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#1b1f28] px-3 py-2 text-xs outline-none focus:border-[#7186ff]" /><button className="rounded-lg border border-white/10 px-3 py-2 text-xs hover:bg-white/5">Найти</button>{messageSearch && <button type="button" onClick={async () => { setMessageSearch(''); const page = await averon.directHistory(selected.id); setMessages(page.messages); }} className="text-xs text-white/50">Сбросить</button>}</form>
             <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
               {messages.map((m) => <article key={m.id} className="group flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{m.senderId === user?.id ? 'Я' : 'AV'}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-2"><span className="text-sm font-semibold">{m.senderId === user?.id ? user?.username : selected.username}</span><time className="text-[10px] text-white/30">{new Date(m.createdAt).toLocaleString()}</time>{m.editedAt && <span className="text-[10px] text-white/30">изменено</span>}{m.senderId === user?.id && <span className="text-[10px] text-[#91a2ff]">{m.readAt ? 'Прочитано' : 'Отправлено'}</span>}</div>{editingMessageId === m.id ? <form onSubmit={saveEdit} className="mt-2 flex gap-2"><input value={editDraft} onChange={(e) => setEditDraft(e.target.value)} maxLength={4000} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#202431] px-3 py-2 text-sm outline-none" /><button className="rounded-lg bg-[#586ff0] px-3 py-1 text-xs">Сохранить</button><button type="button" onClick={() => setEditingMessageId(null)} className="text-xs text-white/50">Отмена</button></form> : <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{m.deleted ? 'Сообщение удалено' : m.content}</p>} {!m.deleted && m.attachment && <div className="mt-2 max-w-sm rounded-lg border border-white/10 bg-[#1b1f28] p-3"><div className="text-xs font-medium">{m.attachment.originalName}</div><div className="mt-1 text-[10px] text-white/40">{(m.attachment.sizeBytes / 1024).toFixed(1)} КБ · {m.attachment.mimeType}</div>{m.attachment.mimeType.startsWith("image/") && <AttachmentImage attachment={m.attachment} />}{m.attachment.mimeType.startsWith("audio/") && <AttachmentAudio attachment={m.attachment} />}<button onClick={async () => { try { const blob = await averon.downloadAttachment(m.attachment!.id); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = m.attachment!.originalName; link.click(); URL.revokeObjectURL(url); } catch (e) { setError(e instanceof Error ? e.message : "Ошибка скачивания"); } }} className="mt-2 rounded-md bg-[#303957] px-3 py-1.5 text-xs">Скачать файл</button></div>} {!m.deleted && editingMessageId !== m.id && <div className="mt-1 flex gap-3 opacity-60 transition group-hover:opacity-100"><button onClick={() => startReply(m)} className="text-[10px] text-[#9eacff] hover:text-white">Ответить</button>{m.senderId === user?.id && <><button onClick={() => startEdit(m)} className="text-[10px] text-white/50 hover:text-white">Изменить</button><button onClick={() => deleteMessage(m)} className="text-[10px] text-red-300/70 hover:text-red-200">Удалить</button></>}</div>}</div></article>)}
