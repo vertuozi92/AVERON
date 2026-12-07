@@ -309,6 +309,10 @@ export default function SecurityPage() {
             <button onClick={() => navigator.clipboard.writeText(recoveryCodes.join('\n'))} className="mt-3 rounded-lg border border-amber-200/30 px-3 py-2 text-xs text-amber-100">Копировать коды</button>
           </div>}
         </section>
+        <section className="mb-5 rounded-xl border border-sky-400/20 bg-[#171a21] p-4">
+          <h2 className="font-semibold text-sky-100">Защита активных сеансов</h2>
+          <p className="mt-1 text-xs leading-5 text-white/50">AVERON отслеживает повторное использование уже заменённых refresh-токенов. При таком событии сеанс автоматически отзывается. Изменение IP или типа браузера по отдельности фиксируется и отправляет уведомление; если оба признака изменились одновременно, сеанс завершается автоматически. Обычная смена IP сама по себе не отключает тебя от аккаунта.</p>
+        </section>
         <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
           <h2 className="font-semibold">История безопасности</h2>
           <p className="mt-1 text-xs text-white/40">Последние входы и неудачные попытки авторизации.</p>
@@ -316,7 +320,7 @@ export default function SecurityPage() {
             {securityEvents.length === 0 ? <p className="text-sm text-white/40">Событий пока нет.</p> : securityEvents.map((event) => (
               <div key={event.id} className="rounded-lg bg-black/20 p-3">
                 <div className="flex flex-wrap justify-between gap-2 text-sm">
-                  <span className="font-medium">{event.eventType === 'new_device_login' ? 'Вход с нового устройства' : event.eventType === 'login_success' ? 'Успешный вход' : event.eventType === 'login_failed' ? 'Неудачная попытка входа' : event.eventType === 'login_blocked' ? 'Вход временно заблокирован' : event.eventType === 'security_hold_activated' ? 'Включён режим повышенной защиты' : event.eventType === 'security_hold_released' ? 'Режим повышенной защиты снят' : event.eventType}</span>
+                  <span className="font-medium">{event.eventType === 'new_device_login' ? 'Вход с нового устройства' : event.eventType === 'login_success' ? 'Успешный вход' : event.eventType === 'login_failed' ? 'Неудачная попытка входа' : event.eventType === 'login_blocked' ? 'Вход временно заблокирован' : event.eventType === 'security_hold_activated' ? 'Включён режим повышенной защиты' : event.eventType === 'security_hold_released' ? 'Режим повышенной защиты снят' : event.eventType === 'refresh_token_reuse' ? 'Повторное использование токена, сеанс завершён' : event.eventType === 'session_ip_changed' ? 'Изменился IP-адрес сеанса' : event.eventType === 'session_user_agent_changed' ? 'Изменился браузер или устройство' : event.eventType === 'session_anomaly_revoked' ? 'Подозрительный сеанс автоматически завершён' : event.eventType}</span>
                   <span className="text-xs text-white/40">{date(event.createdAt)}</span>
                 </div>
                 <div className="mt-1 text-xs text-white/40">IP: {event.ipAddress || 'Не определён'} · {deviceName(event.userAgent)}</div>
