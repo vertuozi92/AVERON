@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import { config } from './config.js';
 import { checkDatabase, db } from './db.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { attachRealtime } from './realtime.js';
 
 const app = Fastify({
   logger: true,
@@ -65,6 +66,7 @@ process.once('SIGTERM', () => void shutdown('SIGTERM'));
 
 try {
   await app.listen({ host: config.HOST, port: config.PORT });
+  attachRealtime(app.server);
 } catch (error) {
   app.log.error(error);
   await db.end();
