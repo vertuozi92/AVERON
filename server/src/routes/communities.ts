@@ -171,7 +171,9 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
       `SELECT id,sender_id AS "senderId",
               CASE WHEN deleted_at IS NULL THEN content ELSE '' END AS content,
               created_at AS "createdAt",edited_at AS "editedAt",
-              (deleted_at IS NOT NULL) AS "deleted"
+              (deleted_at IS NOT NULL) AS "deleted",
+              (SELECT json_build_object('id',a.id,'originalName',a.original_name,'mimeType',a.mime_type,'sizeBytes',a.size_bytes)
+               FROM community_message_attachments a WHERE a.message_id=community_messages.id LIMIT 1) AS attachment
        FROM community_messages WHERE server_id=$1 AND channel_id=$2
          AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
        ORDER BY created_at DESC LIMIT $3`,[params.data.serverId,params.data.channelId,query.data.limit,query.data.before??null]
