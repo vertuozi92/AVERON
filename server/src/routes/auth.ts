@@ -509,7 +509,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   });
 
   app.post('/2fa/recovery-codes/regenerate', { preHandler: requireAuth, config: { rateLimit: { max: 3, timeWindow: '15 minutes' } } }, async (request, reply) => {
-    const body = z.object({ password:z.string().min(1).max(128), code:z.string().regex(/^\\d{6}$/) }).safeParse(request.body);
+    const body = z.object({ password:z.string().min(1).max(128), code:z.string().regex(/^\d{6}$/) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
     const client = await db.connect();
     let user: { id:string; email:string; email_verified_at:Date|null; password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean } | undefined;
