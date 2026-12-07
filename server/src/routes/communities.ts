@@ -95,6 +95,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
     const server=await db.query("SELECT id FROM community_servers WHERE id=$1 AND visibility='public'",[params.data.serverId]);
     if (!server.rowCount) return reply.code(404).send({ error: 'public_server_not_found' });
+    const banned=await db.query("SELECT 1 FROM community_bans WHERE server_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>now())",[params.data.serverId,request.authUser!.id]);
+    if (banned.rowCount) return reply.code(403).send({ error: 'banned_from_server' });
     await db.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'member') ON CONFLICT DO NOTHING",[params.data.serverId,request.authUser!.id]);
     return { joined: true };
   });
