@@ -156,6 +156,26 @@ export const averon = {
     return await request<{ message: Message }>(`/api/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' });
   },
 
+
+  async restoreSession(refreshToken: string) {
+    const session = await this.refresh(refreshToken);
+    this.setAccessToken(session.accessToken);
+    return session;
+  },
+
+  async currentUser() {
+    return await this.me();
+  },
+
+  async requestLogout(refreshToken: string | null) {
+    try {
+      if (refreshToken) await this.logout(refreshToken);
+    } finally {
+      this.setAccessToken(null);
+      this.disconnect();
+    }
+  },
+
   connect(): Socket {
     if (!accessToken) throw new Error('Sign in to AVERON before connecting realtime');
     const endpoint = Env.get().AVERON_WS_URL.trim();
