@@ -182,12 +182,10 @@ export class AveronVoiceSession {
       if (!result.consumer) throw new Error('Сервер не создал входящий медиапоток');
       const consumer = await this.recvTransport.consume(result.consumer);
       const stream = new MediaStream([consumer.track]);
-      const element = document.createElement(consumer.kind === 'audio' ? 'audio' : 'video');
-      element.autoplay = true;
-      element.playsInline = true;
-      element.srcObject = stream;
-      if (element instanceof HTMLAudioElement) {
-        element.controls = false;
+      if (consumer.kind === 'audio') {
+        const element = document.createElement('audio');
+        element.autoplay = true;
+        element.srcObject = stream;
         element.volume = this.peerVolumes.get(peer.userId) ?? 1;
         this.audioElements.set(consumer.id, { element, userId: peer.userId });
         document.body.appendChild(element);
