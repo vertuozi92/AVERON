@@ -5,8 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { averonSession } from '@/services/averon-session';
 import { openErrorDialog } from '@/services';
 
-import { openAlertDialog } from '@/services';
-
 interface RegisterPageProps {
   display: boolean;
   onBackToLoginBtnClick: () => void;
