@@ -18,6 +18,8 @@ export default function CommunityManagePage() {
   const [notice, setNotice] = useState('');
   const [inviteUrl, setInviteUrl] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  const [inviteExpiry, setInviteExpiry] = useState('168');
+  const [inviteUses, setInviteUses] = useState('0');
 
   async function reload() {
     const [nextMembers, nextBans] = await Promise.all([averon.serverMembers(serverId), averon.serverBans(serverId)]);
@@ -44,11 +46,18 @@ export default function CommunityManagePage() {
   }
 
   async function makeInvite() {
+    setBusy('invite'); setError(''); setNotice('');
     try {
-      const invite = await averon.createInvite(serverId, { expiresInHours: 24 * 7, maxUses: null });
-      setInviteUrl(`${window.location.origin}/averon/invite/${invite.token}`);
-      setNotice('Приглашение создано на 7 дней.');
+      const invite = await averon.createInvite(serverId, {
+        expiresInHours: inviteExpiry === 'never' ? null : Number(inviteExpiry),
+        maxUses: inviteUses === '0' ? null : Number(inviteUses)
+      });
+      const url = `${window.location.origin}/averon/invite/${invite.token}`;
+      setInviteUrl(url);
+      await navigator.clipboard?.writeText(url).catch(() => undefined);
+      setNotice('Приглашение создано. Ссылка скопирована в буфер обмена.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось создать приглашение'); }
+    finally { setBusy(null); }
   }
 
   return <main className="min-h-screen bg-[#111318] text-[#eef0f6]">
@@ -61,8 +70,12 @@ export default function CommunityManagePage() {
       {error && <div className="rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
       {notice && <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">{notice}</div>}
       <section className="rounded-2xl border border-white/10 bg-[#171a21] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Приглашение</h2><p className="mt-1 text-xs text-white/40">Ссылка действует 7 дней, число использований не ограничено.</p></div><button onClick={makeInvite} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold">Создать ссылку</button></div>
-        {inviteUrl && <div className="mt-4 flex flex-wrap gap-2"><input readOnly value={inviteUrl} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-xs"/><button onClick={() => navigator.clipboard.writeText(inviteUrl)} className="rounded-lg border border-white/15 px-3 py-2 text-xs">Копировать</button></div>}
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Приглашения</h2><p className="mt-1 text-xs text-white/40">Настрой срок действия и лимит использований ссылки.</p></div><button disabled={busy !== null} onClick={() => void makeInvite()} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">Создать ссылку</button></div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="text-xs text-white/55">Срок действия<select value={inviteExpiry} onChange={(event) => setInviteExpiry(event.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-sm text-white"><option value="24">24 часа</option><option value="168">7 дней</option><option value="720">30 дней</option><option value="never">Без срока</option></select></label>
+          <label className="text-xs text-white/55">Максимум использований<select value={inviteUses} onChange={(event) => setInviteUses(event.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-sm text-white"><option value="0">Без лимита</option><option value="1">1 раз</option><option value="5">5 раз</option><option value="10">10 раз</option><option value="50">50 раз</option></select></label>
+        </div>
+        {inviteUrl && <div className="mt-4 flex flex-wrap gap-2"><input readOnly value={inviteUrl} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-xs"/><button onClick={() => void navigator.clipboard?.writeText(inviteUrl)} className="rounded-lg border border-white/15 px-3 py-2 text-xs">Копировать</button></div>}
       </section>
       <section className="rounded-2xl border border-white/10 bg-[#171a21] p-5">
         <h2 className="mb-4 font-semibold">Участники ({members.length})</h2>
@@ -72,7 +85,7 @@ export default function CommunityManagePage() {
             <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{member.username}</div><div className="text-[10px] text-white/35">{member.role} · с {new Date(member.joinedAt).toLocaleDateString()}</div></div>
             {member.role !== 'owner' && <><select aria-label={`Роль ${member.username}`} value={member.role} onChange={(event) => void run(`role-${member.userId}`, () => averon.updateMemberRole(serverId, member.userId, event.target.value as 'admin'|'moderator'|'member'), 'Роль обновлена.')} className="rounded-lg border border-white/10 bg-[#101218] px-2 py-2 text-xs"><option value="member">Участник</option><option value="moderator">Модератор</option><option value="admin">Администратор</option></select>
             <button disabled={busy !== null} onClick={() => { if (window.confirm(`Исключить ${member.username} из сообщества?`)) void run(`kick-${member.userId}`, () => averon.kickMember(serverId, member.userId), 'Участник исключён.'); }} className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/60 disabled:opacity-40">Исключить</button>
-            <button disabled={busy !== null} onClick={() => { const reason = window.prompt('Причина блокировки (необязательно):') ?? null; if (reason !== null) void run(`ban-${member.userId}`, () => averon.banMember(serverId, member.userId, reason), 'Участник заблокирован.'); }} className="rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-200 disabled:opacity-40">Заблокировать</button></>}
+            <button disabled={busy !== null} onClick={() => { const reason = window.prompt('Причина блокировки (необязательно):') ?? null; if (reason !== null) { const rawHours = window.prompt('Срок в часах. Оставь пустым для бессрочной блокировки:', ''); if (rawHours !== null) { const hours = rawHours.trim() ? Number(rawHours) : null; if (hours !== null && (!Number.isInteger(hours) || hours < 1 || hours > 8760)) setError('Срок должен быть целым числом от 1 до 8760 часов.'); else void run(`ban-${member.userId}`, () => averon.banMember(serverId, member.userId, reason, hours), 'Участник заблокирован.'); } } }} className="rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-200 disabled:opacity-40">Заблокировать</button></>}
           </div>)}
         </div>}
       </section>
