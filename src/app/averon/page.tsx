@@ -7,7 +7,8 @@ import { AveronVoiceSession, type VoiceParticipant, type VoiceScreenShare, type 
 
 type Server = { id: string; name: string; description: string; visibility: string; role: string };
 type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
-type Message = { id: string; senderId: string; channelId?: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean };
+type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
+type Message = { id: string; senderId: string; channelId?: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean; attachment?: Attachment | null };
 
 function ScreenShareTile({ share }: { share: VoiceScreenShare }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -43,6 +44,7 @@ export default function AveronHomePage() {
   const [discoverResults, setDiscoverResults] = useState<Array<{ id: string; name: string; description: string; memberCount: number }>>([]);
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
@@ -254,20 +256,19 @@ export default function AveronHomePage() {
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || !selectedServer || !selectedChannel || sending) return;
+    if ((!content && !attachmentFile) || !selectedServer || !selectedChannel || sending) return;
     const socket = averon.socket();
     if (!socket?.connected) { setError('Нет соединения с сервером. Переподключаемся…'); return; }
-    setSending(true);
-    setError('');
-    socket.emit('averon:message:send', { serverId: selectedServer.id, channelId: selectedChannel.id, content }, (result: { ok: boolean; error?: string; message?: Message }) => {
-      setSending(false);
-      if (!result?.ok || !result.message) {
-        setError(result?.error || 'Сообщение не отправлено');
-        return;
-      }
-      setMessages((current) => current.some((item) => item.id === result.message!.id) ? current : [...current, result.message!]);
-      setDraft('');
-    });
+    setSending(true); setError('');
+    try {
+      const uploaded = attachmentFile ? await averon.uploadChannelAttachment(selectedServer.id, selectedChannel.id, attachmentFile) : null;
+      socket.emit('averon:message:send', { serverId: selectedServer.id, channelId: selectedChannel.id, content, ...(uploaded ? { attachmentId: uploaded.id } : {}) }, (result: { ok: boolean; error?: string; message?: Message }) => {
+        setSending(false);
+        if (!result?.ok || !result.message) { setError(result?.error || 'Сообщение не отправлено'); return; }
+        setMessages((current) => current.some((item) => item.id === result.message!.id) ? current : [...current, result.message!]);
+        setDraft(''); setAttachmentFile(null);
+      });
+    } catch (e) { setSending(false); setError(e instanceof Error ? e.message : 'Не удалось загрузить файл'); }
   }
 
   async function joinVoice(channel: Channel) {
@@ -635,16 +636,16 @@ export default function AveronHomePage() {
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{message.senderId === user?.id ? 'Я' : 'AV'}</div>
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-2"><span className="text-sm font-semibold">{message.senderId === user?.id ? user?.username : 'Участник'}</span><time className="text-[10px] text-white/30">{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[10px] text-white/30">изменено</span>}</div>
-                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{message.deleted ? <i className="text-white/30">Сообщение удалено</i> : message.content}</p>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{message.deleted ? <i className="text-white/30">Сообщение удалено</i> : message.content}</p>{!message.deleted && message.attachment && <div className="mt-2 max-w-sm rounded-lg border border-white/10 bg-[#1b1f28] p-3"><div className="text-xs font-medium">{message.attachment.originalName}</div><div className="mt-1 text-[10px] text-white/40">{(message.attachment.sizeBytes / 1024).toFixed(1)} КБ · {message.attachment.mimeType}</div>{message.attachment.mimeType.startsWith("image/") && <ChannelAttachmentImage attachment={message.attachment} />}<button onClick={async () => { try { const blob=await averon.downloadAttachment(message.attachment!.id); const url=URL.createObjectURL(blob); const link=document.createElement("a"); link.href=url; link.download=message.attachment!.originalName; link.click(); URL.revokeObjectURL(url); } catch(e) { setError(e instanceof Error ? e.message : "Ошибка скачивания"); } }} className="mt-2 rounded-md bg-[#303957] px-3 py-1.5 text-xs">Скачать файл</button></div>
                     </div>
                   </article>
                 ))}
                 <div ref={bottomRef} />
               </div>
               <form onSubmit={sendMessage} className="border-t border-white/10 p-4">
-                <div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2 focus-within:border-[#7186ff]/60">
+                {attachmentFile && <div className="mb-2 flex items-center justify-between rounded-lg bg-[#202431] px-3 py-2 text-xs"><span className="truncate">{attachmentFile.name}</span><button type="button" onClick={() => setAttachmentFile(null)} className="ml-3 text-white/50">×</button></div>}<div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2 focus-within:border-[#7186ff]/60"><label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs">＋<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain" className="hidden" onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)} /></label>
                   <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={`Написать в #${selectedChannel.name}`} className="max-h-32 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none placeholder:text-white/30" />
-                  <button disabled={!draft.trim() || sending} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold hover:bg-[#6c80ff] disabled:opacity-40">{sending ? '…' : 'Отправить'}</button>
+                  <button disabled={(!draft.trim() && !attachmentFile) || sending} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold hover:bg-[#6c80ff] disabled:opacity-40">{sending ? '…' : 'Отправить'}</button>
                 </div>
                 <p className="mt-2 px-2 text-[10px] text-white/25">Enter отправляет · Shift+Enter переносит строку</p>
               </form>
