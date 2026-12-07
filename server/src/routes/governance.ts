@@ -59,6 +59,28 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   return {member:r.rows[0]};
  });
 
+ app.post('/servers/:serverId/transfer-ownership',{preHandler:requireAuth},async(request,reply)=>{
+  const p=paramsSchema.safeParse(request.params);
+  const b=z.object({userId:z.string().uuid()}).strict().safeParse(request.body);
+  if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
+  if(!b.success)return reply.code(400).send({error:'invalid_target_user'});
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT owner_id FROM community_servers WHERE id=$1 FOR UPDATE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   if(server.rows[0].owner_id!==request.authUser!.id){await client.query('ROLLBACK');return reply.code(403).send({error:'owner_only');}
+   if(b.data.userId===request.authUser!.id){await client.query('ROLLBACK');return reply.code(409).send({error:'already_owner'});}
+   const target=await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR UPDATE',[p.data.serverId,b.data.userId]);
+   if(!target.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'target_must_be_member'});}
+   await client.query("UPDATE community_members SET role='admin' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,request.authUser!.id]);
+   await client.query("UPDATE community_members SET role='owner' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,b.data.userId]);
+   await client.query('UPDATE community_servers SET owner_id=$2,updated_at=now() WHERE id=$1',[p.data.serverId,b.data.userId]);
+   await client.query('COMMIT');
+   return {transferred:true,ownerId:b.data.userId};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ });
+
  app.post('/servers/:serverId/invites',{preHandler:requireAuth},async(request,reply)=>{
   const p=paramsSchema.safeParse(request.params);
   const b=z.object({expiresInHours:z.number().int().min(1).max(24*30).nullable().default(24*7),maxUses:z.number().int().min(1).max(10000).nullable().default(null)}).strict().safeParse(request.body??{});
