@@ -4,6 +4,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './db.js';
+import { attachVoice } from './voice.js';
 
 type AuthenticatedUser = { id: string; email: string };
 type SocketData = { user: AuthenticatedUser };
@@ -21,6 +22,8 @@ export function attachRealtime(httpServer: HttpServer) {
     pingTimeout: 20_000,
     maxHttpBufferSize: 1_000_000
   });
+
+  attachVoice(io);
 
   const onlineCounts = new Map<string, number>();
   const broadcastPresence = async (userId: string, online: boolean) => {
