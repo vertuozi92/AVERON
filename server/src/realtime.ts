@@ -12,7 +12,7 @@ type Ack = (result: { ok: boolean; error?: string; message?: unknown; seq?: numb
 
 const channelJoinSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid()});
 const channelMessageSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().min(1).max(4000)});
-const directMessageSchema=z.object({recipientId:z.string().uuid(),content:z.string().trim().min(1).max(4000)});
+const directMessageSchema=z.object({recipientId:z.string().uuid(),content:z.string().trim().max(4000).default(''),attachmentId:z.string().uuid().optional()}).refine((value)=>value.content.length>0 || Boolean(value.attachmentId));
 
 export function attachRealtime(httpServer: HttpServer) {
   const io = new Server(httpServer, {
@@ -120,20 +120,34 @@ export function attachRealtime(httpServer: HttpServer) {
       try{
         const friendship=await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2',[user.id,parsed.data.recipientId]);
         if(!friendship.rowCount){ack?.({ok:false,error:'friendship_required'});return;}
+        if(parsed.data.attachmentId){
+          const pending=await db.query('SELECT 1 FROM direct_message_attachments WHERE id=$1 AND uploader_id=$2 AND recipient_id=$3 AND message_id IS NULL',[parsed.data.attachmentId,user.id,parsed.data.recipientId]);
+          if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
+        }
         const inserted=await db.query(
           `INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3)
            RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,created_at AS "createdAt",read_at AS "readAt"`,
           [user.id,parsed.data.recipientId,parsed.data.content]);
         const message=inserted.rows[0];
-        const actor = await db.query('SELECT username FROM users WHERE id=$1', [user.id]);
-        const notification = await db.query(
+        let attachment=null;
+        if(parsed.data.attachmentId){
+          const linked=await db.query(
+            `UPDATE direct_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND recipient_id=$4 AND message_id IS NULL
+             RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
+            [message.id,parsed.data.attachmentId,user.id,parsed.data.recipientId]);
+          attachment=linked.rows[0] ?? null;
+          if(!attachment){await db.query('DELETE FROM direct_messages WHERE id=$1',[message.id]);ack?.({ok:false,error:'attachment_not_found'});return;}
+        }
+        const actor=await db.query('SELECT username FROM users WHERE id=$1',[user.id]);
+        const notification=await db.query(
           `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
            VALUES($1,$2,'direct_message','Новое сообщение',$3,$4)
            RETURNING id,kind,title,body,resource_id AS "resourceId",created_at AS "createdAt",read_at AS "readAt",actor_id AS "actorId"`,
           [parsed.data.recipientId,user.id,actor.rows[0]?.username || 'Пользователь',message.id]);
+        const fullMessage={...message,attachment};
         io.to(`user:${parsed.data.recipientId}`).emit('averon:notification:new',{notification:notification.rows[0]});
-        io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message});
-        ack?.({ok:true,message});
+        io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message:fullMessage});
+        ack?.({ok:true,message:fullMessage});
       }catch{ack?.({ok:false,error:'internal_error'});}
     });
 
