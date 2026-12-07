@@ -208,7 +208,7 @@ export default function SecurityPage() {
     try {
       await averon.disableTwoFactor(disablePassword, totpCode.trim());
       setTwoFactorEnabled(false); setDisablePassword(''); setTotpCode('');
-      setRecoveryCodes([]); setMessage('Двухфакторная защита отключена.');
+      setRecoveryCodes([]); setRemainingRecoveryCodes(0); setMessage('Двухфакторная защита отключена.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось отключить 2FA'); }
     finally { setBusy(''); }
   }
