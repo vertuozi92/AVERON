@@ -78,6 +78,10 @@ export const averon = {
     return (await request<{ user: User }>('/api/me')).user;
   },
 
+  async userProfile(userId: string) {
+    return (await request<{ user: User & { createdAt?: string } }>(`/api/users/${encodeURIComponent(userId)}`)).user;
+  },
+
   async updateProfile(update: { username?: string; bio?: string; avatarUrl?: string | null; status?: 'online' | 'away' | 'busy' }) {
     return (await request<{ user: User }>('/api/me', { method: 'PATCH', body: JSON.stringify(update) })).user;
   },
