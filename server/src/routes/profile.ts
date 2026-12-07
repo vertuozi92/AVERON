@@ -57,7 +57,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     const filename = randomUUID() + extension;
     await mkdir(avatarDirectory, { recursive: true });
     await writeFile(join(avatarDirectory, filename), request.body, { flag: 'wx' });
-    const avatarUrl = config.PUBLIC_API_URL.replace(/\\/$/, '') + '/api/avatars/' + filename;
+    const avatarUrl = (config.PUBLIC_API_URL.endsWith('/') ? config.PUBLIC_API_URL.slice(0, -1) : config.PUBLIC_API_URL) + '/api/avatars/' + filename;
     const result = await db.query(
       `UPDATE users SET avatar_url = $2, updated_at = now()
        WHERE id = $1
@@ -70,7 +70,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   });
 
   app.get('/avatars/:filename', async (request, reply) => {
-    const params = z.object({ filename: z.string().regex(/^[0-9a-f-]{36}\\.(jpg|png|webp)$/i) }).safeParse(request.params);
+    const params = z.object({ filename: z.string().regex(/^[0-9a-f-]{36}[.](jpg|png|webp)$/i) }).safeParse(request.params);
     if (!params.success) return reply.code(404).send({ error: 'not_found' });
     const filename = params.data.filename;
     const filePath = join(avatarDirectory, filename);
