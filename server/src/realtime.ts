@@ -127,6 +127,41 @@ export function attachRealtime(httpServer: HttpServer) {
       }catch{ack?.({ok:false,error:'internal_error'});}
     });
 
+
+    socket.on('averon:message:edit', async (payload: unknown, ack?: Ack) => {
+      const parsed=z.object({messageId:z.string().uuid(),serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().min(1).max(4000)}).safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      try{
+        const member=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        if(!member.rowCount){ack?.({ok:false,error:'membership_required'});return;}
+        const updated=await db.query(
+          `UPDATE community_messages SET content=$5,edited_at=now()
+           WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+           RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt",edited_at AS "editedAt"`,
+          [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id,parsed.data.content]);
+        if(!updated.rowCount){ack?.({ok:false,error:'message_not_found'});return;}
+        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:updated',{message:updated.rows[0]});
+        ack?.({ok:true,message:updated.rows[0]});
+      }catch{ack?.({ok:false,error:'internal_error'});}
+    });
+
+    socket.on('averon:message:delete', async (payload: unknown, ack?: Ack) => {
+      const parsed=z.object({messageId:z.string().uuid(),serverId:z.string().uuid(),channelId:z.string().uuid()}).safeParse(payload);
+      if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
+      try{
+        const member=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        if(!member.rowCount){ack?.({ok:false,error:'membership_required'});return;}
+        const removed=await db.query(
+          `UPDATE community_messages SET content='',deleted_at=now()
+           WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+           RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
+          [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id]);
+        if(!removed.rowCount){ack?.({ok:false,error:'message_not_found'});return;}
+        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:deleted',{message:removed.rows[0]});
+        ack?.({ok:true,message:removed.rows[0]});
+      }catch{ack?.({ok:false,error:'internal_error'});}
+    });
+
     socket.on('averon:dm:read', async (payload: unknown, ack?: Ack) => {
       const parsed=z.object({senderId:z.string().uuid()}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
