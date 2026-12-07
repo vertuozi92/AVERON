@@ -139,6 +139,18 @@ export const averon = {
     return await request<{ revoked: boolean; current: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   },
 
+  async trustedDevices() {
+    return await request<{ devices: Array<{ id: string; label: string; trustedAt: string; lastSeenAt: string; sessionId: string; userAgent: string | null; ipAddress: string | null; sessionCreatedAt: string; sessionLastUsedAt: string | null; current: boolean }> }>('/auth/trusted-devices');
+  },
+
+  async trustCurrentDevice(label: string, password: string, code?: string) {
+    return await request<{ device: { id: string; label: string; trustedAt: string; lastSeenAt: string } }>('/auth/trusted-devices/current', { method: 'POST', body: JSON.stringify({ label, password, code }) });
+  },
+
+  async revokeTrustedDevice(deviceId: string) {
+    return await request<{ revoked: boolean }>('/auth/trusted-devices/' + encodeURIComponent(deviceId), { method: 'DELETE' });
+  },
+
   async revokeAllSessions(password: string, code?: string) {
     return await request<{ revoked: number; currentSessionRevoked: boolean }>('/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify({ password, code }) });
   },
