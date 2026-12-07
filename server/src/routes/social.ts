@@ -1,0 +1,164 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { jwtVerify } from 'jose';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { db } from '../db.js';
+
+type AuthUser = { id: string; email: string };
+declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
+
+async function requireAuth(request: FastifyRequest, reply: any) {
+  const header = request.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return reply.code(401).send({ error: 'unauthorized' });
+  try {
+    const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    request.authUser = { id: payload.sub, email: payload.email };
+  } catch {
+    return reply.code(401).send({ error: 'unauthorized' });
+  }
+}
+
+const userIdSchema = z.object({ userId: z.string().uuid() });
+const requestIdSchema = z.object({ requestId: z.string().uuid() });
+const messageSchema = z.object({ content: z.string().trim().min(1).max(4000) });
+
+export async function registerSocialRoutes(app: FastifyInstance) {
+  app.get('/users/search', { preHandler: requireAuth }, async (request, reply) => {
+    const query = z.object({ q: z.string().trim().min(2).max(32) }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid_search' });
+    const result = await db.query(
+      `SELECT id, username, bio, avatar_url AS "avatarUrl", status
+       FROM users WHERE username_normalized LIKE $1 AND id <> $2
+       ORDER BY username_normalized LIMIT 20`,
+      [`${query.data.q.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`, request.authUser!.id]
+    );
+    return { users: result.rows };
+  });
+
+  app.get('/friends', { preHandler: requireAuth }, async (request) => {
+    const result = await db.query(
+      `SELECT u.id, u.username, u.bio, u.avatar_url AS "avatarUrl", u.status, u.last_seen_at AS "lastSeenAt"
+       FROM friendships f JOIN users u ON u.id = f.friend_id
+       WHERE f.user_id = $1 ORDER BY u.username_normalized`,
+      [request.authUser!.id]
+    );
+    return { friends: result.rows };
+  });
+
+  app.get('/friend-requests', { preHandler: requireAuth }, async (request) => {
+    const result = await db.query(
+      `SELECT fr.id, fr.sender_id AS "senderId", fr.receiver_id AS "receiverId",
+              fr.created_at AS "createdAt", u.username AS "senderUsername"
+       FROM friend_requests fr JOIN users u ON u.id = fr.sender_id
+       WHERE fr.receiver_id = $1 AND fr.status = 'pending'
+       ORDER BY fr.created_at DESC`,
+      [request.authUser!.id]
+    );
+    return { requests: result.rows };
+  });
+
+  app.post('/friend-requests/:userId', { preHandler: requireAuth }, async (request, reply) => {
+    const params = userIdSchema.safeParse(request.params);
+    if (!params.success || params.data.userId === request.authUser!.id) return reply.code(400).send({ error: 'invalid_user_id' });
+    const targetId = params.data.userId;
+    const exists = await db.query('SELECT 1 FROM users WHERE id = $1', [targetId]);
+    if (!exists.rowCount) return reply.code(404).send({ error: 'user_not_found' });
+    const friends = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [request.authUser!.id, targetId]);
+    if (friends.rowCount) return reply.code(409).send({ error: 'already_friends' });
+    const pending = await db.query(
+      `SELECT id FROM friend_requests WHERE status = 'pending'
+       AND ((sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1)) LIMIT 1`,
+      [request.authUser!.id, targetId]
+    );
+    if (pending.rowCount) return reply.code(409).send({ error: 'request_already_pending' });
+    const result = await db.query(
+      `INSERT INTO friend_requests (sender_id, receiver_id) VALUES ($1, $2)
+       RETURNING id, sender_id AS "senderId", receiver_id AS "receiverId", created_at AS "createdAt"`,
+      [request.authUser!.id, targetId]
+    );
+    return reply.code(201).send({ request: result.rows[0] });
+  });
+
+  app.post('/friend-requests/:requestId/accept', { preHandler: requireAuth }, async (request, reply) => {
+    const params = requestIdSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_request_id' });
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const found = await client.query<{ sender_id: string; receiver_id: string }>(
+        `SELECT sender_id, receiver_id FROM friend_requests
+         WHERE id = $1 AND receiver_id = $2 AND status = 'pending' FOR UPDATE`,
+        [params.data.requestId, request.authUser!.id]
+      );
+      const row = found.rows[0];
+      if (!row) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'request_not_found' }); }
+      await client.query("UPDATE friend_requests SET status = 'accepted', updated_at = now() WHERE id = $1", [params.data.requestId]);
+      await client.query('INSERT INTO friendships (user_id, friend_id) VALUES ($1, $2), ($2, $1) ON CONFLICT DO NOTHING', [row.sender_id, row.receiver_id]);
+      await client.query('COMMIT');
+      return { accepted: true };
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+  });
+
+  app.post('/friend-requests/:requestId/reject', { preHandler: requireAuth }, async (request, reply) => {
+    const params = requestIdSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_request_id' });
+    const result = await db.query(
+      `UPDATE friend_requests SET status = 'rejected', updated_at = now()
+       WHERE id = $1 AND receiver_id = $2 AND status = 'pending' RETURNING id`,
+      [params.data.requestId, request.authUser!.id]
+    );
+    if (!result.rowCount) return reply.code(404).send({ error: 'request_not_found' });
+    return { rejected: true };
+  });
+
+  app.delete('/friends/:userId', { preHandler: requireAuth }, async (request, reply) => {
+    const params = userIdSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
+    const result = await db.query(
+      'DELETE FROM friendships WHERE user_id = $1 AND friend_id = $2 RETURNING user_id',
+      [request.authUser!.id, params.data.userId]
+    );
+    await db.query('DELETE FROM friendships WHERE user_id = $1 AND friend_id = $2', [params.data.userId, request.authUser!.id]);
+    if (!result.rowCount) return reply.code(404).send({ error: 'friend_not_found' });
+    return { removed: true };
+  });
+
+  app.get('/messages/:userId', { preHandler: requireAuth }, async (request, reply) => {
+    const params = userIdSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
+    const limitQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(request.query);
+    if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_limit' });
+    const me = request.authUser!.id, other = params.data.userId;
+    const friend = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [me, other]);
+    if (!friend.rowCount) return reply.code(403).send({ error: 'friendship_required' });
+    const result = await db.query(
+      `SELECT id, sender_id AS "senderId", recipient_id AS "recipientId",
+              content, created_at AS "createdAt", read_at AS "readAt"
+       FROM direct_messages
+       WHERE (sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1)
+       ORDER BY created_at DESC LIMIT $3`,
+      [me, other, limitQuery.data.limit]
+    );
+    return { messages: result.rows.reverse() };
+  });
+
+  app.post('/messages/:userId', { preHandler: requireAuth }, async (request, reply) => {
+    const params = userIdSchema.safeParse(request.params);
+    const body = messageSchema.safeParse(request.body);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid_message', details: body.error.flatten() });
+    const me = request.authUser!.id, other = params.data.userId;
+    const friend = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [me, other]);
+    if (!friend.rowCount) return reply.code(403).send({ error: 'friendship_required' });
+    const result = await db.query(
+      `INSERT INTO direct_messages (sender_id, recipient_id, content)
+       VALUES ($1, $2, $3)
+       RETURNING id, sender_id AS "senderId", recipient_id AS "recipientId", content, created_at AS "createdAt"`,
+      [me, other, body.data.content]
+    );
+    return reply.code(201).send({ message: result.rows[0] });
+  });
+}
