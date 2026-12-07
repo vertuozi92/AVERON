@@ -13,7 +13,7 @@ const schema = z.object({
   PUBLIC_API_URL: z.string().url().default('http://localhost:4500'),
   PUBLIC_APP_URL: z.string().url().default('http://localhost:3000'),
   RESEND_API_KEY: z.string().default(''),
-  EMAIL_FROM: z.string().email().default('AVERON <noreply@averon.local>'),
+  EMAIL_FROM: z.string().default('AVERON <noreply@averon.local>'),
   MEDIASOUP_LISTEN_IP: z.string().default('0.0.0.0'),
   MEDIASOUP_ANNOUNCED_IP: z.string().optional().default(''),
   MEDIASOUP_RTC_MIN_PORT: z.coerce.number().int().min(1024).max(65535).default(40000),
