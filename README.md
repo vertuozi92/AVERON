@@ -1,58 +1,115 @@
-# RiceCall
+# AVERON
 
-[官方網站](https://ricecall.com) · [版本下載](https://github.com/NerdyHomeReOpen/RiceCall/releases/tag/latest)
+**AVERON** — проект настольного голосового мессенджера для Windows и других поддерживаемых платформ. Цель проекта — создать самостоятельное приложение с текстовыми каналами, голосовыми комнатами, личными сообщениями, списком друзей и собственной серверной инфраструктурой.
 
-RiceCall 是由社群獨立開發的語音聊天桌面程式。這個 repository 包含 Electron 主程序與 Next.js 畫面；帳號、語音群、頻道等資料由 RiceCall Main Service 提供。職責與契約見 RiceCallBlueprint 的 [`docs/services/app.md`](https://github.com/NerdyHomeReOpen/RiceCallBlueprint/blob/main/docs/services/app.md)。
+> **Текущий статус:** проект находится в разработке. Эта версия создана на основе открытого исходного кода RiceCall. Ребрендинг и оформление AVERON уже начаты, но собственный сервер ещё предстоит разработать и подключить. Пока это не завершено, нельзя считать приложение полностью независимым от инфраструктуры исходного проекта.
 
-## 使用聲明
+## Что планируется
 
-RiceCall（RC 語音）由 NerdyHomeReOpen 獨立開發，與原 RaidCall 開發團隊、伺服器或官方組織無關。所有版本目前皆為測試版本，請自行評估使用風險。帳號、等級、VIP、語音群等資料可能重置、遺失或刪除。
+- Текстовые каналы и история сообщений.
+- Голосовые комнаты и общение в реальном времени.
+- Друзья и личные сообщения.
+- Очереди, список участников и статусы.
+- Управление микрофоном, звуком и голосовыми настройками.
+- Собственная регистрация, авторизация и база данных.
+- Собственный API, WebSocket и сервер голосовой связи.
+- Автоматические обновления приложения.
+- Тёмный интерфейс AVERON с сине-фиолетовыми акцентами.
 
-RiceCall 不是 RaidCall 的延續、重製或官方授權版本，也不提供 RaidCall 服務還原、技術支援或帳號資料恢復。本專案由社群以非商業目的開發，內容供學術研究與技術交流。如有版權、商標等疑慮，請聯繫團隊協商。
+Функции будут отмечаться как готовые только после реализации и проверки. Наличие пункта в этом списке означает цель разработки, а не обещание, что функция уже работает.
 
-問題可透過應用程式右上角「意見反饋」、[GitHub Issues](https://github.com/NerdyHomeReOpen/RiceCall/issues) 或 [Discord](https://discord.gg/s86Yra4dUb) 回報。團隊保留對測試資料與服務的最終決定權。
+## Происхождение и благодарности
 
-## 下載與參與
+Клиентская часть AVERON основана на проекте [RiceCall](https://github.com/NerdyHomeReOpen/RiceCall), созданном командой NerdyHomeReOpen. Мы сохраняем исходные уведомления об авторских правах и условия лицензии для заимствованного кода.
 
-一般使用者可從[官方網站](https://ricecall.com)或 [GitHub 最新版本](https://github.com/NerdyHomeReOpen/RiceCall/releases/tag/latest)下載適用平台的安裝檔；下載前請閱讀上方使用聲明。開發者可填寫[參與表單](https://forms.gle/ZowwAS22dGpKkGcZ8)或提交 [Pull Request](https://github.com/NerdyHomeReOpen/RiceCall/pulls)。
+AVERON — отдельный независимый проект. Он не является официальным продуктом RaidCall, RiceCall или их команд, не связан с ними организационно и не должен восприниматься как официальный сервис этих проектов.
 
-## 設定
+## Лицензия
 
-需要 Node.js 26.13.1（`.node-version`）、Yarn 1.22.22（`corepack enable`），以及目標平台的 Electron 打包工具鏈。
+Исходный код RiceCall распространяется по лицензии MIT. Оригинальный файл `LICENSE` сохранён без изменений, чтобы не удалять авторство и условия исходного проекта.
+
+Для удобства русскоязычных участников добавлен [неофициальный перевод MIT на русский язык](LICENSE.ru.md). Перевод носит информационный характер; при расхождениях следует обращаться к оригинальному тексту `LICENSE`.
+
+Правила поведения в сообществах и при использовании сервиса AVERON описаны отдельно в [ПРАВИЛАХ AVERON](AVERON_RULES.md). Эти правила не заменяют лицензию на исходный код.
+
+Перед распространением сборок необходимо дополнительно учитывать лицензии сторонних библиотек, шрифтов, изображений, звуков и иных ресурсов, а также права на товарные знаки и брендинг.
+
+## Технологии
+
+Текущая клиентская основа использует:
+
+- Electron
+- Next.js
+- React
+- TypeScript
+- Socket.IO client
+- mediasoup-client
+
+Серверная часть AVERON должна разрабатываться отдельно. Планируемая архитектура включает API, WebSocket, базу данных и сервер голосовой связи. Конкретный состав и версии серверных компонентов будут зафиксированы после проектирования backend.
+
+## Требования для разработки клиента
+
+По конфигурации текущего исходного проекта:
+
+- Node.js 26 или новее; версия проекта указана в файле `.node-version`.
+- Yarn 1.22.22.
+- Инструменты сборки Electron для целевой операционной системы.
+
+## Настройка
+
+Скопируйте пример конфигурации:
 
 ```bash
 cp .env.example .env
 ```
 
-| Key | 用途 | 必填 |
-| --- | --- | --- |
-| `MAIN_SERVICE_URL` | Main Service 的 HTTP 網址 | 是 |
-| `MAIN_SERVICE_WS_URL` | Main Service 的 WebSocket 網址 | 是 |
-| `DOCS_BASE_URL` | StaticJson 網址（語系、國家、工作人員清單） | 是 |
-| `WEBSITE_PUBLIC_URL` | 網站網址，結尾不加 `/` | 是 |
-| `SHOW_PUBLIC_URL` | Show 網址，結尾不加 `/` | 是 |
-| `ERROR_SUBMISSION_URL` | 錯誤回報網址 | 否 |
+Текущая клиентская основа использует следующие переменные окружения:
 
-要連測試伺服器時，另建 `.env.dev`，只寫要覆蓋的 key。在登入頁選「切換伺服器」→ 測試伺服器，Main Service、StaticJson、Website、Show 的網址就改用 `.env.dev` 的值（StaticJson 的 Dev 站是 `https://docs-dev.ricecall.com`）；選擇會保存。web 版讀不到 `.env.dev`，測試伺服器的網址在建置時從 `MAIN_SERVICE_DEV_URL`、`MAIN_SERVICE_WS_DEV_URL`、`DOCS_BASE_DEV_URL`、`WEBSITE_PUBLIC_DEV_URL`、`SHOW_PUBLIC_DEV_URL` 寫入。
+| Переменная | Назначение |
+| --- | --- |
+| `MAIN_SERVICE_URL` | HTTP-адрес API основного сервиса исходной клиентской архитектуры |
+| `MAIN_SERVICE_WS_URL` | WebSocket-адрес основного сервиса |
+| `DOCS_BASE_URL` | Адрес сервиса справочных данных |
+| `WEBSITE_PUBLIC_URL` | Публичный адрес сайта |
+| `SHOW_PUBLIC_URL` | Публичный адрес сервиса Show |
+| `ERROR_SUBMISSION_URL` | Необязательный адрес отправки отчётов об ошибках |
 
-## 開發
+**Важно:** наличие этих переменных в текущей конфигурации не означает, что собственная инфраструктура AVERON уже готова. Не публикуйте секреты, токены, пароли и приватные адреса в репозитории. Перед выпуском самостоятельной версии адреса исходных сервисов должны быть заменены на инфраструктуру AVERON.
+
+## Установка зависимостей и разработка
 
 ```bash
+corepack enable
 yarn install --frozen-lockfile
-yarn dev            # 同時開 Next.js 與 Electron
-yarn dev:web        # 只開 web 版，http://localhost:3000
-yarn dev:electron   # 只開 Electron，要先有 web 在跑
-yarn verify         # lint、check-names、typecheck、build:ci、test；CI 跑的就是這條
 ```
 
-`yarn build:ci` 只產生 Next.js 與 Electron 的編譯產物；`yarn build` 另外呼叫 electron-builder 產生目前平台的安裝檔，Linux `.deb` 用 `yarn build:deb`，macOS `.dmg` 用 `yarn build:dmg`。`yarn start` 用已建置的產物啟動 web 與 Electron。
+Основные команды:
 
-## 部署
+```bash
+yarn dev            # Next.js и Electron одновременно
+yarn dev:web        # только веб-интерфейс
+yarn dev:electron   # только Electron, при запущенном web dev server
+yarn verify         # lint, проверка имён, типы, сборка и тесты
+yarn build:ci       # сборка Next.js и Electron
+yarn build          # сборка приложения и установщика
+yarn build:deb      # пакет Linux DEB
+yarn build:dmg      # образ macOS DMG
+```
 
-功能分支 PR 到 `dev`；發版時開 PR `dev` → `main`，用 merge commit 合併，不要勾刪除分支，否則 `dev` 會被刪掉。
+Для Windows установщик создаётся командой `yarn build`. Готовые артефакты помещаются в каталог `dist`, если конфигурация сборки не переопределена.
 
-- 正式版：在 `main` 的 commit 打 `X.Y.Z` tag 並推送，`release-main.yml` 建出五個平台並建立 draft release，驗收後以 `gh release edit X.Y.Z --draft=false` 公開。測試版：推 `X.Y.Z-dev.*` tag，`release-dev.yml` 直接建出公開的 prerelease。完整步驟與發版前檢查見 RiceCallBlueprint 的 [`docs/operations/app-and-staticjson.md`](https://github.com/NerdyHomeReOpen/RiceCallBlueprint/blob/main/docs/operations/app-and-staticjson.md)。
-- 打包用的網址來自 GitHub Environment `dev` 與 `prod` 的 secrets，兩邊都要設；workflow 用的是 tag 那個 commit 上的版本與設定。
-- 某個平台建置失敗時用 `gh run rerun <run-id> --failed` 重跑，不用移動或重推 tag。
-- web 版由 Cloudflare Pages 從 `main` 建置；正式網址與上面五個 `*_DEV_URL` 都設在 Cloudflare Pages 專案的環境變數，少了 `*_DEV_URL` 時 web 版切到測試伺服器會連不上。`.node-version` 是給 Cloudflare Pages 用的，刪掉或降版會讓建置失敗。
-- 兩個 release workflow 的建置設定（寫環境檔用 `shell: bash`、`windows-2022`、`macos-15`、`npm install -g --force corepack`、不打 rpm、`fail-fast: false`）都是修過的問題，原因見上面的 Blueprint 文件，不要改回去。
+## Принципы проекта
+
+1. **Самостоятельность.** Конечная цель — собственный backend и собственная инфраструктура AVERON.
+2. **Безопасность.** Не хранить пароли в открытом виде; использовать безопасное хеширование паролей, защищённые сессии и проверку доступа.
+3. **Прозрачность.** Не выдавать незавершённые функции за готовые.
+4. **Уважение к пользователям.** Соблюдать [правила AVERON](AVERON_RULES.md), защищать приватность и не допускать травлю, спам и угрозы.
+5. **Сохранение авторства.** Не удалять лицензионные уведомления и упоминания исходных авторов из заимствованных частей проекта.
+
+## Сообщения об ошибках и предложения
+
+Ошибки и предложения по развитию AVERON можно публиковать в разделе [Issues](https://github.com/vertuozi92/AVERON/issues). Перед публикацией не прикладывайте пароли, токены, приватные данные и содержимое личных переписок.
+
+---
+
+**AVERON — независимый проект в разработке.**
