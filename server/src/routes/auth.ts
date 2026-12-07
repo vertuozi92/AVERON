@@ -340,8 +340,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           await client.query('ROLLBACK');
           return reply.code(401).send({ error: 'invalid_refresh_token' });
         }
-        const userResult = await client.query<{ email: string; email_verified_at: Date | null; security_hold_at: Date | null }>(
-          'SELECT email,email_verified_at,security_hold_at FROM users WHERE id=$1 FOR SHARE', [replay.user_id]
+        const userResult = await client.query<{ id: string; email: string; email_verified_at: Date | null; security_hold_at: Date | null }>(
+          'SELECT id,email,email_verified_at,security_hold_at FROM users WHERE id=$1 FOR SHARE', [replay.user_id]
         );
         const user = userResult.rows[0];
         const historyLock = await client.query(
@@ -367,8 +367,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(401).send({ error: 'refresh_token_reuse_detected' });
       }
 
-      const ownerResult = await client.query<{ email: string; username: string; email_verified_at: Date | null; security_hold_at: Date | null }>(
-        'SELECT email,username,email_verified_at,security_hold_at FROM users WHERE id=$1 FOR SHARE', [candidate.rows[0]!.user_id]
+      const ownerResult = await client.query<{ id: string; email: string; username: string; email_verified_at: Date | null; security_hold_at: Date | null }>(
+        'SELECT id,email,username,email_verified_at,security_hold_at FROM users WHERE id=$1 FOR SHARE', [candidate.rows[0]!.user_id]
       );
       const owner = ownerResult.rows[0];
       const current = await client.query<{
