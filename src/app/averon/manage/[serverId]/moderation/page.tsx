@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { averonSession } from '@/services/averon-session';
 import { averon } from '@/services/averon';
 
-type Report = { id:string; reporterId:string; reporterUsername:string; targetUserId:string; targetUsername:string; category:string; description:string; status:string; resolutionNote:string; createdAt:string; communityMessageId?:string|null };
+type Report = { id:string; reporterId:string; reporterUsername:string; targetUserId:string; targetUsername:string; category:string; description:string; reportedMessage:string|null; status:string; resolutionNote:string; createdAt:string; communityMessageId?:string|null };
 type AuditEntry = { id:string; actorId:string|null; actorUsername:string|null; targetUserId:string|null; targetUsername:string|null; action:string; details:Record<string,unknown>; createdAt:string };
 const statusLabel:Record<string,string>={open:'Новая',reviewing:'На проверке',resolved:'Решена',dismissed:'Отклонена'};
 const categoryLabel:Record<string,string>={harassment:'Домогательства / травля',spam:'Спам',impersonation:'Выдаёт себя за другого',inappropriate_content:'Недопустимый контент',threats:'Угрозы',other:'Другое'};
@@ -65,7 +65,8 @@ export default function ModerationPage() {
           {reports.map(report=><article key={report.id} className="rounded-xl border border-white/10 bg-[#101218] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-sm font-semibold">{report.targetUsername} <span className="font-normal text-white/35">· жалоба от {report.reporterUsername}</span></div><span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] text-white/65">{statusLabel[report.status]||report.status}</span></div>
             <div className="mt-2 text-xs text-amber-200/80">{categoryLabel[report.category]||report.category}</div>
-            {report.description&&<p className="mt-2 whitespace-pre-wrap text-sm text-white/75">{report.description}</p>}
+            {report.description&&<p className="mt-2 whitespace-pre-wrap text-sm text-white/75">Комментарий: {report.description}</p>}
+            {report.reportedMessage&&<blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-[#7186ff] bg-white/5 px-3 py-2 text-sm text-white/75">{report.reportedMessage}</blockquote>}
             {report.communityMessageId&&<p className="mt-2 text-[10px] text-white/35">ID сообщения: {report.communityMessageId}</p>}
             <div className="mt-2 text-[10px] text-white/30">{new Date(report.createdAt).toLocaleString()}</div>
             {report.resolutionNote&&<p className="mt-2 text-xs text-white/45">Решение: {report.resolutionNote}</p>}
