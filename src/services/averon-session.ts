@@ -11,6 +11,17 @@ export type AveronSessionUser = {
   lastSeenAt?: string;
 };
 
+function decodeBase64Url(value:string):ArrayBuffer {
+  const base64=value.replace(/-/g,'+').replace(/_/g,'/');
+  const binary=atob(base64+'='.repeat((4-base64.length%4)%4));
+  return Uint8Array.from(binary,(char)=>char.charCodeAt(0)).buffer;
+}
+function encodeBase64Url(value:ArrayBuffer):string {
+  const bytes=new Uint8Array(value); let binary='';
+  for(const byte of bytes) binary+=String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+}
+
 export const averonSession = {
   async signIn(email: string, password: string): Promise<AveronSessionUser | { requiresTwoFactor: true; challengeToken: string }> {
     const session = await averon.login({ email: email.trim(), password });
@@ -22,6 +33,35 @@ export const averonSession = {
     await modules.default.saveAveronRefreshToken(session.refreshToken);
     averon.connect();
     return session.user;
+  },
+
+  async signInWithPasskey(): Promise<AveronSessionUser | { requiresTwoFactor: true; challengeToken: string }> {
+    const options = await averon.passkeyLoginOptions();
+    const publicKey: PublicKeyCredentialRequestOptions = {
+      ...options,
+      challenge: decodeBase64Url(options.challenge),
+      allowCredentials: options.allowCredentials?.map((item: any) => ({...item,id:decodeBase64Url(item.id)}))
+    };
+    const credential = await navigator.credentials.get({ publicKey }) as PublicKeyCredential | null;
+    if (!credential) throw new Error('Вход по Passkey отменён.');
+    const response = credential.response as AuthenticatorAssertionResponse;
+    const result = await averon.verifyPasskeyLogin({
+      id: credential.id, rawId: encodeBase64Url(credential.rawId), type: credential.type,
+      authenticatorAttachment: credential.authenticatorAttachment,
+      response: {
+        clientDataJSON: encodeBase64Url(response.clientDataJSON),
+        authenticatorData: encodeBase64Url(response.authenticatorData),
+        signature: encodeBase64Url(response.signature),
+        userHandle: response.userHandle ? encodeBase64Url(response.userHandle) : null
+      },
+      clientExtensionResults: credential.getClientExtensionResults()
+    });
+    if (result.requiresTwoFactor && result.challengeToken) return {requiresTwoFactor:true,challengeToken:result.challengeToken};
+    if (!result.accessToken || !result.refreshToken || !result.user) throw new Error('Сервер вернул неполный ответ авторизации.');
+    averon.setAccessToken(result.accessToken);
+    await modules.default.saveAveronRefreshToken(result.refreshToken);
+    averon.connect();
+    return result.user;
   },
 
   async completeTwoFactorSignIn(challengeToken: string, code: string): Promise<AveronSessionUser> {
