@@ -34,7 +34,8 @@ export class AveronVoiceSession {
   private stream: MediaStream | null = null;
   private screenStream: MediaStream | null = null;
   private screenProducer: MediasoupTypes.Producer | null = null;
-  private readonly remoteScreens = new Map<string, VoiceScreenShare>();\n  private readonly videoConsumerUsers = new Map<string, string>();
+  private readonly remoteScreens = new Map<string, VoiceScreenShare>();
+  private readonly videoConsumerUsers = new Map<string, string>();
   private channelId: string | null = null;
   private pendingProducers: VoicePeer[] = [];
   private readonly consumed = new Set<string>();
@@ -68,7 +69,8 @@ export class AveronVoiceSession {
     this.publishParticipants();
   };
   private publishParticipants() { this.onParticipantsChange?.([...this.participants.values()]); }
-  private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };\n  private onNewProducer = (peer: VoicePeer) => {
+  private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };
+  private onNewProducer = (peer: VoicePeer) => {
     if (!this.device || !this.recvTransport || !this.channelId) {
       this.pendingProducers.push(peer);
       return;
@@ -85,7 +87,8 @@ export class AveronVoiceSession {
     socket.on('averon:voice:new-producer', this.onNewProducer);
     socket.on('averon:voice:peer-joined', this.onPeerJoined);
     socket.on('averon:voice:peer-left', this.onPeerLeft);
-    socket.on('averon:voice:speaking', this.onPeerSpeaking);\n    socket.on('averon:voice:producer-closed', this.onProducerClosed);
+    socket.on('averon:voice:speaking', this.onPeerSpeaking);
+    socket.on('averon:voice:producer-closed', this.onProducerClosed);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true, noiseSuppression: true, autoGainControl: true
@@ -251,7 +254,8 @@ export class AveronVoiceSession {
       socket.off('averon:voice:new-producer', this.onNewProducer);
       socket.off('averon:voice:peer-joined', this.onPeerJoined);
       socket.off('averon:voice:peer-left', this.onPeerLeft);
-      socket.off('averon:voice:speaking', this.onPeerSpeaking);\n      socket.off('averon:voice:producer-closed', this.onProducerClosed);
+      socket.off('averon:voice:speaking', this.onPeerSpeaking);
+      socket.off('averon:voice:producer-closed', this.onProducerClosed);
       if (this.localSpeaking) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: false });
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
