@@ -50,7 +50,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
         'SELECT sender_id AS "senderId",recipient_id AS "recipientId" FROM direct_messages WHERE id=$1 AND deleted_at IS NULL',
         [value.directMessageId]);
       const row=message.rows[0];
-      if(!row||row.senderId!==value.targetUserId||![row.senderId,row.recipientId].includes(me))
+      if(!row||row.senderId!==value.targetUserId||row.recipientId!==me)
         return reply.code(400).send({error:'direct_message_reference_invalid'});
       if(value.serverId||value.channelId)return reply.code(400).send({error:'unexpected_community_reference'});
     } else if(value.serverId||value.channelId) {
