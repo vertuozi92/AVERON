@@ -2,7 +2,8 @@ import dynamic from 'next/dynamic';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import * as ipc from '@/main/ipc';
+import { averonSession } from '@/services/averon-session';
+import { openErrorDialog } from '@/services';
 
 import { openAlertDialog } from '@/services';
 
@@ -13,12 +14,10 @@ interface RegisterPageProps {
 
 const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display, onBackToLoginBtnClick }) => {
   const { t } = useTranslation();
-  const [account, setAccount] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [username, setUsername] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [confirmPassword, setConfirmPassword] = useState<string>('');
-  const [accountError, setAccountError] = useState<string>('');
   const [passwordError, setPasswordError] = useState<string>('');
   const [confirmPasswordError, setConfirmPasswordError] = useState<string>('');
   const [emailError, setEmailError] = useState<string>('');
@@ -26,25 +25,14 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   const canSubmit =
-    !!account.trim() &&
     !!password.trim() &&
     !!username.trim() &&
     !!email.trim() &&
     !!confirmPassword.trim() &&
-    !accountError &&
     !passwordError &&
     !confirmPasswordError &&
     !usernameError &&
     !emailError;
-
-  function validateAccount(value: string): string {
-    value = value.trim();
-    if (!value) return t('account-required');
-    if (value.length < 4) return t('account-min-length');
-    if (value.length > 16) return t('account-max-length');
-    if (!/^[A-Za-z0-9_\.]+$/.test(value)) return t('account-invalid-format');
-    return '';
-  }
 
   function validatePassword(value: string): string {
     value = value.trim();
@@ -78,10 +66,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
 
-    if (name === 'account') {
-      setAccount(value);
-      setAccountError(validateAccount(value));
-    } else if (name === 'password') {
+    if (name === 'password') {
       setPassword(value);
       setPasswordError(validatePassword(value));
     } else if (name === 'confirmPassword') {
@@ -99,9 +84,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
   const handleInputBlur = (e: React.FocusEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
 
-    if (name === 'account') {
-      setAccountError(validateAccount(value));
-    } else if (name === 'password') {
+    if (name === 'password') {
       setPasswordError(validatePassword(value));
     } else if (name === 'confirmPassword') {
       setConfirmPasswordError(validateConfirmPassword(value, password));
@@ -114,10 +97,6 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
-
-    if (!account.trim()) {
-      setAccountError(t('please-input-account'));
-    }
 
     if (!password.trim()) {
       setPasswordError(t('please-input-password'));
@@ -135,15 +114,17 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
       setEmailError(t('please-input-email'));
     }
 
+    if (!canSubmit) return;
     setIsLoading(true);
 
-    await ipc.auth.register({ account, password, email, username, locale: ipc.systemSettings.locale.get() }).then((res) => {
-      if (res.success) {
-        openAlertDialog(t(res.message, { '0': email }), onBackToLoginBtnClick);
-      }
-    });
-
-    setIsLoading(false);
+    try {
+      await averonSession.signUp({ username, email, password });
+      window.location.href = '/';
+    } catch (error) {
+      openErrorDialog(error instanceof Error ? error : new Error('AVERON registration failed'), () => {});
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleBackToLoginBtnClick = () => {
@@ -161,22 +142,6 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
             </>
           ) : (
             <>
-              <div className="flex flex-col gap-[3px] w-full">
-                <div className="flex items-center w-full">
-                  <div className="inline-block w-[80px] pr-[10px] text-[0.9rem] text-text-color-secondary text-right">{t('account')}</div>
-                  <input
-                    type="text"
-                    name="account"
-                    value={account}
-                    onChange={handleInputChange}
-                    onBlur={handleInputBlur}
-                    placeholder={t('please-input-account')}
-                    className="relative flex-1 h-[29px] p-[8px] bg-background border border-border shadow-[inset_1px_1px_3px_#0000001f] hover:border-border-secondary transition-shadow duration-300 ease-[ease]"
-                    style={accountError ? { borderColor: 'var(--text-warning)' } : {}}
-                  />
-                </div>
-                {accountError ? <div className="ml-[80px] text-text-warning">{accountError}</div> : <div className="ml-[80px] text-text-color-quaternary">{t('account-hint')}</div>}
-              </div>
               <div className="flex flex-col gap-[3px] w-full">
                 <div className="flex items-center w-full">
                   <div className="inline-block w-[80px] pr-[10px] text-[0.9rem] text-text-color-secondary text-right">{t('password')}</div>
