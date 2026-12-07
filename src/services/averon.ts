@@ -139,6 +139,10 @@ export const averon = {
     return await request<{ revoked: boolean; current: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   },
 
+  async revokeAllSessions(password: string, code?: string) {
+    return await request<{ revoked: number; currentSessionRevoked: boolean }>('/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify({ password, code }) });
+  },
+
   async revokeOtherSessions() {
     return await request<{ revoked: number }>('/auth/sessions/others', { method: 'DELETE' });
   },
