@@ -4,7 +4,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
-import { getRolePermissions, hasPermission, permissionKeys, type PermissionKey } from '../permissions.js';
+import { getRolePermissions, hasPermission, permissionKeys } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -193,7 +193,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
 
  app.get('/servers/:serverId/bans',{preHandler:requireAuth},async(request,reply)=>{
   const p=paramsSchema.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
-  if(!await hasManageRole(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'manage_permission_required'});
+  if(!await hasPermission(p.data.serverId,request.authUser!.id,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
   const r=await db.query(
    `SELECT b.user_id AS "userId",u.username,b.reason,b.banned_by AS "bannedBy",
     b.expires_at AS "expiresAt",b.created_at AS "createdAt"
