@@ -86,7 +86,7 @@ export default function ProfilePage() {
     <main className="min-h-screen bg-[#111318] text-[#eef0f6]">
       <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
         <a href="/averon" className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#4e70ff] to-[#9b55e8] font-black italic">AV</span><span className="font-bold tracking-[0.18em]">AVERON</span></a>
-        <nav className="flex gap-2"><a href="/averon/friends" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/70 hover:bg-white/10">Друзья</a><a href="/averon/privacy" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/70 hover:bg-white/10">Приватность</a></nav>
+        <nav className="flex gap-2"><a href="/averon/friends" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/70 hover:bg-white/10">Друзья</a><a href="/averon/privacy" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/70 hover:bg-white/10">Приватность</a><a href="/averon/security" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/70 hover:bg-white/10">Безопасность</a></nav>
       </header>
       <div className="mx-auto max-w-2xl p-5 md:p-10">
         <h1 className="mb-2 text-2xl font-bold">Мой профиль</h1>
