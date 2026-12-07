@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { config } from '../config.js';
 
-type AuthUser = { id: string; email: string; sessionId: string };
+type AuthUser = { id: string; email: string };
 declare module 'fastify' {
   interface FastifyRequest { authUser?: AuthUser }
 }
@@ -54,7 +54,7 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
       [payload.sid, payload.sub]
     );
     if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
-    request.authUser = { id: payload.sub, email: payload.email, sessionId: payload.sid };
+    request.authUser = { id: payload.sub, email: payload.email, sessionId: payload.sid } as AuthUser;
   } catch {
     return reply.code(401).send({ error: 'unauthorized' });
   }
@@ -150,7 +150,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
        ORDER BY last_used_at DESC NULLS LAST, created_at DESC`,
       [request.authUser!.id]
     );
-    return { sessions: result.rows.map((row: any) => ({ ...row, current: row.id === request.authUser!.sessionId })) };
+    return { sessions: result.rows.map((row: any) => ({ ...row, current: row.id === (request.authUser as (AuthUser & { sessionId: string }))!.sessionId })) };
   });
 
   app.delete('/sessions/others', { preHandler: requireAuth }, async (request) => {
