@@ -100,6 +100,14 @@ export const averon = {
     );
   },
 
+  async rejectFriendRequest(requestId: string) {
+    return await request<{ rejected: boolean }>(`/api/friend-requests/${encodeURIComponent(requestId)}/reject`, { method: 'POST' });
+  },
+
+  async removeFriend(userId: string) {
+    return await request<{ removed: boolean }>(`/api/friends/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+
   async acceptFriendRequest(requestId: string) {
     return await request<{ accepted: boolean }>(`/api/friend-requests/${encodeURIComponent(requestId)}/accept`, { method: 'POST' });
   },
