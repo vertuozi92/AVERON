@@ -19,6 +19,10 @@ export default function AveronHomePage() {
   const [channelLoading, setChannelLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [serverName, setServerName] = useState('');
+  const [channelName, setChannelName] = useState('');
+  const [discoverQuery, setDiscoverQuery] = useState('');
+  const [discoverResults, setDiscoverResults] = useState<Array<{ id: string; name: string; description: string; memberCount: number }>>([]);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const socketReady = useRef(false);
@@ -129,6 +133,44 @@ export default function AveronHomePage() {
     }
   }
 
+  async function searchCommunities(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      const results = await averon.discoverServers(discoverQuery.trim());
+      setDiscoverResults(results);
+      setDiscoverOpen(true);
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось найти сообщества');
+    }
+  }
+
+  async function joinCommunity(serverId: string) {
+    try {
+      await averon.joinServer(serverId);
+      const refreshed = await averon.servers();
+      setServers(refreshed);
+      const joined = refreshed.find((item) => item.id === serverId);
+      setDiscoverResults((current) => current.filter((item) => item.id !== serverId));
+      if (joined) await loadServer(joined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось вступить в сообщество');
+    }
+  }
+
+  async function createChannel(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selectedServer || !channelName.trim()) return;
+    try {
+      const channel = await averon.createChannel(selectedServer.id, { name: channelName.trim(), kind: 'text', position: channels.length });
+      setChannels((current) => [...current, channel]);
+      setChannelName('');
+      await openChannel(selectedServer, channel);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось создать канал');
+    }
+  }
+
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
     const content = draft.trim();
@@ -189,6 +231,24 @@ export default function AveronHomePage() {
             <input value={serverName} onChange={(event) => setServerName(event.target.value)} placeholder="Новое сообщество" maxLength={64} className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-sm outline-none focus:border-[#7186ff]" />
             <button disabled={!serverName.trim()} className="w-full rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-3 py-2 text-sm font-semibold disabled:opacity-40">Создать</button>
           </form>
+          <form onSubmit={searchCommunities} className="mt-5 space-y-2 border-t border-white/10 pt-4">
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-white/35">Найти сообщество</div>
+            <input value={discoverQuery} onChange={(event) => setDiscoverQuery(event.target.value)} placeholder="Поиск по названию" maxLength={64} className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-xs outline-none focus:border-[#7186ff]" />
+            <button className="w-full rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70 hover:bg-white/5">Искать</button>
+          </form>
+          {discoverOpen && (
+            <div className="mt-3 space-y-2">
+              <div className="text-[10px] uppercase tracking-widest text-white/35">Публичные сообщества</div>
+              {discoverResults.map((item) => (
+                <div key={item.id} className="rounded-lg bg-[#202431] p-2">
+                  <div className="text-xs font-medium">{item.name}</div>
+                  <div className="mt-1 text-[10px] text-white/35">{item.memberCount} участников</div>
+                  <button onClick={() => joinCommunity(item.id)} className="mt-2 w-full rounded-md bg-[#465bd0] px-2 py-1.5 text-[11px] font-semibold">Вступить</button>
+                </div>
+              ))}
+              {discoverResults.length === 0 && <p className="text-xs text-white/35">Ничего не найдено.</p>}
+            </div>
+          )}
         </aside>
 
         <aside className="border-r border-white/10 bg-[#1b1e27] p-4">
@@ -200,6 +260,12 @@ export default function AveronHomePage() {
               <span className="text-[#8f9cff]">#</span>{channel.name}
             </button>
           ))}
+          {(selectedServer?.role === 'owner' || selectedServer?.role === 'admin') && (
+            <form onSubmit={createChannel} className="mt-4 border-t border-white/10 pt-4">
+              <input value={channelName} onChange={(event) => setChannelName(event.target.value)} placeholder="Название канала" maxLength={64} className="w-full rounded-lg border border-white/10 bg-[#11141b] px-3 py-2 text-xs outline-none focus:border-[#7186ff]" />
+              <button disabled={!channelName.trim()} className="mt-2 w-full rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70 hover:bg-white/5 disabled:opacity-40">+ Создать текстовый канал</button>
+            </form>
+          )}
           {channels.some((channel) => channel.kind === 'voice') && (
             <div className="mt-5 border-t border-white/10 pt-4">
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">Голосовые каналы</div>
