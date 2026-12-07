@@ -2,7 +2,8 @@ import { Device, type types as MediasoupTypes } from 'mediasoup-client';
 import { averon } from '@/services/averon';
 
 type VoicePeer = { producerId: string; userId: string; username?: string; kind: 'audio' | 'video' };
-export type VoiceParticipant = { userId: string; username: string; speaking: boolean };\nexport type VoiceScreenShare = { userId: string; username: string; stream: MediaStream };
+export type VoiceParticipant = { userId: string; username: string; speaking: boolean };
+export type VoiceScreenShare = { userId: string; username: string; stream: MediaStream };
 type VoiceAck = { ok: boolean; error?: string; routerRtpCapabilities?: MediasoupTypes.RtpCapabilities; peers?: VoicePeer[] };
 type TransportAck = { ok: boolean; error?: string; transport?: {
   id: string; iceParameters: MediasoupTypes.IceParameters;
@@ -30,7 +31,10 @@ export class AveronVoiceSession {
   private device: Device | null = null;
   private sendTransport: MediasoupTypes.Transport | null = null;
   private recvTransport: MediasoupTypes.Transport | null = null;
-  private stream: MediaStream | null = null;\n  private screenStream: MediaStream | null = null;\n  private screenProducer: MediasoupTypes.Producer | null = null;\n  private readonly remoteScreens = new Map<string, VoiceScreenShare>();
+  private stream: MediaStream | null = null;
+  private screenStream: MediaStream | null = null;
+  private screenProducer: MediasoupTypes.Producer | null = null;
+  private readonly remoteScreens = new Map<string, VoiceScreenShare>();
   private channelId: string | null = null;
   private pendingProducers: VoicePeer[] = [];
   private readonly consumed = new Set<string>();
@@ -43,7 +47,9 @@ export class AveronVoiceSession {
   private localSpeaking = false;
   private quietSince = 0;
   onParticipantsChange?: (participants: VoiceParticipant[]) => void;
-  onLocalSpeakingChange?: (speaking: boolean) => void;\n  onScreenSharesChange?: (shares: VoiceScreenShare[]) => void;\n  private publishScreenShares() { this.onScreenSharesChange?.([...this.remoteScreens.values()]); }
+  onLocalSpeakingChange?: (speaking: boolean) => void;
+  onScreenSharesChange?: (shares: VoiceScreenShare[]) => void;
+  private publishScreenShares() { this.onScreenSharesChange?.([...this.remoteScreens.values()]); }
   private onPeerJoined = (peer: { userId: string; username?: string }) => {
     if (!peer?.userId) return;
     this.participants.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', speaking: false });
@@ -257,7 +263,10 @@ export class AveronVoiceSession {
     this.localSpeaking = false;
     this.quietSince = 0;
     this.onLocalSpeakingChange?.(false);
-    await this.stopScreenShare();\n    this.remoteScreens.clear();\n    this.publishScreenShares();\n    this.sendTransport?.close();
+    await this.stopScreenShare();
+    this.remoteScreens.clear();
+    this.publishScreenShares();
+    this.sendTransport?.close();
     this.recvTransport?.close();
     this.sendTransport = null;
     this.recvTransport = null;
