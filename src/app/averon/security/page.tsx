@@ -58,6 +58,8 @@ export default function SecurityPage() {
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   const [revokeAllPassword, setRevokeAllPassword] = useState('');
   const [revokeAllCode, setRevokeAllCode] = useState('');
+  const [holdPassword, setHoldPassword] = useState('');
+  const [holdCode, setHoldCode] = useState('');
   const [trustedDevices, setTrustedDevices] = useState<Array<{id:string;label:string;trustedAt:string;lastSeenAt:string;sessionId:string;userAgent:string|null;ipAddress:string|null;current:boolean}>>([]);
   const [deviceLabel, setDeviceLabel] = useState('');
   const [devicePassword, setDevicePassword] = useState('');
@@ -202,6 +204,20 @@ export default function SecurityPage() {
     }
   }
 
+
+  async function activateSecurityHold() {
+    setBusy('security-hold'); setError(''); setMessage('');
+    try {
+      await averon.activateSecurityHold(holdPassword, holdCode || undefined);
+      setHoldPassword(''); setHoldCode('');
+      await averonSession.signOut();
+      window.location.replace('/auth');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось включить режим повышенной защиты');
+      setBusy('');
+    }
+  }
+
   async function revokeAllSessions() {
     setBusy('all-sessions'); setError(''); setMessage('');
     try {
@@ -324,6 +340,16 @@ export default function SecurityPage() {
                 <button onClick={() => revokeTrustedDevice(device.id)} disabled={busy !== ""} className="rounded-lg border border-red-400/25 px-3 py-2 text-xs text-red-200 disabled:opacity-40">{busy === device.id ? "Отзываем…" : "Отозвать доверие"}</button>
               </div>
             ))}
+          </div>
+        </section>
+
+        <section className="mb-5 rounded-xl border border-amber-400/25 bg-[#171a21] p-4">
+          <h2 className="font-semibold text-amber-200">Режим повышенной защиты</h2>
+          <p className="mt-1 text-xs leading-5 text-white/50">Если заметил чужой вход, потерял устройство или подозреваешь взлом, включи блокировку. Все сеансы будут отозваны, а новые входы и обновление токенов остановятся. Для возврата потребуется ссылка сброса пароля на подтверждённую почту и, если включена, проверка 2FA.</p>
+          <div className="mt-3 space-y-3">
+            <input value={holdPassword} onChange={(e) => setHoldPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-amber-400" />
+            {twoFactorEnabled && <input value={holdCode} onChange={(e) => setHoldCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-amber-400" />}
+            <button onClick={activateSecurityHold} disabled={busy !== '' || !holdPassword || (twoFactorEnabled && !/^\d{6}$/.test(holdCode))} className="rounded-lg border border-amber-400/40 px-4 py-2 text-sm text-amber-100 hover:bg-amber-500/10 disabled:opacity-40">{busy === 'security-hold' ? 'Блокируем…' : 'Заблокировать аккаунт и завершить все сеансы'}</button>
           </div>
         </section>
         <section className="mb-5 rounded-xl border border-red-400/20 bg-[#171a21] p-4">
