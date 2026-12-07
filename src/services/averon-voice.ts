@@ -37,10 +37,23 @@ export class AveronVoiceSession {
   private readonly audioElements = new Map<string, { element: HTMLAudioElement; userId: string }>();
   private readonly peerVolumes = new Map<string, number>();
   private participants = new Map<string, VoiceParticipant>();
+  private audioContext: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private speakingFrame: number | null = null;
+  private localSpeaking = false;
+  private quietSince = 0;
   onParticipantsChange?: (participants: VoiceParticipant[]) => void;
+  onLocalSpeakingChange?: (speaking: boolean) => void;
   private onPeerJoined = (peer: { userId: string; username?: string }) => {
     if (!peer?.userId) return;
     this.participants.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', speaking: false });
+    this.publishParticipants();
+  };
+  private onPeerSpeaking = (peer: { userId: string; speaking: boolean }) => {
+    if (!peer?.userId) return;
+    const participant = this.participants.get(peer.userId);
+    if (!participant) return;
+    this.participants.set(peer.userId, { ...participant, speaking: peer.speaking });
     this.publishParticipants();
   };
   private onPeerLeft = (peer: { userId: string }) => {
@@ -65,7 +78,7 @@ export class AveronVoiceSession {
     this.pendingProducers = [];
     socket.on('averon:voice:new-producer', this.onNewProducer);
     socket.on('averon:voice:peer-joined', this.onPeerJoined);
-    socket.on('averon:voice:peer-left', this.onPeerLeft);
+    socket.on('averon:voice:peer-left', this.onPeerLeft);\n    socket.on('averon:voice:speaking', this.onPeerSpeaking);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true, noiseSuppression: true, autoGainControl: true
@@ -99,12 +112,51 @@ export class AveronVoiceSession {
       });
       const audioTrack = this.stream.getAudioTracks()[0];
       if (!audioTrack) throw new Error('Микрофон не найден');
-      await this.sendTransport.produce({ track: audioTrack });
+      this.startSpeakingDetection(audioTrack);\n      await this.sendTransport.produce({ track: audioTrack });
       for (const peer of [...(joined.peers ?? []), ...this.pendingProducers]) await this.consume(peer);
       this.pendingProducers = [];
     } catch (error) {
       await this.leave();
       throw error;
+    }
+  }
+
+  private startSpeakingDetection(track: MediaStreamTrack): void {
+    const Context = window.AudioContext;
+    if (!Context || !this.stream) return;
+    try {
+      this.audioContext = new Context();
+      const source = this.audioContext.createMediaStreamSource(this.stream);
+      this.analyser = this.audioContext.createAnalyser();
+      this.analyser.fftSize = 512;
+      source.connect(this.analyser);
+      const samples = new Uint8Array(this.analyser.fftSize);
+      const tick = () => {
+        if (!this.analyser || !this.channelId) return;
+        this.analyser.getByteTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) {
+          const normalized = (sample - 128) / 128;
+          sum += normalized * normalized;
+        }
+        const rms = Math.sqrt(sum / samples.length);
+        const now = performance.now();
+        const nextSpeaking = rms > 0.035 || (this.localSpeaking && now - this.quietSince < 450);
+        if (rms <= 0.035 && this.localSpeaking && this.quietSince === 0) this.quietSince = now;
+        if (rms > 0.035) this.quietSince = 0;
+        if (nextSpeaking !== this.localSpeaking) {
+          this.localSpeaking = nextSpeaking;
+          this.onLocalSpeakingChange?.(nextSpeaking);
+          const socket = averon.socket();
+          if (socket?.connected) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: nextSpeaking });
+        }
+        this.speakingFrame = window.requestAnimationFrame(tick);
+      };
+      void this.audioContext.resume().then(tick).catch(() => undefined);
+    } catch {
+      this.audioContext?.close().catch(() => undefined);
+      this.audioContext = null;
+      this.analyser = null;
     }
   }
 
@@ -168,7 +220,7 @@ export class AveronVoiceSession {
       socket.off('averon:voice:peer-left', this.onPeerLeft);
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
-    this.sendTransport?.close();
+    if (this.speakingFrame !== null) window.cancelAnimationFrame(this.speakingFrame);\n    this.speakingFrame = null;\n    this.audioContext?.close().catch(() => undefined);\n    this.audioContext = null;\n    this.analyser = null;\n    this.localSpeaking = false;\n    this.quietSince = 0;\n    this.onLocalSpeakingChange?.(false);\n    this.sendTransport?.close();
     this.recvTransport?.close();
     this.sendTransport = null;
     this.recvTransport = null;
