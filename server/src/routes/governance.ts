@@ -28,6 +28,8 @@ async function hasModerationRole(serverId:string,userId:string){
  return ['owner','admin','moderator'].includes((await roleOf(serverId,userId))??'');
 }
 const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
+const roleRank:Record<string,number>={owner:4,admin:3,moderator:2,member:1};
+function cannotModerate(actorRole:string|null,targetRole:string|null){return !targetRole||targetRole==='owner'||(actorRole!=='owner'&&(roleRank[targetRole]??99)>=(roleRank[actorRole??'']??0));}
 
 export async function registerGovernanceRoutes(app:FastifyInstance){
  app.get('/servers/:serverId/members',{preHandler:requireAuth},async(request,reply)=>{
@@ -156,9 +158,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const actor=request.authUser!.id, actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
   if(!await hasPermission(p.data.serverId,actor,'kick_members'))return reply.code(403).send({error:'kick_permission_required'});
   if(!targetRole)return reply.code(404).send({error:'member_not_found'});
-  if(p.data.userId===actor||targetRole==='owner')return reply.code(409).send({error:'cannot_kick_this_member'});
-  if(actorRole==='moderator'&&['admin','moderator'].includes(targetRole))return reply.code(403).send({error:'insufficient_role'});
-  if(actorRole==='admin'&&targetRole==='admin')return reply.code(403).send({error:'only_owner_can_moderate_admins'});
+  if(p.data.userId===actor||cannotModerate(actorRole,targetRole))return reply.code(403).send({error:'insufficient_role'});
   await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
   return {kicked:true};
  });
@@ -170,9 +170,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   if(!b.success)return reply.code(400).send({error:'invalid_ban'});
   const actor=request.authUser!.id,actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
   if(!await hasPermission(p.data.serverId,actor,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
-  if(p.data.userId===actor||targetRole==='owner')return reply.code(409).send({error:'cannot_ban_this_member'});
-  if(actorRole==='moderator'&&['admin','moderator'].includes(targetRole??''))return reply.code(403).send({error:'insufficient_role'});
-  if(actorRole==='admin'&&targetRole==='admin')return reply.code(403).send({error:'only_owner_can_moderate_admins'});
+  if(p.data.userId===actor||cannotModerate(actorRole,targetRole))return reply.code(403).send({error:'insufficient_role'});
   const expires=b.data.durationHours===null?null:new Date(Date.now()+b.data.durationHours*3600000);
   await db.query(
    `INSERT INTO community_bans(server_id,user_id,reason,banned_by,expires_at)
