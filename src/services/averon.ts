@@ -476,6 +476,39 @@ export const averon = {
   },
 
 
+  async securityNotifications(limit = 50) {
+    return await request<{ events: Array<{
+      id: string; eventType: string; ipAddress: string | null; userAgent: string | null;
+      details: Record<string, unknown>; createdAt: string; readAt: string | null;
+    }>; unreadCount: number }>(`/auth/security/notifications?limit=${limit}`);
+  },
+
+  async markSecurityNotificationRead(eventId: string) {
+    return await request<{ event: { id: string; readAt: string } }>(
+      `/auth/security/notifications/${encodeURIComponent(eventId)}/read`, { method: 'PATCH' }
+    );
+  },
+
+  async markAllSecurityNotificationsRead() {
+    return await request<{ markedRead: number }>('/auth/security/notifications/read-all', { method: 'PATCH' });
+  },
+
+  async securityNotificationPreferences() {
+    return await request<{ preferences: {
+      emailEnabled: boolean; newDevice: boolean; passwordChanges: boolean;
+      emailChanges: boolean; suspiciousActivity: boolean;
+    } }>('/auth/security/notification-preferences');
+  },
+
+  async updateSecurityNotificationPreferences(preferences: {
+    emailEnabled: boolean; newDevice: boolean; passwordChanges: boolean;
+    emailChanges: boolean; suspiciousActivity: boolean;
+  }) {
+    return await request<{ preferences: typeof preferences }>('/auth/security/notification-preferences', {
+      method: 'PATCH', body: JSON.stringify(preferences)
+    });
+  },
+
   async notifications(limit = 30) {
     return await request<{ notifications: Array<{
       id: string; kind: 'direct_message' | 'friend_request' | 'friend_accepted';
