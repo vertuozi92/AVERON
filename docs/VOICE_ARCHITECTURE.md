@@ -12,6 +12,9 @@ The voice channel signaling and SFU foundation uses mediasoup v3. The AVERON Soc
 - Consumer resume and remote audio playback.
 - Microphone mute by disabling the local audio track.
 - Worker shutdown during graceful server termination.
+- Screen capture publishing through the existing video producer path.
+- Remote screen-share consumption and in-channel video previews.
+- Stop sharing from the AVERON control or the browser's native share-stop control.
 
 ## Server configuration
 
@@ -40,9 +43,10 @@ The API and Socket.IO endpoint should be served over HTTPS/WSS in production. Br
 - `averon:voice:new-producer`
 - `averon:voice:peer-left`
 - `averon:voice:producer-closed`
+- `averon:voice:speaking`
 
 ## Deployment and scaling notes
 
 This first implementation keeps workers, routers, peers, transports, and producers in process memory. Run a single AVERON media-server instance for now. Multiple instances require a voice-room coordinator and routing layer so that participants in one room are assigned to the same worker/host, plus a distributed presence/room registry. Production deployment also needs TURN servers for restrictive NAT/firewall networks, monitoring, capacity limits, abuse protection, and load testing.
 
-The browser client currently connects audio only. Video codec capability is registered in the router for future work, but video UI and camera publishing are not implemented. This code is a development foundation, not a claim that public production voice hosting is already deployed.
+The client currently publishes microphone audio and optional screen video. Screen capture uses the browser's native sharing picker; system audio capture is not included. Camera publishing is not implemented. Screen previews are delivered through the same mediasoup video producer/consumer path. This code is a development foundation, not a claim that public production voice hosting is already deployed.
