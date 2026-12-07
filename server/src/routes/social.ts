@@ -147,6 +147,8 @@ export async function registerSocialRoutes(app: FastifyInstance) {
       );
       const row = found.rows[0];
       if (!row) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'request_not_found' }); }
+      const blocked = await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [row.sender_id, row.receiver_id]);
+      if (blocked.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'user_blocked' }); }
       await client.query("UPDATE friend_requests SET status = 'accepted', updated_at = now() WHERE id = $1", [params.data.requestId]);
       await client.query('INSERT INTO friendships (user_id, friend_id) VALUES ($1, $2), ($2, $1) ON CONFLICT DO NOTHING', [row.sender_id, row.receiver_id]);
       await client.query('COMMIT');
