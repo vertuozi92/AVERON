@@ -215,10 +215,15 @@ export const averon = {
     );
   },
 
-  async directHistory(userId: string, options: { limit?: number; before?: string } = {}): Promise<Page<Message>> {
+  async conversations() {
+    return (await request<{ conversations: Array<{ userId: string; username: string; avatarUrl?: string | null; status: User['status']; lastMessage?: string | null; lastMessageAt?: string | null; lastMessageSenderId?: string | null; unreadCount: number }> }>('/api/conversations')).conversations;
+  },
+
+  async directHistory(userId: string, options: { limit?: number; before?: string; q?: string } = {}): Promise<Page<Message>> {
     const query = new URLSearchParams();
     if (options.limit) query.set('limit', String(options.limit));
     if (options.before) query.set('before', options.before);
+    if (options.q) query.set('q', options.q);
     return await request<Page<Message>>(`/api/messages/${encodeURIComponent(userId)}?${query}`);
   },
 
