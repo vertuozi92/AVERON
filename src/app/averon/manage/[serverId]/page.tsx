@@ -9,6 +9,11 @@ type Member = { userId: string; username: string; avatarUrl?: string | null; rol
 type Ban = { userId: string; username: string; reason: string; expiresAt: string | null; createdAt: string };
 type Community = { id: string; name: string; description: string; visibility: 'public' | 'private'; role: string };
 type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
+type PermissionName = 'manage_server'|'manage_channels'|'manage_roles'|'create_invite'|'kick_members'|'ban_members'|'moderate_voice';
+const permissionLabels: Record<PermissionName,string> = {
+ manage_server:'Изменять настройки сообщества',manage_channels:'Создавать и изменять каналы',manage_roles:'Управлять ролями и разрешениями',
+ create_invite:'Создавать приглашения',kick_members:'Исключать участников',ban_members:'Блокировать и разблокировать участников',moderate_voice:'Отключать микрофоны в голосовых каналах'
+};
 
 export default function CommunityManagePage() {
   const params = useParams<{ serverId: string }>();
@@ -29,6 +34,8 @@ export default function CommunityManagePage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [inviteExpiry, setInviteExpiry] = useState('168');
   const [inviteUses, setInviteUses] = useState('0');
+  const [permissionRole, setPermissionRole] = useState<'admin'|'moderator'|'member'>('moderator');
+  const [rolePermissions, setRolePermissions] = useState<Record<'admin'|'moderator'|'member', Record<PermissionName,boolean>> | null>(null);
 
   async function reload() {
     const [nextMembers, nextBans, nextServers, nextChannels] = await Promise.all([
@@ -43,6 +50,10 @@ export default function CommunityManagePage() {
       setServerName(current.name);
       setServerDescription(current.description || '');
       setVisibility(current.visibility === 'private' ? 'private' : 'public');
+      if (current.role === 'owner') {
+        const access = await averon.rolePermissions(serverId);
+        setRolePermissions(access.permissions as NonNullable<typeof rolePermissions>);
+      }
     }
   }
 
@@ -60,6 +71,10 @@ export default function CommunityManagePage() {
       if (!current) throw new Error('Сообщество не найдено или нет доступа.');
       setServer(current); setServerName(current.name); setServerDescription(current.description || '');
       setVisibility(current.visibility === 'private' ? 'private' : 'public');
+      if (current.role === 'owner') {
+        const access = await averon.rolePermissions(serverId);
+        if (active) setRolePermissions(access.permissions as NonNullable<typeof rolePermissions>);
+      }
     }).catch((reason) => active && setError(reason instanceof Error ? reason.message : 'Не удалось загрузить управление'))
       .finally(() => active && setLoading(false));
     return () => { active = false; };
@@ -106,6 +121,11 @@ export default function CommunityManagePage() {
     await run(`delete-${channel.id}`, () => averon.deleteChannel(serverId, channel.id), 'Канал удалён.');
   }
 
+  async function savePermissions() {
+    if (!rolePermissions) return;
+    await run('permissions', () => averon.updateRolePermissions(serverId, permissionRole, rolePermissions[permissionRole]), 'Разрешения роли сохранены.');
+  }
+
   async function makeInvite() {
     setBusy('invite'); setError(''); setNotice('');
     try {
@@ -141,6 +161,15 @@ export default function CommunityManagePage() {
           </form>
         </section>
 
+        {server?.role === 'owner' && rolePermissions && <section className="rounded-2xl border border-white/10 bg-[#171a21] p-5">
+          <h2 className="font-semibold">Разрешения ролей</h2>
+          <p className="mt-1 text-xs text-white/40">Настрой действия для каждой роли. Владелец всегда сохраняет полный доступ.</p>
+          <label className="mt-4 block text-xs text-white/55">Роль<select value={permissionRole} onChange={(event) => setPermissionRole(event.target.value as typeof permissionRole)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-sm text-white"><option value="admin">Администратор</option><option value="moderator">Модератор</option><option value="member">Участник</option></select></label>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {(Object.keys(permissionLabels) as PermissionName[]).map((permission) => <label key={permission} className="flex items-center gap-3 rounded-lg border border-white/5 bg-black/10 px-3 py-2 text-xs text-white/75"><input type="checkbox" checked={rolePermissions[permissionRole][permission]} onChange={(event) => setRolePermissions((current) => current ? ({...current,[permissionRole]:{...current[permissionRole],[permission]:event.target.checked}}) : current)} className="h-4 w-4 accent-[#7186ff]"/>{permissionLabels[permission]}</label>)}
+          </div>
+          <button disabled={busy !== null} onClick={() => void savePermissions()} className="mt-4 rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === 'permissions' ? 'Сохраняем…' : 'Сохранить разрешения'}</button>
+        </section>}
         <section className="rounded-2xl border border-white/10 bg-[#171a21] p-5">
           <h2 className="font-semibold">Каналы ({channels.length})</h2>
           <p className="mt-1 text-xs text-white/40">Изменение названия, описания и порядка. Удаление канала удаляет его сообщения и вложения.</p>
