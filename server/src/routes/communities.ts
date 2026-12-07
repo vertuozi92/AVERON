@@ -41,6 +41,12 @@ async function memberRole(serverId: string, userId: string) {
 async function canManage(serverId: string, userId: string, permission: 'manage_server'|'manage_channels' = 'manage_server') {
   return hasPermission(serverId,userId,permission);
 }
+async function writeCommunityAudit(serverId:string,actorId:string,action:string,details:Record<string,unknown>={}){
+  await db.query(
+    'INSERT INTO moderation_audit_log(server_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)',
+    [serverId,actorId,action,JSON.stringify(details)]
+  );
+}
 
 export async function registerCommunityRoutes(app: FastifyInstance) {
   app.post('/servers', { preHandler: requireAuth }, async (request, reply) => {
@@ -83,6 +89,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
       [params.data.serverId, body.data.name ?? null, body.data.description ?? null, body.data.visibility ?? null]
     );
     if (!result.rowCount) return reply.code(404).send({ error: 'server_not_found' });
+    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'server_settings_changed',{changes:body.data});
     return { server: result.rows[0] };
   });
 
@@ -154,6 +161,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
        RETURNING id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"`,
       [params.data.serverId,body.data.name,body.data.description,body.data.kind,body.data.position]
     );
+    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'channel_created',{channelId:result.rows[0].id,name:body.data.name,kind:body.data.kind});
     return reply.code(201).send({ channel: result.rows[0] });
   });
 
@@ -170,6 +178,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
       [params.data.serverId,params.data.channelId,body.data.name??null,body.data.description??null,body.data.position??null]
     );
     if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
+    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'channel_updated',{channelId:params.data.channelId,changes:body.data});
     return { channel: result.rows[0] };
   });
 
@@ -179,6 +188,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
     const result=await db.query('DELETE FROM community_channels WHERE server_id=$1 AND id=$2 RETURNING id',[params.data.serverId,params.data.channelId]);
     if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
+    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'channel_deleted',{channelId:params.data.channelId});
     return { deleted: true };
   });
 
