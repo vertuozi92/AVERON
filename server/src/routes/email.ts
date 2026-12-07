@@ -148,6 +148,7 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     const userId = result.rows[0]?.user_id as string | undefined;
     if (!userId) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
     await db.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),updated_at=now() WHERE id=$1', [userId]);
+    await db.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [userId, 'email_verified', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
     return { verified: true, message: 'Электронная почта AVERON подтверждена.' };
   });
 
@@ -252,6 +253,7 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       }
       await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
+      await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)', [change.user_id, 'email_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ newEmail: change.pending_email })]);
       await client.query('COMMIT');
       return { changed: true, sessionsRevoked: true, message: 'Адрес электронной почты AVERON изменён. Войдите снова.' };
     } catch (error) {
