@@ -501,8 +501,56 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   });
 
   app.get('/2fa/status', { preHandler: requireAuth }, async (request) => {
-    const result = await db.query<{ two_factor_enabled:boolean }>('SELECT two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]);
-    return { enabled: result.rows[0]?.two_factor_enabled ?? false };
+    const result = await db.query<{ two_factor_enabled:boolean; recovery_count:number }>(
+      'SELECT two_factor_enabled,cardinality(COALESCE(two_factor_recovery_hashes,ARRAY[]::text[]))::int AS recovery_count FROM users WHERE id=$1',
+      [request.authUser!.id]
+    );
+    return { enabled: result.rows[0]?.two_factor_enabled ?? false, remainingRecoveryCodes: result.rows[0]?.recovery_count ?? 0 };
+  });
+
+  app.post('/2fa/recovery-codes/regenerate', { preHandler: requireAuth, config: { rateLimit: { max: 3, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = z.object({ password:z.string().min(1).max(128), code:z.string().regex(/^\\d{6}$/) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error:'invalid_input' });
+    const client = await db.connect();
+    let user: { id:string; email:string; email_verified_at:Date|null; password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean } | undefined;
+    let codes:string[] = [];
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ id:string; email:string; email_verified_at:Date|null; password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
+        'SELECT id,email,email_verified_at,password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1 AND security_hold_at IS NULL FOR UPDATE',
+        [request.authUser!.id]
+      );
+      user = result.rows[0];
+      if (!user || !await argon2.verify(user.password_hash,body.data.password)) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({error:'invalid_credentials'});
+      }
+      if (!user.two_factor_enabled || !user.two_factor_secret) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({error:'two_factor_not_enabled'});
+      }
+      let valid=false;
+      try { valid=verifyTotp(decryptSecret(user.two_factor_secret),body.data.code); } catch { valid=false; }
+      if (!valid) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({error:'invalid_two_factor_code'});
+      }
+      codes=makeRecoveryCodes();
+      await client.query(
+        'UPDATE users SET two_factor_recovery_hashes=$2 WHERE id=$1',
+        [user.id,codes.map((code)=>sha256(code.replace(/-/g,'')))]
+      );
+      await client.query(
+        "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'recovery_codes_regenerated',$2,$3,$4::jsonb)",
+        [user.id,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({count:codes.length})]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally { client.release(); }
+    if (user) await notifySessionSecurity(app,user,'Резервные коды AVERON обновлены','Резервные коды обновлены','Для аккаунта создан новый набор резервных кодов. Все предыдущие резервные коды больше не действуют.');
+    return { recoveryCodes:codes, remainingRecoveryCodes:codes.length };
   });
 
   app.post('/2fa/setup', { preHandler: requireAuth }, async (request, reply) => {
