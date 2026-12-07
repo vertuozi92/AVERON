@@ -227,6 +227,24 @@ export const averon = {
     return await request<Page<Message>>(`/api/messages/${encodeURIComponent(userId)}?${query}`);
   },
 
+  async uploadDirectAttachment(userId: string, file: File) {
+    const response = await fetch(`${apiUrl()}/api/messages/${encodeURIComponent(userId)}/attachments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': file.type,
+        'X-File-Name': encodeURIComponent(file.name), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+      body: file
+    });
+    const body = await response.json().catch(() => ({})) as { attachment?: { id: string; originalName: string; mimeType: string; sizeBytes: number }; error?: string; message?: string };
+    if (!response.ok || !body.attachment) throw new Error(body.message || body.error || `AVERON API error: ${response.status}`);
+    return body.attachment;
+  },
+
+  async downloadAttachment(attachmentId: string): Promise<Blob> {
+    const response = await fetch(`${apiUrl()}/api/attachments/${encodeURIComponent(attachmentId)}`, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+    if (!response.ok) throw new Error(`Не удалось скачать файл: ${response.status}`);
+    return await response.blob();
+  },
+
   async sendDirectMessage(userId: string, content: string) {
     return (await request<{ message: Message }>(`/api/messages/${encodeURIComponent(userId)}`, {
       method: 'POST', body: JSON.stringify({ content })
