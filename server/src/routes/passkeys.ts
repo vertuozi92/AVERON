@@ -65,8 +65,8 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
   app.post('/passkeys/register/options', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const parsed = registerOptionsSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input' });
-    const user = await db.query<{ id: string; username: string; password_hash: string; two_factor_enabled: boolean; totp_secret_encrypted: string | null }>(
-      'SELECT id,username,password_hash,two_factor_enabled,totp_secret_encrypted FROM users WHERE id=$1 AND security_hold_at IS NULL',
+    const user = await db.query<{ id: string; username: string; password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
+      'SELECT id,username,password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 AND security_hold_at IS NULL',
       [request.authUser!.id]
     );
     const account = user.rows[0];
@@ -75,7 +75,7 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
       if (!parsed.data.code || !/^\d{6}$/.test(parsed.data.code)) return reply.code(401).send({ error: 'two_factor_required' });
       const { createDecipheriv, createHmac, timingSafeEqual } = await import('node:crypto');
       const key = createHash('sha256').update(config.jwtSecret).digest();
-      const [iv, tag, data] = (account.totp_secret_encrypted || '').split('.');
+      const [iv, tag, data] = (account.two_factor_secret || '').split('.');
       if (!iv || !tag || !data) return reply.code(401).send({ error: 'invalid_credentials' });
       const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv,'base64url'));
       decipher.setAuthTag(Buffer.from(tag,'base64url'));
