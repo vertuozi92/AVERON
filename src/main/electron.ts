@@ -629,8 +629,6 @@ export function openApp(): void {
   if (!store.get('isDisclaimerHidden')) createPopup('aboutus', 'aboutUs');
   createAuthWindow().then((authWindow) => authWindow.showInactive());
   createMainWindow().then((mainWindow) => mainWindow.hide());
-  const token = store.get('token');
-  if (token) autoLogin(token);
 
   // The startup check turns automatic download off for itself; checks from here on download in the background.
   autoUpdater.autoDownload = true;
