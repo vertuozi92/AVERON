@@ -3,6 +3,7 @@ import type { Server, Socket } from 'socket.io';
 import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './db.js';
+import { hasPermission } from './permissions.js';
 
 type Ack = (result: Record<string, unknown> & { ok: boolean; error?: string }) => void;
 type Peer = {
@@ -236,7 +237,10 @@ export function attachVoice(io: Server) {
         );
         const actorRole = roles.rows[0]?.actorRole;
         const targetRole = roles.rows[0]?.targetRole;
-        if (!['owner', 'admin', 'moderator'].includes(actorRole ?? '') || !targetRole) {
+        const allowed = parsed.data.action === 'kick'
+          ? await hasPermission(room.serverId, actorPeer.userId, 'kick_members')
+          : await hasPermission(room.serverId, actorPeer.userId, 'moderate_voice');
+        if (!allowed || !targetRole) {
           ack?.({ ok: false, error: 'moderation_permission_required' }); return;
         }
         if (targetRole === 'owner' || (actorRole === 'moderator' && ['admin', 'moderator'].includes(targetRole)) || (actorRole === 'admin' && targetRole === 'admin')) {
