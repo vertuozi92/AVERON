@@ -31,7 +31,7 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
 const updateSchema = z.object({
   username: z.string().trim().min(3).max(32).regex(/^[\p{L}\p{N}_-]+$/u).optional(),
   bio: z.string().trim().max(160).optional(),
-  avatarUrl: z.string().url().max(2048).nullable().optional(),
+  avatarUrl: z.string().url().max(2048).refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'Avatar URL must use HTTP or HTTPS').nullable().optional(),
   status: z.enum(['online', 'away', 'busy']).optional()
 }).strict().refine((value) => Object.keys(value).length > 0);
 
