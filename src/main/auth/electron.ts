@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron';
+import { ipcMain, safeStorage } from 'electron';
 
 import { setToken, getToken, removeToken, isInvalidTokenError, setTokenRenewer } from '@/api';
 
@@ -97,6 +97,28 @@ export async function autoLogin(token: string): Promise<{ success: true; token: 
 }
 
 export function registerAuthHandlers(): void {
+  ipcMain.handle('averon-session-save', async (_, token: string) => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure storage is unavailable on this system');
+    if (typeof token !== 'string' || !token.trim()) throw new Error('Invalid refresh token');
+    store.set('averonRefreshToken', safeStorage.encryptString(token));
+  });
+
+  ipcMain.handle('averon-session-get', async () => {
+    const encrypted = store.get('averonRefreshToken') as Buffer | undefined;
+    if (!encrypted) return null;
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    try {
+      return safeStorage.decryptString(Buffer.from(encrypted));
+    } catch {
+      store.set('averonRefreshToken', '');
+      return null;
+    }
+  });
+
+  ipcMain.handle('averon-session-clear', async () => {
+    store.set('averonRefreshToken', '');
+  });
+
   setTokenRenewer(renewToken);
 
   ipcMain.handle('auth-login', async (_, formData: { account: string; password: string }) => {
