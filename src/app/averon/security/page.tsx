@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { averonSession } from '@/services/averon-session';
 import { averon } from '@/services/averon';
 
+type SecurityEvent = { id: string; eventType: string; ipAddress: string | null; userAgent: string | null; createdAt: string };
+
 type Session = {
   id: string;
   userAgent: string | null;
@@ -53,14 +55,16 @@ export default function SecurityPage() {
   const [newEmail, setNewEmail] = useState('');
   const [emailPassword, setEmailPassword] = useState('');
   const [emailCode, setEmailCode] = useState('');
+  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
 
   async function load() {
     setError('');
     try {
-      const [result, twoFactor, emailResult] = await Promise.all([averon.sessions(), averon.twoFactorStatus(), averon.emailStatus()]);
+      const [result, twoFactor, emailResult, eventResult] = await Promise.all([averon.sessions(), averon.twoFactorStatus(), averon.emailStatus(), averon.securityEvents(30)]);
       setSessions(result);
       setTwoFactorEnabled(twoFactor.enabled);
       setEmail({ email: emailResult.email, verified: emailResult.verified });
+      setSecurityEvents(eventResult.events);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось загрузить сеансы');
     } finally {
@@ -248,6 +252,21 @@ export default function SecurityPage() {
             <div className="grid grid-cols-2 gap-2 font-mono text-sm text-amber-50">{recoveryCodes.map((code) => <div key={code}>{code}</div>)}</div>
             <button onClick={() => navigator.clipboard.writeText(recoveryCodes.join('\n'))} className="mt-3 rounded-lg border border-amber-200/30 px-3 py-2 text-xs text-amber-100">Копировать коды</button>
           </div>}
+        </section>
+        <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
+          <h2 className="font-semibold">История безопасности</h2>
+          <p className="mt-1 text-xs text-white/40">Последние входы и неудачные попытки авторизации.</p>
+          <div className="mt-3 space-y-2">
+            {securityEvents.length === 0 ? <p className="text-sm text-white/40">Событий пока нет.</p> : securityEvents.map((event) => (
+              <div key={event.id} className="rounded-lg bg-black/20 p-3">
+                <div className="flex flex-wrap justify-between gap-2 text-sm">
+                  <span className="font-medium">{event.eventType === 'new_device_login' ? 'Вход с нового устройства' : event.eventType === 'login_success' ? 'Успешный вход' : event.eventType === 'login_failed' ? 'Неудачная попытка входа' : event.eventType === 'login_blocked' ? 'Вход временно заблокирован' : event.eventType}</span>
+                  <span className="text-xs text-white/40">{date(event.createdAt)}</span>
+                </div>
+                <div className="mt-1 text-xs text-white/40">IP: {event.ipAddress || 'Не определён'} · {deviceName(event.userAgent)}</div>
+              </div>
+            ))}
+          </div>
         </section>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#171a21] p-4">
           <div><div className="font-semibold">Активные сеансы</div><div className="mt-1 text-xs text-white/40">Текущий сеанс останется открытым.</div></div>
