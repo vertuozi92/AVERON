@@ -346,10 +346,11 @@ export default function SecurityPage() {
         <section className="mb-5 rounded-xl border border-amber-400/25 bg-[#171a21] p-4">
           <h2 className="font-semibold text-amber-200">Режим повышенной защиты</h2>
           <p className="mt-1 text-xs leading-5 text-white/50">Если заметил чужой вход, потерял устройство или подозреваешь взлом, включи блокировку. Все сеансы будут отозваны, а новые входы и обновление токенов остановятся. Для возврата потребуется ссылка сброса пароля на подтверждённую почту и, если включена, проверка 2FA.</p>
+          {!email?.verified && <p className="mt-2 text-xs text-amber-200">Сначала подтверди адрес электронной почты: без него безопасное восстановление аккаунта невозможно.</p>}
           <div className="mt-3 space-y-3">
             <input value={holdPassword} onChange={(e) => setHoldPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-amber-400" />
             {twoFactorEnabled && <input value={holdCode} onChange={(e) => setHoldCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-amber-400" />}
-            <button onClick={activateSecurityHold} disabled={busy !== '' || !holdPassword || (twoFactorEnabled && !/^\d{6}$/.test(holdCode))} className="rounded-lg border border-amber-400/40 px-4 py-2 text-sm text-amber-100 hover:bg-amber-500/10 disabled:opacity-40">{busy === 'security-hold' ? 'Блокируем…' : 'Заблокировать аккаунт и завершить все сеансы'}</button>
+            <button onClick={activateSecurityHold} disabled={busy !== '' || !email?.verified || !holdPassword || (twoFactorEnabled && !/^\d{6}$/.test(holdCode))} className="rounded-lg border border-amber-400/40 px-4 py-2 text-sm text-amber-100 hover:bg-amber-500/10 disabled:opacity-40">{busy === 'security-hold' ? 'Блокируем…' : 'Заблокировать аккаунт и завершить все сеансы'}</button>
           </div>
         </section>
         <section className="mb-5 rounded-xl border border-red-400/20 bg-[#171a21] p-4">
