@@ -64,6 +64,10 @@ export default function SecurityPage() {
   const [deviceLabel, setDeviceLabel] = useState('');
   const [devicePassword, setDevicePassword] = useState('');
   const [deviceCode, setDeviceCode] = useState('');
+  const [passkeys, setPasskeys] = useState<Array<{id:string;label:string;deviceType:string;backedUp:boolean;createdAt:string;lastUsedAt:string|null}>>([]);
+  const [passkeyLabel, setPasskeyLabel] = useState('');
+  const [passkeyPassword, setPasskeyPassword] = useState('');
+  const [passkeyCode, setPasskeyCode] = useState('');
 
   async function loadTrustedDevices() {
     const result = await averon.trustedDevices();
@@ -91,11 +95,12 @@ export default function SecurityPage() {
   async function load() {
     setError('');
     try {
-      const [result, twoFactor, emailResult, eventResult] = await Promise.all([averon.sessions(), averon.twoFactorStatus(), averon.emailStatus(), averon.securityEvents(30)]);
+      const [result, twoFactor, emailResult, eventResult, passkeyResult] = await Promise.all([averon.sessions(), averon.twoFactorStatus(), averon.emailStatus(), averon.securityEvents(30), averon.passkeys()]);
       setSessions(result);
       setTwoFactorEnabled(twoFactor.enabled);
       setEmail({ email: emailResult.email, verified: emailResult.verified });
       setSecurityEvents(eventResult.events);
+      setPasskeys(passkeyResult.passkeys);
       await loadTrustedDevices();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось загрузить сеансы');
@@ -112,6 +117,53 @@ export default function SecurityPage() {
     }).catch((reason) => active && setError(reason instanceof Error ? reason.message : 'Не удалось восстановить сессию'));
     return () => { active = false; };
   }, []);
+
+  function decodeCredentialData(value:string):ArrayBuffer {
+    const base64=value.replace(/-/g,'+').replace(/_/g,'/');
+    const binary=atob(base64+'='.repeat((4-base64.length%4)%4));
+    return Uint8Array.from(binary,(char)=>char.charCodeAt(0)).buffer;
+  }
+  function encodeCredentialData(value:ArrayBuffer):string {
+    const bytes=new Uint8Array(value); let binary='';
+    for(const byte of bytes) binary+=String.fromCharCode(byte);
+    return btoa(binary).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+  }
+  async function addPasskey() {
+    setBusy('passkey-add'); setError(''); setMessage('');
+    try {
+      if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('Этот браузер не поддерживает Passkeys.');
+      const options = await averon.passkeyRegistrationOptions(passkeyPassword, passkeyCode || undefined, passkeyLabel.trim());
+      const publicKey: PublicKeyCredentialCreationOptions = {
+        ...options,
+        challenge: decodeCredentialData(options.challenge),
+        user: {...options.user, id: decodeCredentialData(options.user.id)},
+        excludeCredentials: options.excludeCredentials?.map((item:any)=>({...item,id:decodeCredentialData(item.id)}))
+      };
+      const credential = await navigator.credentials.create({publicKey}) as PublicKeyCredential | null;
+      if (!credential) throw new Error('Регистрация Passkey отменена.');
+      const response = credential.response as AuthenticatorAttestationResponse;
+      await averon.verifyPasskeyRegistration({
+        id:credential.id, rawId:encodeCredentialData(credential.rawId), type:credential.type,
+        authenticatorAttachment:credential.authenticatorAttachment,
+        response:{
+          clientDataJSON:encodeCredentialData(response.clientDataJSON),
+          attestationObject:encodeCredentialData(response.attestationObject),
+          transports:response.getTransports ? response.getTransports() : []
+        },
+        clientExtensionResults:credential.getClientExtensionResults()
+      },passkeyLabel.trim());
+      setPasskeyLabel(''); setPasskeyPassword(''); setPasskeyCode('');
+      setPasskeys((await averon.passkeys()).passkeys);
+      setMessage('Passkey добавлен. Теперь можно входить без пароля.');
+    } catch(reason) { setError(reason instanceof Error ? reason.message : 'Не удалось добавить Passkey'); }
+    finally { setBusy(''); }
+  }
+  async function removePasskey(id:string) {
+    setBusy(id); setError(''); setMessage('');
+    try { await averon.removePasskey(id); setPasskeys((await averon.passkeys()).passkeys); setMessage('Passkey удалён.'); }
+    catch(reason) { setError(reason instanceof Error ? reason.message : 'Не удалось удалить Passkey'); }
+    finally { setBusy(''); }
+  }
 
   async function beginTwoFactorSetup() {
     setError(''); setMessage(''); setRecoveryCodes([]);
@@ -308,6 +360,19 @@ export default function SecurityPage() {
             <div className="grid grid-cols-2 gap-2 font-mono text-sm text-amber-50">{recoveryCodes.map((code) => <div key={code}>{code}</div>)}</div>
             <button onClick={() => navigator.clipboard.writeText(recoveryCodes.join('\n'))} className="mt-3 rounded-lg border border-amber-200/30 px-3 py-2 text-xs text-amber-100">Копировать коды</button>
           </div>}
+        </section>
+        <section className="mb-5 rounded-xl border border-violet-400/20 bg-[#171a21] p-4">
+          <h2 className="font-semibold text-violet-100">Passkeys / вход без пароля</h2>
+          <p className="mt-1 text-xs leading-5 text-white/45">Passkey использует биометрию устройства, PIN-код или аппаратный ключ. Закрытый ключ остаётся на устройстве. Если включена 2FA, после Passkey всё равно потребуется второй фактор.</p>
+          <div className="mt-3 space-y-3">
+            <input value={passkeyLabel} onChange={(e)=>setPasskeyLabel(e.target.value)} maxLength={80} placeholder="Название ключа, например Этот компьютер" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-violet-400" />
+            <input value={passkeyPassword} onChange={(e)=>setPasskeyPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль для подтверждения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-violet-400" />
+            {twoFactorEnabled && <input value={passkeyCode} onChange={(e)=>setPasskeyCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-violet-400" />}
+            <button onClick={addPasskey} disabled={busy!=='' || !passkeyLabel.trim() || !passkeyPassword || (twoFactorEnabled && !/^\d{6}$/.test(passkeyCode))} className="rounded-lg border border-violet-400/40 px-4 py-2 text-sm text-violet-100 disabled:opacity-40">{busy==='passkey-add'?'Создаём…':'Добавить Passkey'}</button>
+          </div>
+          <div className="mt-4 space-y-2">
+            {passkeys.length===0 ? <p className="text-sm text-white/40">Passkeys пока не добавлены.</p> : passkeys.map((key)=><div key={key.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-black/20 p-3"><div><div className="text-sm font-medium">{key.label}</div><div className="mt-1 text-xs text-white/40">{key.deviceType==='multiDevice'?'Синхронизируемый ключ':'Ключ устройства'} · {key.backedUp?'резервная копия доступна':'без резервной копии'} · добавлен {date(key.createdAt)}</div><div className="text-xs text-white/35">Последнее использование: {date(key.lastUsedAt)}</div></div><button onClick={()=>removePasskey(key.id)} disabled={busy!==''} className="rounded-lg border border-red-400/25 px-3 py-2 text-xs text-red-200 disabled:opacity-40">{busy===key.id?'Удаляем…':'Удалить'}</button></div>)}
+          </div>
         </section>
         <section className="mb-5 rounded-xl border border-sky-400/20 bg-[#171a21] p-4">
           <h2 className="font-semibold text-sky-100">Защита активных сеансов</h2>
