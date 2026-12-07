@@ -65,13 +65,14 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
     let revokedCount=0;
     try {
       await client.query('BEGIN');
+      // Keep challenge-row locking before the user-row lock, matching the 2FA login flow.
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
       const locked=await client.query('SELECT security_hold_at FROM users WHERE id=$1 FOR UPDATE',[userId]);
       if(!locked.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'user_not_found'});}
       if(locked.rows[0].security_hold_at){await client.query('ROLLBACK');return reply.code(409).send({error:'security_hold_already_active'});}
       await client.query('UPDATE users SET security_hold_at=now(),security_hold_reason=$2,updated_at=now() WHERE id=$1',[userId,parsed.data.reason]);
       const revoked=await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[userId]);
       revokedCount=revoked.rowCount??0;
-      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
       await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'security_hold_activated',$2,$3,$4::jsonb)",[userId,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({reason:parsed.data.reason,revokedCount})]);
       await client.query('COMMIT');
     } catch(error) {await client.query('ROLLBACK');throw error;}
