@@ -117,7 +117,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const b=z.object({expiresInHours:z.number().int().min(1).max(24*30).nullable().default(24*7),maxUses:z.number().int().min(1).max(10000).nullable().default(null)}).strict().safeParse(request.body??{});
   if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
   if(!b.success)return reply.code(400).send({error:'invalid_invite_options'});
-  if(!await hasManageRole(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'manage_permission_required'});
+  if(!await hasPermission(p.data.serverId,request.authUser!.id,'create_invite'))return reply.code(403).send({error:'create_invite_permission_required'});
   const token=randomBytes(32).toString('base64url'), tokenHash=hashToken(token);
   const expires=b.data.expiresInHours===null?null:new Date(Date.now()+b.data.expiresInHours*3600000);
   const r=await db.query(
