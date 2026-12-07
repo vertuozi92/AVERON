@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { SignJWT, jwtVerify } from 'jose';
 import { z } from 'zod';
@@ -20,6 +20,70 @@ const loginSchema = z.object({ email: z.string().trim().email().max(254), passwo
 const refreshSchema = z.object({ refreshToken: z.string().min(32).max(256) });
 const sessionParams = z.object({ sessionId: z.string().uuid() });
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+const encryptionKey = createHash('sha256').update(config.jwtSecret).digest();
+const base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Encode(bytes: Buffer) {
+  let bits = 0, value = 0, output = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte; bits += 8;
+    while (bits >= 5) { output += base32Alphabet[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits) output += base32Alphabet[(value << (5 - bits)) & 31];
+  return output;
+}
+function base32Decode(input: string) {
+  let bits = 0, value = 0; const output: number[] = [];
+  for (const char of input.replace(/=+$/g, '').toUpperCase()) {
+    const index = base32Alphabet.indexOf(char);
+    if (index < 0) throw new Error('Invalid base32 secret');
+    value = (value << 5) | index; bits += 5;
+    if (bits >= 8) { output.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(output);
+}
+function encryptSecret(secret: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', encryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return [iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
+}
+function decryptSecret(value: string) {
+  const [iv, tag, data] = value.split('.');
+  if (!iv || !tag || !data) throw new Error('Invalid encrypted TOTP secret');
+  const decipher = createDecipheriv('aes-256-gcm', encryptionKey, Buffer.from(iv, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
+}
+function totp(secret: string, timestamp = Date.now()) {
+  const counter = Math.floor(timestamp / 30000);
+  const message = Buffer.alloc(8); message.writeBigUInt64BE(BigInt(counter));
+  const digest = createHmac('sha1', base32Decode(secret)).update(message).digest();
+  const offset = digest[digest.length - 1]! & 15;
+  const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16) | ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+function verifyTotp(secret: string, code: string) {
+  if (!/^\\d{6}$/.test(code)) return false;
+  for (const drift of [-1, 0, 1]) {
+    const expected = totp(secret, Date.now() + drift * 30000);
+    const a = Buffer.from(expected), b = Buffer.from(code);
+    if (a.length === b.length && timingSafeEqual(a, b)) return true;
+  }
+  return false;
+}
+function makeRecoveryCodes() {
+  return Array.from({ length: 10 }, () => randomBytes(5).toString('hex').toUpperCase().match(/.{1,5}/g)!.join('-'));
+}
+function consumeRecoveryCode(stored: string[], code: string) {
+  const hash = sha256(code.replace(/-/g, '').toUpperCase());
+  const index = stored.indexOf(hash);
+  return index < 0 ? null : stored.filter((_, i) => i !== index);
+}
+async function issueLoginSession(user: { id: string; email: string; username: string }, request: FastifyRequest) {
+  const session = await createRefreshSession(user.id, request);
+  const accessToken = await issueAccessToken(user, session.sessionId);
+  return { user: { id: user.id, username: user.username, email: user.email }, accessToken, refreshToken: session.refreshToken, tokenType: 'Bearer' };
+}
 
 async function issueAccessToken(user: { id: string; email: string }, sessionId: string) {
   return await new SignJWT({ email: user.email, sid: sessionId })
@@ -92,10 +156,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     );
     const user = result.rows[0];
     if (!user || !(await argon2.verify(user.password_hash, parsed.data.password))) return reply.code(401).send({ error: 'invalid_credentials' });
+    if (user.two_factor_enabled) {
+      const challengeToken = await new SignJWT({ purpose: 'averon-2fa-login' })
+        .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuedAt()
+        .setExpirationTime('5m').sign(config.jwtSecret);
+      return { requiresTwoFactor: true, challengeToken };
+    }
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
-    const session = await createRefreshSession(user.id, request);
-    const accessToken = await issueAccessToken(user, session.sessionId);
-    return { user: { id: user.id, username: user.username, email: user.email }, accessToken, refreshToken: session.refreshToken, tokenType: 'Bearer' };
+    return await issueLoginSession(user, request);
   });
 
   app.post('/refresh', async (request, reply) => {
@@ -140,6 +208,84 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input' });
     await db.query('UPDATE refresh_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL', [sha256(parsed.data.refreshToken)]);
     return reply.code(204).send();
+  });
+
+  app.post('/2fa/verify-login', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = z.object({ challengeToken: z.string().min(20).max(2048), code: z.string().min(6).max(32) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
+    try {
+      const { payload } = await jwtVerify(body.data.challengeToken, config.jwtSecret, { algorithms: ['HS256'] });
+      if (payload.purpose !== 'averon-2fa-login' || typeof payload.sub !== 'string') return reply.code(401).send({ error: 'invalid_challenge' });
+      const result = await db.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[] }>(
+        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes FROM users WHERE id=$1 AND two_factor_enabled=true',
+        [payload.sub]
+      );
+      const user = result.rows[0];
+      if (!user || !user.two_factor_secret) return reply.code(401).send({ error: 'invalid_challenge' });
+      let valid = false;
+      try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
+      if (!valid) {
+        const remaining = consumeRecoveryCode(user.two_factor_recovery_hashes || [], body.data.code);
+        if (!remaining) return reply.code(401).send({ error: 'invalid_two_factor_code' });
+        await db.query('UPDATE users SET two_factor_recovery_hashes=$2 WHERE id=$1', [user.id, remaining]);
+      }
+      await db.query('UPDATE users SET last_seen_at=now() WHERE id=$1', [user.id]);
+      return await issueLoginSession(user, request);
+    } catch {
+      return reply.code(401).send({ error: 'invalid_challenge' });
+    }
+  });
+
+  app.get('/2fa/status', { preHandler: requireAuth }, async (request) => {
+    const result = await db.query<{ two_factor_enabled:boolean }>('SELECT two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]);
+    return { enabled: result.rows[0]?.two_factor_enabled ?? false };
+  });
+
+  app.post('/2fa/setup', { preHandler: requireAuth }, async (request, reply) => {
+    const result = await db.query<{ email:string; two_factor_enabled:boolean }>('SELECT email,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]);
+    const user = result.rows[0];
+    if (!user) return reply.code(404).send({ error: 'user_not_found' });
+    if (user.two_factor_enabled) return reply.code(409).send({ error: 'two_factor_already_enabled' });
+    const secret = base32Encode(randomBytes(20));
+    await db.query('UPDATE users SET two_factor_pending_secret=$2 WHERE id=$1', [request.authUser!.id, encryptSecret(secret)]);
+    const label = encodeURIComponent('AVERON:' + user.email);
+    const issuer = encodeURIComponent('AVERON');
+    return { secret, otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30` };
+  });
+
+  app.post('/2fa/enable', { preHandler: requireAuth }, async (request, reply) => {
+    const body = z.object({ code:z.string().regex(/^\\d{6}$/) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error:'invalid_input' });
+    const result = await db.query<{ two_factor_pending_secret:string|null; two_factor_enabled:boolean }>(
+      'SELECT two_factor_pending_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
+    );
+    const user = result.rows[0];
+    if (!user?.two_factor_pending_secret || user.two_factor_enabled) return reply.code(409).send({ error:'two_factor_setup_not_started' });
+    let secret = '';
+    try { secret = decryptSecret(user.two_factor_pending_secret); } catch { return reply.code(400).send({ error:'invalid_pending_secret' }); }
+    if (!verifyTotp(secret, body.data.code)) return reply.code(400).send({ error:'invalid_two_factor_code' });
+    const codes = makeRecoveryCodes();
+    await db.query(
+      'UPDATE users SET two_factor_enabled=true,two_factor_secret=two_factor_pending_secret,two_factor_pending_secret=NULL,two_factor_recovery_hashes=$2 WHERE id=$1',
+      [request.authUser!.id, codes.map((code) => sha256(code.replace(/-/g,'')))]
+    );
+    return { enabled:true, recoveryCodes:codes };
+  });
+
+  app.post('/2fa/disable', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = z.object({ password:z.string().min(1).max(128), code:z.string().min(6).max(32) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error:'invalid_input' });
+    const result = await db.query<{ password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
+      'SELECT password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
+    );
+    const user = result.rows[0];
+    if (!user || !(await argon2.verify(user.password_hash, body.data.password))) return reply.code(401).send({ error:'invalid_credentials' });
+    if (!user.two_factor_enabled || !user.two_factor_secret) return reply.code(409).send({ error:'two_factor_not_enabled' });
+    let valid = false;
+    try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
+    if (!valid) return reply.code(401).send({ error:'invalid_two_factor_code' });
+    await db.query('UPDATE users SET two_factor_enabled=false,two_factor_secret=NULL,two_factor_pending_secret=NULL,two_factor_recovery_hashes=ARRAY[]::text[] WHERE id=$1', [request.authUser!.id]);
+    return { disabled:true };
   });
 
   app.get('/sessions', { preHandler: requireAuth }, async (request) => {
