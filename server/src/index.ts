@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import { config } from './config.js';
 import { checkDatabase, db } from './db.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerProfileRoutes } from './routes/profile.js';
 import { attachRealtime } from './realtime.js';
 
 const app = Fastify({
@@ -24,6 +25,7 @@ await app.register(rateLimit, {
 });
 
 await app.register(registerAuthRoutes, { prefix: '/auth' });
+await app.register(registerProfileRoutes, { prefix: '/api' });
 
 app.get('/health', async () => ({
   service: 'AVERON API',
