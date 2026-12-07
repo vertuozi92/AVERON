@@ -139,6 +139,25 @@ export const averon = {
     return (await request<{ servers: Array<{ id: string; ownerId: string; name: string; description: string; visibility: string; role: string }> }>('/api/servers')).servers;
   },
 
+  async updateServer(serverId: string, input: { name?: string; description?: string; visibility?: 'public' | 'private' }) {
+    return (await request<{ server: { id: string; name: string; description: string; visibility: string } }>(
+      `/api/servers/${encodeURIComponent(serverId)}`, { method: 'PATCH', body: JSON.stringify(input) }
+    )).server;
+  },
+
+  async updateChannel(serverId: string, channelId: string, input: { name?: string; description?: string; position?: number }) {
+    return (await request<{ channel: { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number } }>(
+      `/api/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+      { method: 'PATCH', body: JSON.stringify(input) }
+    )).channel;
+  },
+
+  async deleteChannel(serverId: string, channelId: string) {
+    return await request<{ deleted: boolean }>(
+      `/api/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`, { method: 'DELETE' }
+    );
+  },
+
   async discoverServers(q = '') {
     return (await request<{ servers: Array<{ id: string; name: string; description: string; memberCount: number }> }>(`/api/servers/discover?q=${encodeURIComponent(q)}`)).servers;
   },
