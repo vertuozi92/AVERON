@@ -63,7 +63,7 @@ function totp(secret: string, timestamp = Date.now()) {
   return String(binary % 1_000_000).padStart(6, '0');
 }
 function verifyTotp(secret: string, code: string) {
-  if (!/^\\d{6}$/.test(code)) return false;
+  if (!/^\d{6}$/.test(code)) return false;
   for (const drift of [-1, 0, 1]) {
     const expected = totp(secret, Date.now() + drift * 30000);
     const a = Buffer.from(expected), b = Buffer.from(code);
@@ -254,7 +254,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   });
 
   app.post('/2fa/enable', { preHandler: requireAuth }, async (request, reply) => {
-    const body = z.object({ code:z.string().regex(/^\\d{6}$/) }).safeParse(request.body);
+    const body = z.object({ code:z.string().regex(/^\d{6}$/) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
     const result = await db.query<{ two_factor_pending_secret:string|null; two_factor_enabled:boolean }>(
       'SELECT two_factor_pending_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
