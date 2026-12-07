@@ -198,6 +198,19 @@ export function attachVoice(io: Server) {
       } catch { ack?.({ ok: false, error: 'produce_failed' }); }
     });
 
+    socket.on('averon:voice:producer:close', (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ channelId: z.string().uuid(), producerId: z.string().min(1) }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      const room = rooms.get(parsed.data.channelId);
+      const peer = room && findPeer(room, socket);
+      const producer = peer?.producers.get(parsed.data.producerId);
+      if (!peer || !producer) { ack?.({ ok: false, error: 'producer_not_found' }); return; }
+      peer.producers.delete(producer.id);
+      producer.close();
+      socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:producer-ended', { producerId: producer.id, userId });
+      ack?.({ ok: true });
+    });
+
     socket.on('averon:voice:consume', async (payload: unknown, ack?: Ack) => {
       const parsed = z.object({
         channelId: z.string().uuid(), transportId: z.string().min(1),
