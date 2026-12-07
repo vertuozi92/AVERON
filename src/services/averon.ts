@@ -85,6 +85,18 @@ export const averon = {
     return await request<{ disabled: boolean }>('/auth/2fa/disable', { method: 'POST', body: JSON.stringify({ password, code }) });
   },
 
+  async changePassword(currentPassword: string, newPassword: string, code?: string) {
+    return await request<{ changed: boolean; sessionsRevoked: boolean }>('/auth/password/change', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword, code }) });
+  },
+
+  async requestPasswordReset(email: string) {
+    return await request<{ accepted: boolean }>('/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email }) });
+  },
+
+  async resetPassword(token: string, password: string) {
+    return await request<{ reset: boolean }>('/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password }) });
+  },
+
   async refresh(refreshToken: string) {
     return await request<{ user: User; accessToken: string; refreshToken: string; tokenType: string }>(
       '/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }
