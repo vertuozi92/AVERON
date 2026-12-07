@@ -89,6 +89,13 @@ export const averon = {
     return await request<{ changed: boolean; sessionsRevoked: boolean }>('/auth/password/change', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword, code }) });
   },
 
+  async securityEvents(limit = 30) {
+    return await request<{ events: Array<{
+      id: string; eventType: string; ipAddress: string | null;
+      userAgent: string | null; details: Record<string, unknown>; createdAt: string;
+    }> }>(`/auth/security/events?limit=${limit}`);
+  },
+
   async emailStatus() {
     return await request<{ email: string; verified: boolean; verifiedAt: string | null }>('/auth/email/status');
   },
