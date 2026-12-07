@@ -9,6 +9,7 @@ import { registerProfileRoutes } from './routes/profile.js';
 import { registerSocialRoutes } from './routes/social.js';
 import { registerCommunityRoutes } from './routes/communities.js';
 import { registerGovernanceRoutes } from './routes/governance.js';
+import { registerNotificationRoutes } from './routes/notifications.js';
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
 
@@ -33,6 +34,7 @@ await app.register(registerProfileRoutes, { prefix: '/api' });
 await app.register(registerSocialRoutes, { prefix: '/api' });
 await app.register(registerCommunityRoutes, { prefix: '/api' });
 await app.register(registerGovernanceRoutes, { prefix: '/api' });
+await app.register(registerNotificationRoutes, { prefix: '/api' });
 
 app.get('/health', async () => ({
   service: 'AVERON API',
