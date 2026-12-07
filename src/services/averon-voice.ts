@@ -1,8 +1,8 @@
 import { Device, type types as MediasoupTypes } from 'mediasoup-client';
 import { averon } from '@/services/averon';
 
-type VoicePeer = { producerId: string; userId: string; kind: 'audio' | 'video' };
-export type VoiceParticipant = { userId: string; speaking: boolean };
+type VoicePeer = { producerId: string; userId: string; username?: string; kind: 'audio' | 'video' };
+export type VoiceParticipant = { userId: string; username: string; speaking: boolean };
 type VoiceAck = { ok: boolean; error?: string; routerRtpCapabilities?: MediasoupTypes.RtpCapabilities; peers?: VoicePeer[] };
 type TransportAck = { ok: boolean; error?: string; transport?: {
   id: string; iceParameters: MediasoupTypes.IceParameters;
@@ -38,9 +38,9 @@ export class AveronVoiceSession {
   private readonly peerVolumes = new Map<string, number>();
   private participants = new Map<string, VoiceParticipant>();
   onParticipantsChange?: (participants: VoiceParticipant[]) => void;
-  private onPeerJoined = (peer: { userId: string }) => {
+  private onPeerJoined = (peer: { userId: string; username?: string }) => {
     if (!peer?.userId) return;
-    this.participants.set(peer.userId, { userId: peer.userId, speaking: false });
+    this.participants.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', speaking: false });
     this.publishParticipants();
   };
   private onPeerLeft = (peer: { userId: string }) => {
@@ -73,7 +73,7 @@ export class AveronVoiceSession {
       const joined = await emitAck<VoiceAck>('averon:voice:join', { serverId, channelId });
       if (!joined.routerRtpCapabilities) throw new Error('Сервер не передал RTP-возможности');
       this.participants.clear();
-      for (const peer of joined.peers ?? []) this.participants.set(peer.userId, { userId: peer.userId, speaking: false });
+      for (const peer of joined.peers ?? []) this.participants.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', speaking: false });
       this.publishParticipants();
       this.device = new Device();
       await this.device.load({ routerRtpCapabilities: joined.routerRtpCapabilities });
