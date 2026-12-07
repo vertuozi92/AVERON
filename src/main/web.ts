@@ -5,8 +5,6 @@ import { pickLocale } from '@/types/locales';
 
 import Env from '@/utils/env';
 
-import { setTokenRenewer } from '@/api';
-
 import { i18nReady } from '@/i18n';
 
 import { eventEmitter } from '@/main/event';
