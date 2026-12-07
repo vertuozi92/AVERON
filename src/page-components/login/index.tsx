@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import * as ipc from '@/main/ipc';
 
 import Env from '@/utils/env';
+import { averonSession } from '@/services/averon-session';
+import { openErrorDialog } from '@/services';
 
 interface LoginPageProps {
   display: boolean;
@@ -64,14 +66,15 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
     if (!account || !password) return;
     setIsLoading(true);
 
-    await ipc.auth.login({ account, password }).then((res) => {
-      if (res.success) {
-        if (rememberAccount) ipc.accounts.add(account, { isAutoLoginEnabled, rememberAccount, password });
-        localStorage.setItem('login-account', account);
-      }
-    });
-
-    setIsLoading(false);
+    try {
+      await averonSession.signIn(account, password);
+      localStorage.setItem('login-account', account);
+      window.location.href = '/';
+    } catch (error) {
+      openErrorDialog(error instanceof Error ? error : new Error('AVERON sign-in failed'), () => {});
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleChangeServerBtnClick = () => {
@@ -85,7 +88,7 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
   useEffect(() => {
     const loginAccount = localStorage.getItem('login-account') || '';
     setAccount(accounts[loginAccount] ? loginAccount : '');
-    setPassword(accounts[loginAccount]?.password ?? '');
+    setPassword('');
     setRememberAccount(!!accounts[loginAccount]?.rememberAccount);
     setIsAutoLoginEnabled(!!accounts[loginAccount]?.isAutoLoginEnabled);
   }, [accounts]);
@@ -122,14 +125,14 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
           ) : (
             <>
               <div className="flex flex-col w-full max-w-[400px]">
-                <div className="block w-auto mb-[5px] text-text-color-secondary text-left">{t('account')}</div>
+                <div className="block w-auto mb-[5px] text-text-color-secondary text-left">{t('email')}</div>
                 <div className="group relative flex border border-border shadow-[inset_1px_1px_3px_#0000001f] hover:border-border-secondary" ref={comboRef}>
                   <input
-                    type="text"
+                    type="email"
                     name="account"
                     value={account}
                     onChange={handleInputChange}
-                    placeholder={t('please-input-account')}
+                    placeholder={t('please-input-email')}
                     className="relative flex-1 h-[29px] p-[8px] transition-shadow duration-300 ease-[ease]"
                   />
                   <div
@@ -140,7 +143,7 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
                     className="absolute top-[30px] z-1 flex flex-col w-full h-[200px] overflow-y-auto bg-background border border-border"
                     style={isAccountSelectBoxVisible ? {} : { display: 'none' }}
                   >
-                    {Object.entries(accounts).map(([account, { isAutoLoginEnabled, rememberAccount, password }]) => (
+                    {Object.entries(accounts).map(([account, { isAutoLoginEnabled, rememberAccount }]) => (
                       <div
                         key={account}
                         className="relative flex shrink-0 items-center justify-between w-full h-[25px] px-[3px] hover:bg-hover"
@@ -148,7 +151,7 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
                           setAccount(account);
                           setRememberAccount(rememberAccount);
                           setIsAutoLoginEnabled(isAutoLoginEnabled);
-                          setPassword(password);
+                          setPassword('');
                           setIsAccountSelectBoxVisible(false);
                         }}
                       >
