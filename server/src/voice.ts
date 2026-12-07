@@ -226,16 +226,16 @@ export function attachVoice(io: Server) {
         const targetPeer = room && [...room.peers.values()].find((item) => item.userId === parsed.data.targetUserId);
         if (!room || !actorPeer || !targetPeer) { ack?.({ ok: false, error: 'participant_not_found' }); return; }
         if (actorPeer.userId === targetPeer.userId) { ack?.({ ok: false, error: 'cannot_moderate_self' }); return; }
-        const membership = await db.query<{ role: string }>(
-          'SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',
-          [(await db.query<{ server_id: string }>('SELECT server_id FROM community_channels WHERE id=$1', [parsed.data.channelId])).rows[0]?.server_id, actorPeer.userId]
+        const roles = await db.query<{ actorRole: string | null; targetRole: string | null }>(
+          `SELECT actor.role AS "actorRole", target.role AS "targetRole"
+           FROM community_channels c
+           LEFT JOIN community_members actor ON actor.server_id=c.server_id AND actor.user_id=$2
+           LEFT JOIN community_members target ON target.server_id=c.server_id AND target.user_id=$3
+           WHERE c.id=$1 AND c.kind='voice'`,
+          [parsed.data.channelId, actorPeer.userId, targetPeer.userId]
         );
-        const targetMembership = await db.query<{ role: string }>(
-          'SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',
-          [(await db.query<{ server_id: string }>('SELECT server_id FROM community_channels WHERE id=$1', [parsed.data.channelId])).rows[0]?.server_id, targetPeer.userId]
-        );
-        const actorRole = membership.rows[0]?.role;
-        const targetRole = targetMembership.rows[0]?.role;
+        const actorRole = roles.rows[0]?.actorRole;
+        const targetRole = roles.rows[0]?.targetRole;
         if (!['owner', 'admin', 'moderator'].includes(actorRole ?? '') || !targetRole) {
           ack?.({ ok: false, error: 'moderation_permission_required' }); return;
         }
