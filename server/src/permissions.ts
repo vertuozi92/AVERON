@@ -1,0 +1,37 @@
+import { db } from './db.js';
+
+export const permissionKeys = [
+  'manage_server',
+  'manage_channels',
+  'manage_roles',
+  'create_invite',
+  'kick_members',
+  'ban_members',
+  'moderate_voice'
+] as const;
+export type PermissionKey = typeof permissionKeys[number];
+export type RolePermissions = Record<PermissionKey, boolean>;
+
+const defaults: Record<'admin'|'moderator'|'member', RolePermissions> = {
+  admin: { manage_server:true, manage_channels:true, manage_roles:true, create_invite:true, kick_members:true, ban_members:true, moderate_voice:true },
+  moderator: { manage_server:false, manage_channels:false, manage_roles:false, create_invite:false, kick_members:true, ban_members:true, moderate_voice:true },
+  member: { manage_server:false, manage_channels:false, manage_roles:false, create_invite:false, kick_members:false, ban_members:false, moderate_voice:false }
+};
+
+export async function getRolePermissions(serverId:string, role:string):Promise<RolePermissions> {
+  if(role==='owner') return { manage_server:true,manage_channels:true,manage_roles:true,create_invite:true,kick_members:true,ban_members:true,moderate_voice:true };
+  if(!(role in defaults)) return defaults.member;
+  const result=await db.query<{permissions:Partial<RolePermissions>}>(
+    'SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',[serverId,role]
+  );
+  return { ...defaults[role as keyof typeof defaults], ...(result.rows[0]?.permissions ?? {}) };
+}
+
+export async function hasPermission(serverId:string,userId:string,permission:PermissionKey):Promise<boolean> {
+  const result=await db.query<{role:string}>(
+    'SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]
+  );
+  const role=result.rows[0]?.role;
+  if(!role) return false;
+  return (await getRolePermissions(serverId,role))[permission];
+}
