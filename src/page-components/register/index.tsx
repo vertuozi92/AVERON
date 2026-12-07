@@ -57,7 +57,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
     if (!value) return t('username-required');
     if (value.length < 1) return t('username-min-length');
     if (value.length > 32) return t('username-max-length');
-    if (!/^[A-Za-z0-9\u4e00-\u9fa5]+$/.test(value)) return t('username-invalid-format');
+    if (!/^[\p{L}\p{N}_]+$/u.test(value)) return t('username-invalid-format');
     return '';
   }
 
