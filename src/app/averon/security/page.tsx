@@ -46,6 +46,9 @@ export default function SecurityPage() {
   const [totpUri, setTotpUri] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [remainingRecoveryCodes, setRemainingRecoveryCodes] = useState(0);
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryTotpCode, setRecoveryTotpCode] = useState('');
   const [disablePassword, setDisablePassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -98,6 +101,7 @@ export default function SecurityPage() {
       const [result, twoFactor, emailResult, eventResult, passkeyResult] = await Promise.all([averon.sessions(), averon.twoFactorStatus(), averon.emailStatus(), averon.securityEvents(30), averon.passkeys()]);
       setSessions(result);
       setTwoFactorEnabled(twoFactor.enabled);
+      setRemainingRecoveryCodes(twoFactor.remainingRecoveryCodes ?? 0);
       setEmail({ email: emailResult.email, verified: emailResult.verified });
       setSecurityEvents(eventResult.events);
       setPasskeys(passkeyResult.passkeys);
@@ -162,6 +166,18 @@ export default function SecurityPage() {
     setBusy(id); setError(''); setMessage('');
     try { await averon.removePasskey(id); setPasskeys((await averon.passkeys()).passkeys); setMessage('Passkey удалён.'); }
     catch(reason) { setError(reason instanceof Error ? reason.message : 'Не удалось удалить Passkey'); }
+    finally { setBusy(''); }
+  }
+
+  async function regenerateRecoveryCodes() {
+    setBusy('recovery-codes'); setError(''); setMessage(''); setRecoveryCodes([]);
+    try {
+      const result = await averon.regenerateRecoveryCodes(recoveryPassword,recoveryTotpCode);
+      setRecoveryCodes(result.recoveryCodes);
+      setRemainingRecoveryCodes(result.remainingRecoveryCodes);
+      setRecoveryPassword(''); setRecoveryTotpCode('');
+      setMessage('Резервные коды обновлены. Старые коды больше не работают. Сохрани новый список сейчас.');
+    } catch(reason) { setError(reason instanceof Error ? reason.message : 'Не удалось обновить резервные коды'); }
     finally { setBusy(''); }
   }
 
@@ -353,6 +369,15 @@ export default function SecurityPage() {
             <input value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} type="password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
             <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="Код из приложения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
             <button onClick={disableTwoFactor} disabled={busy !== '' || !disablePassword || !totpCode.trim()} className="rounded-lg border border-red-400/30 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-40">{busy === '2fa-disable' ? 'Отключаем…' : 'Отключить 2FA'}</button>
+          </div>}
+          {twoFactorEnabled && <div className="mt-4 border-t border-white/10 pt-4">
+            <div className="font-medium">Резервные коды восстановления</div>
+            <p className="mt-1 text-xs leading-5 text-white/45">Осталось действующих кодов: <span className="font-semibold text-white/80">{remainingRecoveryCodes}</span>. Каждый код работает один раз. При перевыпуске все предыдущие коды сразу становятся недействительными.</p>
+            <div className="mt-3 space-y-3">
+              <input value={recoveryPassword} onChange={(e)=>setRecoveryPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+              <input value={recoveryTotpCode} onChange={(e)=>setRecoveryTotpCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="Текущий 6-значный код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+              <button onClick={regenerateRecoveryCodes} disabled={busy!=='' || !recoveryPassword || !/^\d{6}$/.test(recoveryTotpCode)} className="rounded-lg border border-amber-400/30 px-4 py-2 text-sm text-amber-100 disabled:opacity-40">{busy==='recovery-codes'?'Обновляем…':'Перевыпустить резервные коды'}</button>
+            </div>
           </div>}
           {recoveryCodes.length > 0 && <div className="mt-4 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3">
             <div className="font-semibold text-amber-100">Резервные коды. Сохрани их сейчас!</div>
