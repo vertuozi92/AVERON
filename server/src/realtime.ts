@@ -247,8 +247,10 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=z.object({senderId:z.string().uuid()}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const friendship=await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2',[user.id,parsed.data.senderId]);
-        if(!friendship.rowCount){ack?.({ok:false,error:'friendship_required'});return;}
+        const access=await db.query(`SELECT
+          EXISTS(SELECT 1 FROM direct_messages WHERE sender_id=$1 AND recipient_id=$2) AS has_messages,
+          EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked`,[parsed.data.senderId,user.id]);
+        if(!access.rows[0]?.has_messages || access.rows[0]?.blocked){ack?.({ok:false,error:'conversation_not_available'});return;}
         const result=await db.query(
           `UPDATE direct_messages SET read_at=now() WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NULL
            RETURNING id,read_at AS "readAt"`,[parsed.data.senderId,user.id]);
