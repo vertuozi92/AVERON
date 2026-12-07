@@ -24,7 +24,8 @@ async function requireAuth(request: FastifyRequest, reply: any) {
 
 const allowed = new Map([
   ['image/jpeg', '.jpg'], ['image/png', '.png'], ['image/webp', '.webp'],
-  ['image/gif', '.gif'], ['application/pdf', '.pdf'], ['text/plain', '.txt']
+  ['image/gif', '.gif'], ['application/pdf', '.pdf'], ['text/plain', '.txt'],
+  ['audio/webm', '.webm'], ['audio/ogg', '.ogg'], ['audio/mp4', '.m4a']
 ]);
 function validSignature(type: string, bytes: Buffer) {
   if (type === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
@@ -32,6 +33,9 @@ function validSignature(type: string, bytes: Buffer) {
   if (type === 'image/webp') return bytes.length >= 12 && bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP';
   if (type === 'image/gif') return bytes.length >= 6 && ['GIF87a','GIF89a'].includes(bytes.toString('ascii',0,6));
   if (type === 'application/pdf') return bytes.length >= 5 && bytes.toString('ascii',0,5) === '%PDF-';
+  if (type === 'audio/webm') return bytes.length >= 4 && bytes.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]));
+  if (type === 'audio/ogg') return bytes.length >= 4 && bytes.toString('ascii',0,4) === 'OggS';
+  if (type === 'audio/mp4') return bytes.length >= 12 && bytes.toString('ascii',4,8) === 'ftyp';
   return type === 'text/plain' && !bytes.subarray(0, Math.min(bytes.length,8192)).includes(0);
 }
 
