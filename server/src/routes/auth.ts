@@ -160,6 +160,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       const challengeToken = await new SignJWT({ purpose: 'averon-2fa-login' })
         .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuedAt()
         .setExpirationTime('5m').sign(config.jwtSecret);
+      await db.query(
+        'INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \'5 minutes\')',
+        [sha256(challengeToken), user.id]
+      );
       return { requiresTwoFactor: true, challengeToken };
     }
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
@@ -225,10 +229,18 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       let valid = false;
       try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
       if (!valid) {
-        const remaining = consumeRecoveryCode(user.two_factor_recovery_hashes || [], body.data.code);
-        if (!remaining) return reply.code(401).send({ error: 'invalid_two_factor_code' });
-        await db.query('UPDATE users SET two_factor_recovery_hashes=$2 WHERE id=$1', [user.id, remaining]);
+        const recoveryHash = sha256(body.data.code.replace(/-/g, '').toUpperCase());
+        const consumed = await db.query(
+          'UPDATE users SET two_factor_recovery_hashes=array_remove(two_factor_recovery_hashes,$2) WHERE id=$1 AND $2=ANY(two_factor_recovery_hashes) RETURNING id',
+          [user.id, recoveryHash]
+        );
+        if (!consumed.rowCount) return reply.code(401).send({ error: 'invalid_two_factor_code' });
       }
+      const challenge = await db.query(
+        'UPDATE two_factor_login_challenges SET consumed_at=now() WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() RETURNING token_hash',
+        [sha256(body.data.challengeToken), user.id]
+      );
+      if (!challenge.rowCount) return reply.code(401).send({ error: 'challenge_already_used' });
       await db.query('UPDATE users SET last_seen_at=now() WHERE id=$1', [user.id]);
       return await issueLoginSession(user, request);
     } catch {
