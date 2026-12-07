@@ -579,10 +579,10 @@ export default function AveronHomePage() {
             <div className="mt-4 border-t border-white/10 pt-3">
               <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-white/45">Режим микрофона</div>
               <div className="flex flex-wrap gap-2">
-                <button onClick={() => changeVoiceInputMode('voice')} className={`rounded-lg border px-3 py-2 text-xs ${voiceInputMode === 'voice' ? 'border-[#7186ff]/50 bg-[#7186ff]/15 text-[#c5ceff]' : 'border-white/10 text-white/55'}`}>Голосовая активация</button>
+                <button onClick={() => changeVoiceInputMode('voice')} className={`rounded-lg border px-3 py-2 text-xs ${voiceInputMode === 'voice' ? 'border-[#7186ff]/50 bg-[#7186ff]/15 text-[#c5ceff]' : 'border-white/10 text-white/55'}`}>Открытый микрофон</button>
                 <button onClick={() => changeVoiceInputMode('push-to-talk')} className={`rounded-lg border px-3 py-2 text-xs ${voiceInputMode === 'push-to-talk' ? 'border-[#7186ff]/50 bg-[#7186ff]/15 text-[#c5ceff]' : 'border-white/10 text-white/55'}`}>Push-to-Talk · Space</button>
               </div>
-              <p className="mt-2 text-[10px] text-white/35">{voiceInputMode === 'push-to-talk' ? 'Микрофон включается только пока удерживаешь Space или кнопку «Зажми, чтобы говорить».' : 'Микрофон передаёт голос автоматически, когда ты говоришь.'}</p>
+              <p className="mt-2 text-[10px] text-white/35">{voiceInputMode === 'push-to-talk' ? 'Микрофон включается только пока удерживаешь Space или кнопку «Зажми, чтобы говорить».' : 'Микрофон включён постоянно; индикатор показывает, когда обнаружена речь.'}</p>
             </div>
             <div className="mt-4 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <label className="flex items-center justify-between gap-3 text-xs text-white/70">
