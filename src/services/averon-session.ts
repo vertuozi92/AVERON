@@ -19,7 +19,7 @@ function decodeBase64Url(value:string):ArrayBuffer {
 function encodeBase64Url(value:ArrayBuffer):string {
   const bytes=new Uint8Array(value); let binary='';
   for(const byte of bytes) binary+=String.fromCharCode(byte);
-  return btoa(binary).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+  return btoa(binary).split('+').join('-').split('/').join('_').replace(/=+$/,'');
 }
 
 export const averonSession = {
