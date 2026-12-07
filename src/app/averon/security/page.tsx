@@ -58,6 +58,33 @@ export default function SecurityPage() {
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   const [revokeAllPassword, setRevokeAllPassword] = useState('');
   const [revokeAllCode, setRevokeAllCode] = useState('');
+  const [trustedDevices, setTrustedDevices] = useState<Array<{id:string;label:string;trustedAt:string;lastSeenAt:string;sessionId:string;userAgent:string|null;ipAddress:string|null;current:boolean}>>([]);
+  const [deviceLabel, setDeviceLabel] = useState('');
+  const [devicePassword, setDevicePassword] = useState('');
+  const [deviceCode, setDeviceCode] = useState('');
+
+  async function loadTrustedDevices() {
+    const result = await averon.trustedDevices();
+    setTrustedDevices(result.devices);
+  }
+
+  async function trustCurrentDevice() {
+    setBusy('trust-device'); setError(''); setMessage('');
+    try {
+      await averon.trustCurrentDevice(deviceLabel.trim(), devicePassword, deviceCode || undefined);
+      setDeviceLabel(''); setDevicePassword(''); setDeviceCode('');
+      setMessage('Устройство отмечено доверенным.');
+      await loadTrustedDevices();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось добавить доверенное устройство'); }
+    finally { setBusy(''); }
+  }
+
+  async function revokeTrustedDevice(id: string) {
+    setBusy(id); setError(''); setMessage('');
+    try { await averon.revokeTrustedDevice(id); setMessage('Доверие к устройству отозвано.'); await loadTrustedDevices(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось отозвать доверие'); }
+    finally { setBusy(''); }
+  }
 
   async function load() {
     setError('');
@@ -67,6 +94,7 @@ export default function SecurityPage() {
       setTwoFactorEnabled(twoFactor.enabled);
       setEmail({ email: emailResult.email, verified: emailResult.verified });
       setSecurityEvents(eventResult.events);
+      await loadTrustedDevices();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось загрузить сеансы');
     } finally {
@@ -276,6 +304,24 @@ export default function SecurityPage() {
                   <span className="text-xs text-white/40">{date(event.createdAt)}</span>
                 </div>
                 <div className="mt-1 text-xs text-white/40">IP: {event.ipAddress || 'Не определён'} · {deviceName(event.userAgent)}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
+          <h2 className="font-semibold">Доверенные устройства</h2>
+          <p className="mt-1 text-xs text-white/40">Отмечай знакомые активные сеансы и отзывай доверие, если устройство больше не твоё. Статус не отключает обязательную проверку 2FA при новом входе.</p>
+          <div className="mt-3 space-y-3">
+            <input value={deviceLabel} onChange={(e) => setDeviceLabel(e.target.value)} maxLength={80} placeholder="Название устройства, например Домашний ПК" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            <input value={devicePassword} onChange={(e) => setDevicePassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль для подтверждения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            {twoFactorEnabled && <input value={deviceCode} onChange={(e) => setDeviceCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />}
+            <button onClick={trustCurrentDevice} disabled={busy !== "" || !deviceLabel.trim() || !devicePassword || (twoFactorEnabled && !/^\\d{6}$/.test(deviceCode))} className="rounded-lg border border-[#7186ff]/40 px-3 py-2 text-sm text-[#c5ceff] disabled:opacity-40">{busy === "trust-device" ? "Добавляем…" : "Отметить это устройство доверенным"}</button>
+          </div>
+          <div className="mt-4 space-y-2">
+            {trustedDevices.length === 0 ? <p className="text-sm text-white/40">Доверенных устройств пока нет.</p> : trustedDevices.map((device) => (
+              <div key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-black/20 p-3">
+                <div className="min-w-0"><div className="text-sm font-medium">{device.label}{device.current && <span className="ml-2 text-xs text-[#bdc8ff]">ТЕКУЩЕЕ</span>}</div><div className="mt-1 text-xs text-white/40">{deviceName(device.userAgent)} · IP: {device.ipAddress || "не определён"}</div><div className="text-xs text-white/35">Доверено: {date(device.trustedAt)} · Активность: {date(device.lastSeenAt)}</div></div>
+                <button onClick={() => revokeTrustedDevice(device.id)} disabled={busy !== ""} className="rounded-lg border border-red-400/25 px-3 py-2 text-xs text-red-200 disabled:opacity-40">{busy === device.id ? "Отзываем…" : "Отозвать доверие"}</button>
               </div>
             ))}
           </div>
