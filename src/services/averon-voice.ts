@@ -290,6 +290,7 @@ export class AveronVoiceSession {
         element.autoplay = true;
         element.srcObject = stream;
         element.volume = this.peerVolumes.get(peer.userId) ?? 1;
+        element.muted = this.deafened;
         void this.applyOutputDevice(element);
         this.audioElements.set(consumer.id, { element, userId: peer.userId });
         document.body.appendChild(element);
