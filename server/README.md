@@ -84,3 +84,18 @@ Socket.IO работает на том же HTTP-порту. Подключен�
 - `averon:dm:read` — событие отправителю с ID прочитанных сообщений.
 
 Отправляющие события поддерживают Socket.IO acknowledgement: `{ ok: true, message }` или `{ ok: false, error }`. Сервер повторно проверяет членство и дружбу, поэтому подписка на комнату не является заменой авторизации.
+
+
+### История и управление сообщениями
+
+Миграция `006_message_lifecycle.sql` добавляет метаданные редактирования и мягкого удаления.
+
+- `GET /api/messages/:userId?limit=50&before=<ISO-8601>` — история личного чата, страница назад по времени.
+- `PATCH /api/messages/:messageId` — изменить своё личное сообщение.
+- `DELETE /api/messages/:messageId` — мягко удалить своё личное сообщение.
+- `GET /api/servers/:serverId/channels/:channelId/messages?limit=50&before=<ISO-8601>` — история текстового канала с пагинацией.
+- `PATCH /api/servers/:serverId/channels/:channelId/messages/:messageId` — изменить своё сообщение канала.
+- `DELETE /api/servers/:serverId/channels/:channelId/messages/:messageId` — мягко удалить своё сообщение канала.
+- Socket.IO: `averon:message:edit`, `averon:message:delete`; события результата — `averon:message:updated`, `averon:message:deleted`.
+
+Удаление мягкое: запись остаётся в БД для целостности истории, но текст очищается. API пока не рассылает изменения, сделанные через REST, по Socket.IO; для мгновенного обновления интерфейса используйте соответствующие socket-события.
