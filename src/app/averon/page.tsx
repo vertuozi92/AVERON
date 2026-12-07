@@ -285,6 +285,15 @@ export default function AveronHomePage() {
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
       voiceSession.current.onInputLevelChange = setMicrophoneLevel;
       voiceSession.current.onScreenSharesChange = (shares) => { setScreenShares(shares); setScreenSharing(shares.some((share) => share.userId === '__local__')); };
+      voiceSession.current.onModeratedMute = (muted) => setVoiceMuted(muted);
+      voiceSession.current.onKicked = () => {
+        setVoiceChannel(null);
+        setVoiceParticipants([]);
+        setScreenShares([]);
+        setScreenSharing(false);
+        setVoiceMuted(false);
+        setError('Вас отключил модератор голосового канала.');
+      };
       const socket = averon.socket();
       if (socket && !voiceReconnectHandlers.current) {
         const onDisconnect = () => {
@@ -322,6 +331,16 @@ export default function AveronHomePage() {
     const next = !voiceDeafened;
     voiceSession.current?.setDeafened(next);
     setVoiceDeafened(next);
+  }
+
+  async function moderateVoiceParticipant(userId: string, action: 'mute' | 'unmute' | 'kick') {
+    try {
+      if (action === 'kick' && !window.confirm('Отключить участника от голосового канала?')) return;
+      await voiceSession.current?.moderatePeer(userId, action);
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось выполнить действие модератора');
+    }
   }
 
   async function changeInputDevice(deviceId: string) {
@@ -575,7 +594,7 @@ export default function AveronHomePage() {
             <div className="flex flex-wrap items-center justify-between gap-3"><div><div className={`text-sm font-semibold ${voiceConnection === 'connected' ? 'text-emerald-200' : voiceConnection === 'reconnecting' ? 'text-amber-200' : 'text-red-200'}`}>{voiceConnection === 'connected' ? 'Голосовое подключение активно' : voiceConnection === 'reconnecting' ? 'Восстанавливаем голосовое соединение…' : 'Не удалось восстановить голосовую связь'}</div><div className="text-xs text-white/45">◖ {voiceChannel.name} · микрофон {voiceMuted ? 'выключен' : 'включён'} · участников: {voiceParticipants.length + 1}</div></div><div className="flex gap-2">{voiceInputMode === 'voice' ? <button onClick={toggleMute} className="rounded-lg border border-white/15 px-3 py-2 text-xs">{voiceMuted ? 'Включить микрофон' : 'Выключить микрофон'}</button> : <button onPointerDown={() => setPushToTalk(true)} onPointerUp={() => setPushToTalk(false)} onPointerLeave={() => setPushToTalk(false)} onPointerCancel={() => setPushToTalk(false)} onContextMenu={(event) => event.preventDefault()} className={`rounded-lg border px-3 py-2 text-xs select-none touch-none ${pushToTalkPressed ? 'border-emerald-400/50 bg-emerald-400/15 text-emerald-200' : 'border-white/15 text-white/75'}`}>Зажми, чтобы говорить</button>}<button onClick={toggleDeafen} className={`rounded-lg border px-3 py-2 text-xs ${voiceDeafened ? 'border-amber-400/40 bg-amber-400/10 text-amber-200' : 'border-white/15 text-white/75'}`}>{voiceDeafened ? 'Включить звук' : 'Оглушить'}</button><button onClick={() => { const task = screenSharing ? voiceSession.current?.stopScreenShare() : voiceSession.current?.startScreenShare(); void task?.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось запустить демонстрацию экрана')); }} className="rounded-lg border border-[#7186ff]/40 px-3 py-2 text-xs text-[#b8c3ff]">{screenSharing ? 'Остановить показ' : 'Показать экран'}</button><button onClick={() => void leaveVoice()} className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">Отключиться</button></div></div>
             <div className="mt-3 flex flex-wrap gap-3">
               <div className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${localSpeaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${localSpeaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{user?.username ?? 'Вы'} · вы</span></div>
-              {voiceParticipants.map((participant) => <div key={participant.userId} className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${participant.speaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${participant.speaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{participant.username}</span><input aria-label={`Громкость участника ${participant.userId}`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => voiceSession.current?.setPeerVolume(participant.userId, Number(event.target.value))} className="w-16 accent-[#7186ff]"/></div>)}</div>
+              {voiceParticipants.map((participant) => <div key={participant.userId} className={`flex min-w-40 flex-wrap items-center gap-2 rounded-lg border px-3 py-2 ${participant.speaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${participant.speaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{participant.username}{participant.muted ? ' · микрофон отключён' : ''}</span><input aria-label={`Громкость участника ${participant.userId}`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => voiceSession.current?.setPeerVolume(participant.userId, Number(event.target.value))} className="w-16 accent-[#7186ff]"/>{['owner','admin','moderator'].includes(selectedServer?.role || '') && <><button onClick={() => void moderateVoiceParticipant(participant.userId, participant.muted ? 'unmute' : 'mute')} className="rounded border border-white/10 px-2 py-1 text-[10px] text-white/65">{participant.muted ? 'Включить микрофон' : 'Отключить микрофон'}</button><button onClick={() => void moderateVoiceParticipant(participant.userId, 'kick')} className="rounded border border-red-400/20 px-2 py-1 text-[10px] text-red-200/75">Отключить</button></>}</div>)}</div>
           </div>}
           {voiceChannel && <div className="border-b border-white/10 bg-[#151922] px-5 py-3">
             <div className="mb-2 flex items-center justify-between gap-3">
