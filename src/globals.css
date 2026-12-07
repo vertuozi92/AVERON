@@ -1071,3 +1071,164 @@
   border: 1px solid var(--border);
   border-radius: 4px;
 }
+
+
+/* AVERON dark identity: graphite surfaces with restrained blue-violet accents. */
+:root {
+  color-scheme: dark;
+  --main-color: #8b5cf6;
+  --secondary-color: #ffffff;
+  --header-image: linear-gradient(110deg, #111326 0%, #17152d 58%, #101a35 100%);
+  --background: #11131d;
+  --background-secondary: #171a27;
+  --sidebar: #0d101a;
+  --border: #292d40;
+  --border-secondary: #454b68;
+  --box-shadow: 0 8px 28px #00000066;
+  --hover: #8b5cf61c;
+  --selected: #713de044;
+  --footer-background: #10131f;
+  --text-color: #f1f2fa;
+  --text-color-secondary: #d7d9e8;
+  --text-color-tertiary: #b7bbd0;
+  --text-color-quaternary: #9298b2;
+  --text-color-quinary: #747b98;
+  --text-color-senary: #59617d;
+  --text-color-septenary: #3b425d;
+  --text-color-octonary: #252b43;
+  --text-warning: #ff626f;
+  --text-link: #65baff;
+  --text-link-hover: #9bd4ff;
+  --text-username: #65baff;
+  --text-username-hover: #a4d8ff;
+  --text-vip-name: #d9a4ff;
+  --text-vip-name-hover: #ebcaff;
+  --text-nickname: #a6b5d6;
+  --notification-toaster-border: #8b5cf6;
+  --notification-toaster-background: #211a38;
+  --button-background: #202438;
+  --popup-background: #151827;
+}
+
+html, body {
+  background: var(--background) !important;
+  color: var(--text-color);
+}
+
+body {
+  color-scheme: dark;
+}
+
+button, input, select, textarea {
+  color: var(--text-color);
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--text-color-quinary);
+}
+
+input, select, textarea,
+.input-box input[type='text'],
+.input-box input[type='number'],
+.input-box textarea,
+.select-box select,
+.search-box,
+.search-input,
+.editable-markdown-container {
+  background-color: #111522 !important;
+  color: var(--text-color) !important;
+  border-color: var(--border) !important;
+  box-shadow: none;
+}
+
+input:focus, textarea:focus, select:focus,
+.input-box input:focus, .input-box textarea:focus,
+.search-box:focus-within {
+  border-color: #7952df !important;
+  box-shadow: 0 0 0 2px #7952df2b;
+}
+
+.button {
+  color: var(--text-color) !important;
+  background: linear-gradient(180deg, #252a40, #1a1e30) !important;
+  border-color: #343a56 !important;
+  border-radius: 6px;
+}
+
+.button:hover {
+  background: linear-gradient(180deg, #303653, #222840) !important;
+  border-color: #6650a8 !important;
+}
+
+.button-primary, .button-success {
+  color: #fff !important;
+  background: linear-gradient(110deg, #6740d5, #2879d8) !important;
+  border-color: #8060eb !important;
+}
+
+.button-primary:hover, .button-success:hover {
+  filter: brightness(1.12);
+}
+
+.popup-wrapper, .popup-content, .popup-body,
+.popup-footer, .popup-tabs, .popup-sidebar,
+.dialog-content {
+  background-color: var(--popup-background) !important;
+  color: var(--text-color);
+}
+
+.popup-tabs, .popup-footer {
+  border-color: var(--border) !important;
+}
+
+.popup-tab.active, .popup-sidebar-tab.active {
+  color: #fff !important;
+  background: #35265e !important;
+  border-color: #6848b2 !important;
+}
+
+.label-header::after {
+  background: linear-gradient(90deg, #8055e8, #287ed8) !important;
+}
+
+.input-box table, .markdown-content table,
+.input-box table thead tr, .input-box table th,
+.markdown-content table thead, .markdown-content table tr th {
+  background-color: var(--background-secondary) !important;
+  color: var(--text-color);
+  border-color: var(--border) !important;
+}
+
+.input-box table td, .markdown-content table tr td {
+  border-color: var(--border) !important;
+}
+
+.markdown-code-wrapper, .markdown-content pre,
+.markdown-content code {
+  background-color: #0c101b !important;
+  color: #dfe4ff;
+  border-color: var(--border) !important;
+}
+
+.popup-sidebar {
+  background-image: none !important;
+  border-color: var(--border) !important;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d101a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #34304e;
+  border: 1px solid #494064;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #6550a0;
+}
+
+::selection {
+  color: #fff;
+  background: #7048c8;
+}
