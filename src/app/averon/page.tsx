@@ -47,6 +47,9 @@ export default function AveronHomePage() {
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [microphoneLevel, setMicrophoneLevel] = useState(0);
   const [audioTestPlaying, setAudioTestPlaying] = useState(false);
+  const [noiseSuppression, setNoiseSuppression] = useState(true);
+  const [autoGainControl, setAutoGainControl] = useState(true);
+  const [vadThreshold, setVadThreshold] = useState(0.035);
   const [audioInputs, setAudioInputs] = useState<VoiceAudioDevice[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<VoiceAudioDevice[]>([]);
   const [inputDeviceId, setInputDeviceId] = useState('');
@@ -74,6 +77,10 @@ export default function AveronHomePage() {
     };
     setInputDeviceId(window.localStorage.getItem('averon.audio.input') || '');
     setOutputDeviceId(window.localStorage.getItem('averon.audio.output') || '');
+    setNoiseSuppression(window.localStorage.getItem('averon.audio.noiseSuppression') !== 'false');
+    setAutoGainControl(window.localStorage.getItem('averon.audio.autoGainControl') !== 'false');
+    const savedVad = Number(window.localStorage.getItem('averon.audio.vadThreshold'));
+    if (Number.isFinite(savedVad) && savedVad >= 0.005 && savedVad <= 0.12) setVadThreshold(savedVad);
     void loadDevices();
     navigator.mediaDevices?.addEventListener?.('devicechange', loadDevices);
     return () => navigator.mediaDevices?.removeEventListener?.('devicechange', loadDevices);
@@ -263,6 +270,7 @@ export default function AveronHomePage() {
       setError('');
       if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
       voiceSession.current.configureAudioDevices(inputDeviceId, outputDeviceId);
+      voiceSession.current.configureAudioProcessing({ noiseSuppression, autoGainControl, vadThreshold });
       voiceSession.current.onParticipantsChange = setVoiceParticipants;
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
       voiceSession.current.onInputLevelChange = setMicrophoneLevel;
@@ -307,6 +315,25 @@ export default function AveronHomePage() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось переключить микрофон');
     }
+  }
+
+  async function changeAudioProcessing(next: { noiseSuppression: boolean; autoGainControl: boolean }) {
+    try {
+      await voiceSession.current?.setAudioProcessing(next);
+      setNoiseSuppression(next.noiseSuppression);
+      setAutoGainControl(next.autoGainControl);
+      window.localStorage.setItem('averon.audio.noiseSuppression', String(next.noiseSuppression));
+      window.localStorage.setItem('averon.audio.autoGainControl', String(next.autoGainControl));
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось изменить обработку микрофона');
+    }
+  }
+
+  function changeVadThreshold(value: number) {
+    setVadThreshold(value);
+    voiceSession.current?.setVadThreshold(value);
+    window.localStorage.setItem('averon.audio.vadThreshold', String(value));
   }
 
   async function changeOutputDevice(deviceId: string) {
@@ -498,6 +525,23 @@ export default function AveronHomePage() {
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] text-white/35">Говори в микрофон, чтобы увидеть уровень сигнала</span>
               <button onClick={() => void testAudioOutput()} disabled={audioTestPlaying} className="rounded-lg border border-[#7186ff]/35 px-3 py-2 text-xs text-[#bdc7ff] hover:bg-[#7186ff]/10 disabled:opacity-50">{audioTestPlaying ? 'Воспроизводим тест…' : 'Проверить динамики'}</button>
+            </div>
+            <div className="mt-4 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <label className="flex items-center justify-between gap-3 text-xs text-white/70">
+                <span>Шумоподавление</span>
+                <input type="checkbox" checked={noiseSuppression} onChange={(event) => void changeAudioProcessing({ noiseSuppression: event.target.checked, autoGainControl })} className="h-4 w-4 accent-[#7186ff]" />
+              </label>
+              <label className="flex items-center justify-between gap-3 text-xs text-white/70">
+                <span>Автоусиление микрофона</span>
+                <input type="checkbox" checked={autoGainControl} onChange={(event) => void changeAudioProcessing({ noiseSuppression, autoGainControl: event.target.checked })} className="h-4 w-4 accent-[#7186ff]" />
+              </label>
+            </div>
+            <div className="mt-3">
+              <div className="mb-1 flex items-center justify-between text-[11px] text-white/45">
+                <span>Чувствительность активации голоса</span><span className="tabular-nums">{Math.round(vadThreshold * 1000) / 10}%</span>
+              </div>
+              <input aria-label="Порог активации голоса" type="range" min="0.005" max="0.12" step="0.005" value={vadThreshold} onChange={(event) => changeVadThreshold(Number(event.target.value))} className="w-full accent-[#7186ff]" />
+              <div className="flex justify-between text-[10px] text-white/30"><span>Высокая чувствительность</span><span>Меньше фонового шума</span></div>
             </div>
           </div>}
           {voiceChannel && <div className="flex flex-wrap gap-3 border-b border-white/10 bg-[#151922] px-5 py-3">
