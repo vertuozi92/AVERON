@@ -186,6 +186,13 @@ export const averon = {
     return (await request<{ members: Array<{ userId: string; username: string; avatarUrl?: string | null; role: string; joinedAt: string }> }>(`/api/servers/${encodeURIComponent(serverId)}/members`)).members;
   },
 
+  async transferOwnership(serverId: string, userId: string) {
+    return await request<{ transferred: boolean; ownerId: string }>(
+      `/api/servers/${encodeURIComponent(serverId)}/transfer-ownership`,
+      { method: 'POST', body: JSON.stringify({ userId }) }
+    );
+  },
+
   async updateMemberRole(serverId: string, userId: string, role: 'admin' | 'moderator' | 'member') {
     return (await request<{ member: { userId: string; role: string } }>(`/api/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/role`, {
       method: 'PATCH', body: JSON.stringify({ role })
