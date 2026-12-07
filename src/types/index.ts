@@ -415,6 +415,7 @@ export type StoreType = {
   pendingUpdateVersion: string | null;
   env: 'prod' | 'dev';
   token: string;
+  averonRefreshToken: string;
 };
 
 export type SfuCreateTransportParams = {
