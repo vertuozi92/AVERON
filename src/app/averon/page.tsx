@@ -26,6 +26,7 @@ export default function AveronHomePage() {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const socketReady = useRef(false);
+  const activeChannel = useRef<{ serverId: string; channelId: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -69,9 +70,10 @@ export default function AveronHomePage() {
 
   const openChannel = useCallback(async (server: Server, channel: Channel) => {
     const socket = averon.socket();
-    if (selectedChannel && socket?.connected) {
-      socket.emit('averon:channel:leave', { serverId: selectedServer?.id, channelId: selectedChannel.id });
+    if (activeChannel.current && socket?.connected) {
+      socket.emit('averon:channel:leave', activeChannel.current);
     }
+    activeChannel.current = { serverId: server.id, channelId: channel.id };
     setSelectedChannel(channel);
     setMessages([]);
     setChannelLoading(true);
@@ -92,7 +94,7 @@ export default function AveronHomePage() {
     } finally {
       setChannelLoading(false);
     }
-  }, [selectedChannel, selectedServer]);
+  }, []);
 
   useEffect(() => {
     const socket = averon.socket();
@@ -130,6 +132,21 @@ export default function AveronHomePage() {
       await loadServer(next);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось создать сообщество');
+    }
+  }
+
+  async function leaveCommunity() {
+    if (!selectedServer || selectedServer.role === 'owner') return;
+    try {
+      await averon.leaveServer(selectedServer.id);
+      setServers((current) => current.filter((item) => item.id !== selectedServer.id));
+      setSelectedServer(null);
+      setSelectedChannel(null);
+      setChannels([]);
+      setMessages([]);
+      activeChannel.current = null;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось покинуть сообщество');
     }
   }
 
@@ -255,6 +272,9 @@ export default function AveronHomePage() {
           <div className="mb-4 truncate text-sm font-semibold">{selectedServer?.name ?? 'Каналы'}</div>
           {!selectedServer && <p className="text-xs text-white/35">Выбери сообщество слева.</p>}
           {channelLoading && <p className="text-xs text-white/40">Загрузка каналов…</p>}
+          {selectedServer && selectedServer.role !== 'owner' && (
+            <button onClick={leaveCommunity} className="mb-3 w-full rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-200/70 hover:bg-red-500/10">Покинуть сообщество</button>
+          )}
           {channels.filter((channel) => channel.kind === 'text').map((channel) => (
             <button key={channel.id} onClick={() => selectedServer && openChannel(selectedServer, channel)} className={`mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${selectedChannel?.id === channel.id ? 'bg-[#303957] text-white' : 'text-white/55 hover:bg-white/5 hover:text-white'}`}>
               <span className="text-[#8f9cff]">#</span>{channel.name}
