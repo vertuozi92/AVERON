@@ -1,99 +1,250 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { averonSession, type AveronSessionUser } from '@/services/averon-session';
 import { averon } from '@/services/averon';
 
 type Server = { id: string; name: string; description: string; visibility: string; role: string };
+type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
+type Message = { id: string; senderId: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean };
 
 export default function AveronHomePage() {
   const [user, setUser] = useState<AveronSessionUser | null>(null);
   const [servers, setServers] = useState<Server[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [selectedServer, setSelectedServer] = useState<Server | null>(null);
+  const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
+  const [channelLoading, setChannelLoading] = useState(false);
+  const [sending, setSending] = useState(false);
   const [serverName, setServerName] = useState('');
+  const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
+  const socketReady = useRef(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
-    averonSession.restore().then((restored) => { if (!restored) throw new Error('Сессия завершена. Войдите снова.'); return Promise.all([averonSession.currentUser(), averon.servers()]); })
+    averonSession.restore()
+      .then((restored) => {
+        if (!restored) throw new Error('Сессия завершена. Войдите снова.');
+        return Promise.all([averonSession.currentUser(), averon.servers()]);
+      })
       .then(([profile, list]) => {
         if (!active) return;
         setUser(profile);
         setServers(list);
+        socketReady.current = true;
       })
       .catch((reason) => {
         if (active) setError(reason instanceof Error ? reason.message : 'Не удалось загрузить AVERON');
       })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
+
+  const loadServer = useCallback(async (server: Server) => {
+    setSelectedServer(server);
+    setSelectedChannel(null);
+    setMessages([]);
+    setChannels([]);
+    setChannelLoading(true);
+    setError('');
+    try {
+      const list = await averon.channels(server.id);
+      setChannels(list);
+      const firstText = list.find((channel) => channel.kind === 'text');
+      if (firstText) await openChannel(server, firstText);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось загрузить каналы');
+    } finally {
+      setChannelLoading(false);
+    }
+  }, []);
+
+  const openChannel = useCallback(async (server: Server, channel: Channel) => {
+    const socket = averon.socket();
+    if (selectedChannel && socket?.connected) {
+      socket.emit('averon:channel:leave', { serverId: selectedServer?.id, channelId: selectedChannel.id });
+    }
+    setSelectedChannel(channel);
+    setMessages([]);
+    setChannelLoading(true);
+    setError('');
+    try {
+      const page = await averon.channelHistory(server.id, channel.id);
+      setMessages(page.messages);
+      const activeSocket = averon.socket();
+      if (activeSocket) {
+        const join = () => activeSocket.emit('averon:channel:join', { serverId: server.id, channelId: channel.id }, (result: { ok: boolean; error?: string }) => {
+          if (!result?.ok) setError(result?.error || 'Не удалось подключиться к каналу');
+        });
+        if (activeSocket.connected) join();
+        else activeSocket.once('connect', join);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось загрузить сообщения');
+    } finally {
+      setChannelLoading(false);
+    }
+  }, [selectedChannel, selectedServer]);
+
+  useEffect(() => {
+    const socket = averon.socket();
+    if (!socket || !socketReady.current) return;
+    const onNew = (payload: { message: Message }) => {
+      if (payload.message.channelId && payload.message.channelId !== selectedChannel?.id) return;
+      setMessages((current) => current.some((item) => item.id === payload.message.id) ? current : [...current, payload.message]);
+    };
+    const onUpdated = (payload: { message: Message }) => {
+      setMessages((current) => current.map((item) => item.id === payload.message.id ? payload.message : item));
+    };
+    const onDeleted = (payload: { message: Message }) => {
+      setMessages((current) => current.map((item) => item.id === payload.message.id ? { ...item, content: '', deleted: true } : item));
+    };
+    socket.on('averon:message:new', onNew);
+    socket.on('averon:message:updated', onUpdated);
+    socket.on('averon:message:deleted', onDeleted);
+    return () => {
+      socket.off('averon:message:new', onNew);
+      socket.off('averon:message:updated', onUpdated);
+      socket.off('averon:message:deleted', onDeleted);
+    };
+  }, [selectedChannel]);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
   async function createServer(event: React.FormEvent) {
     event.preventDefault();
     if (!serverName.trim()) return;
     try {
       const created = await averon.createServer({ name: serverName.trim(), visibility: 'public' });
-      setServers((current) => [...current, { ...created, role: 'owner' }]);
+      const next = { ...created, role: 'owner' };
+      setServers((current) => [...current, next]);
       setServerName('');
-      setError('');
+      await loadServer(next);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось создать сообщество');
     }
   }
 
+  async function sendMessage(event: React.FormEvent) {
+    event.preventDefault();
+    const content = draft.trim();
+    if (!content || !selectedServer || !selectedChannel || sending) return;
+    const socket = averon.socket();
+    if (!socket?.connected) { setError('Нет соединения с сервером. Переподключаемся…'); return; }
+    setSending(true);
+    setError('');
+    socket.emit('averon:message:send', { serverId: selectedServer.id, channelId: selectedChannel.id, content }, (result: { ok: boolean; error?: string; message?: Message }) => {
+      setSending(false);
+      if (!result?.ok || !result.message) {
+        setError(result?.error || 'Сообщение не отправлено');
+        return;
+      }
+      setMessages((current) => current.some((item) => item.id === result.message!.id) ? current : [...current, result.message!]);
+      setDraft('');
+    });
+  }
+
   async function logout() {
-    try {
-      await averonSession.signOut();
-    } finally {
-      window.location.replace('/auth');
-    }
+    try { await averonSession.signOut(); }
+    finally { window.location.replace('/auth'); }
   }
 
   return (
     <main className="min-h-screen bg-[#111318] text-[#eef0f6]">
-      <header className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+      <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#4e70ff] to-[#9b55e8] text-lg font-black italic">AV</div>
-          <div><div className="text-lg font-bold tracking-[0.18em]">AVERON</div><div className="text-xs text-white/45">Голос. Общение. Свои люди.</div></div>
+          <div><div className="text-lg font-bold tracking-[0.18em]">AVERON</div><div className="text-[11px] text-white/40">Голос. Общение. Свои люди.</div></div>
         </div>
         <div className="flex items-center gap-4">
           <span className="text-sm text-white/65">{user?.username ?? 'Загрузка профиля…'}</span>
-          <button onClick={logout} className="rounded-lg border border-white/15 px-4 py-2 text-sm hover:bg-white/10">Выйти</button>
+          <button onClick={logout} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">Выйти</button>
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-6xl gap-6 px-6 py-10 md:grid-cols-[260px_1fr]">
-        <aside className="rounded-2xl border border-white/10 bg-[#191c24] p-5">
+      <div className="grid min-h-[calc(100vh-65px)] grid-cols-1 md:grid-cols-[250px_230px_minmax(0,1fr)]">
+        <aside className="border-r border-white/10 bg-[#171a21] p-4">
           <div className="mb-4 text-xs font-semibold uppercase tracking-widest text-white/40">Аккаунт</div>
-          <div className="mb-1 text-lg font-semibold">{user?.username ?? '—'}</div>
-          <div className="break-all text-sm text-white/45">{user?.email ?? ''}</div>
-          <div className="mt-5 rounded-xl bg-[#222633] p-3 text-xs text-white/55">Независимый сервер AVERON подключён. Это первая рабочая зона нового клиента.</div>
-        </aside>
-
-        <section>
-          <div className="mb-6">
-            <h1 className="text-2xl font-bold">Твои сообщества</h1>
-            <p className="mt-1 text-sm text-white/45">Создавай свои пространства или подключайся к существующим.</p>
+          <div className="mb-1 font-semibold">{user?.username ?? '—'}</div>
+          <div className="mb-6 break-all text-xs text-white/40">{user?.email ?? ''}</div>
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-widest text-white/40">Сообщества</span>
+            <span className="text-xs text-white/35">{servers.length}</span>
           </div>
-          {error && <div className="mb-4 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
-          {loading ? <div className="text-sm text-white/45">Загружаем сообщества…</div> : (
-            <div className="grid gap-3 sm:grid-cols-2">
+          {loading ? <p className="text-sm text-white/40">Загрузка…</p> : (
+            <div className="space-y-1">
               {servers.map((server) => (
-                <article key={server.id} className="rounded-2xl border border-white/10 bg-[#191c24] p-5">
-                  <div className="font-semibold">{server.name}</div>
-                  <p className="mt-2 text-sm text-white/45">{server.description || 'Пока без описания'}</p>
-                  <div className="mt-4 text-xs uppercase tracking-wider text-[#8d9cff]">{server.role}</div>
-                </article>
+                <button key={server.id} onClick={() => loadServer(server)} className={`w-full rounded-lg px-3 py-2 text-left text-sm transition ${selectedServer?.id === server.id ? 'bg-[#303957] text-white' : 'text-white/65 hover:bg-white/5 hover:text-white'}`}>
+                  <span className="mr-2 text-[#91a0ff]">▣</span>{server.name}
+                </button>
               ))}
-              {servers.length === 0 && <div className="rounded-2xl border border-dashed border-white/15 p-8 text-sm text-white/45">Пока здесь пусто. Создай первое сообщество.</div>}
+              {servers.length === 0 && <p className="rounded-lg border border-dashed border-white/10 p-3 text-xs text-white/35">Пока пусто. Создай первое сообщество.</p>}
             </div>
           )}
-          <form onSubmit={createServer} className="mt-6 flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#191c24] p-5 sm:flex-row">
-            <input value={serverName} onChange={(event) => setServerName(event.target.value)} placeholder="Название сообщества" maxLength={64} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#111318] px-4 py-3 outline-none focus:border-[#7186ff]" />
-            <button disabled={!serverName.trim()} className="rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-5 py-3 font-semibold disabled:opacity-40">Создать</button>
+          <form onSubmit={createServer} className="mt-4 space-y-2 border-t border-white/10 pt-4">
+            <input value={serverName} onChange={(event) => setServerName(event.target.value)} placeholder="Новое сообщество" maxLength={64} className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-sm outline-none focus:border-[#7186ff]" />
+            <button disabled={!serverName.trim()} className="w-full rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-3 py-2 text-sm font-semibold disabled:opacity-40">Создать</button>
           </form>
+        </aside>
+
+        <aside className="border-r border-white/10 bg-[#1b1e27] p-4">
+          <div className="mb-4 truncate text-sm font-semibold">{selectedServer?.name ?? 'Каналы'}</div>
+          {!selectedServer && <p className="text-xs text-white/35">Выбери сообщество слева.</p>}
+          {channelLoading && <p className="text-xs text-white/40">Загрузка каналов…</p>}
+          {channels.filter((channel) => channel.kind === 'text').map((channel) => (
+            <button key={channel.id} onClick={() => selectedServer && openChannel(selectedServer, channel)} className={`mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${selectedChannel?.id === channel.id ? 'bg-[#303957] text-white' : 'text-white/55 hover:bg-white/5 hover:text-white'}`}>
+              <span className="text-[#8f9cff]">#</span>{channel.name}
+            </button>
+          ))}
+          {channels.some((channel) => channel.kind === 'voice') && (
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">Голосовые каналы</div>
+              {channels.filter((channel) => channel.kind === 'voice').map((channel) => (
+                <div key={channel.id} className="flex items-center gap-2 px-3 py-2 text-sm text-white/35"><span>◖</span>{channel.name}<span className="ml-auto text-[10px]">скоро</span></div>
+              ))}
+            </div>
+          )}
+        </aside>
+
+        <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
+          {error && <div className="m-4 rounded-lg border border-red-400/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>}
+          {selectedChannel ? (
+            <>
+              <div className="border-b border-white/10 px-6 py-4">
+                <div className="font-semibold"><span className="mr-2 text-[#8f9cff]">#</span>{selectedChannel.name}</div>
+                <div className="mt-1 text-xs text-white/35">{selectedChannel.description || 'Текстовый канал сообщества'}</div>
+              </div>
+              <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+                {channelLoading && messages.length === 0 && <p className="text-sm text-white/40">Загружаем историю…</p>}
+                {!channelLoading && messages.length === 0 && <div className="flex h-full min-h-48 items-center justify-center text-sm text-white/35">Здесь пока тихо. Напиши первое сообщение.</div>}
+                {messages.map((message) => (
+                  <article key={message.id} className="group flex gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{message.senderId === user?.id ? 'Я' : 'AV'}</div>
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2"><span className="text-sm font-semibold">{message.senderId === user?.id ? user?.username : 'Участник'}</span><time className="text-[10px] text-white/30">{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[10px] text-white/30">изменено</span>}</div>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{message.deleted ? <i className="text-white/30">Сообщение удалено</i> : message.content}</p>
+                    </div>
+                  </article>
+                ))}
+                <div ref={bottomRef} />
+              </div>
+              <form onSubmit={sendMessage} className="border-t border-white/10 p-4">
+                <div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2 focus-within:border-[#7186ff]/60">
+                  <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={`Написать в #${selectedChannel.name}`} className="max-h-32 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none placeholder:text-white/30" />
+                  <button disabled={!draft.trim() || sending} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold hover:bg-[#6c80ff] disabled:opacity-40">{sending ? '…' : 'Отправить'}</button>
+                </div>
+                <p className="mt-2 px-2 text-[10px] text-white/25">Enter отправляет · Shift+Enter переносит строку</p>
+              </form>
+            </>
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-8 text-center">
+              <div><div className="mb-3 text-4xl text-[#687df4]">AV</div><h1 className="text-xl font-semibold">{selectedServer ? 'Выбери текстовый канал' : 'Добро пожаловать в AVERON'}</h1><p className="mt-2 max-w-md text-sm text-white/40">{selectedServer ? 'Каналы сообщества появятся в соседней панели.' : 'Выбери сообщество слева или создай новое, чтобы начать общение.'}</p></div>
+            </div>
+          )}
         </section>
       </div>
     </main>
