@@ -76,6 +76,7 @@ function makeRecoveryCodes() {
 }
 async function issueLoginSession(user: { id: string; email: string; username: string }, request: FastifyRequest) {
   const session = await createRefreshSession(user.id, request);
+  if (!session) return null;
   const accessToken = await issueAccessToken(user, session.sessionId);
   return { user: { id: user.id, username: user.username, email: user.email }, accessToken, refreshToken: session.refreshToken, tokenType: 'Bearer' };
 }
@@ -86,17 +87,18 @@ async function issueAccessToken(user: { id: string; email: string }, sessionId: 
     .setExpirationTime(`${config.ACCESS_TOKEN_TTL_SECONDS}s`).sign(config.jwtSecret);
 }
 
-async function createRefreshSession(userId: string, request: FastifyRequest) {
+async function createRefreshSession(userId: string, request: FastifyRequest): Promise<{ refreshToken: string; sessionId: string } | null> {
   const refreshToken = randomBytes(48).toString('base64url');
   const expiresAt = new Date(Date.now() + config.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
   const userAgent = (request.headers['user-agent'] || '').slice(0, 500);
   const ipAddress = request.ip;
   const result = await db.query<{ id: string }>(
     `INSERT INTO refresh_sessions (user_id, token_hash, expires_at, user_agent, ip_address, last_used_at)
-     VALUES ($1, $2, $3, $4, $5, now()) RETURNING id`,
+     SELECT $1, $2, $3, $4, $5, now() FROM users WHERE id=$1 AND security_hold_at IS NULL FOR SHARE RETURNING id`,
     [userId, sha256(refreshToken), expiresAt, userAgent, ipAddress]
   );
-  return { refreshToken, sessionId: result.rows[0]!.id };
+  const sessionId = result.rows[0]?.id;
+  return sessionId ? { refreshToken, sessionId } : null;
 }
 
 async function requireAuth(request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) {
@@ -134,6 +136,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       );
       const user = result.rows[0]!;
       const session = await createRefreshSession(user.id, request);
+      if (!session) return reply.code(401).send({ error: 'invalid_credentials' });
       const accessToken = await issueAccessToken(user, session.sessionId);
       let verificationEmailSent = false;
       if (config.RESEND_API_KEY) {
@@ -237,6 +240,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     );
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
     const session = await issueLoginSession(user, request);
+    if (!session) return reply.code(401).send({ error: 'invalid_credentials' });
     const eventType = previousDevice.rowCount ? 'login_success' : 'new_device_login';
     await db.query(
       'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
@@ -362,6 +366,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
     client.release();
     const session = await issueLoginSession(user!, request);
+    if (!session) return reply.code(401).send({ error: 'invalid_credentials' });
     await db.query(
       'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
       [user!.id, 'login_success', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
