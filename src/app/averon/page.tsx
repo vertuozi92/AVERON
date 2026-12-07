@@ -285,7 +285,7 @@ export default function AveronHomePage() {
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
       voiceSession.current.onInputLevelChange = setMicrophoneLevel;
       voiceSession.current.onScreenSharesChange = (shares) => { setScreenShares(shares); setScreenSharing(shares.some((share) => share.userId === '__local__')); };
-      voiceSession.current.onModeratedMute = (muted) => setVoiceMuted(muted);
+      voiceSession.current.onModeratedMute = (muted) => { if (muted) setVoiceMuted(true); };
       voiceSession.current.onKicked = () => {
         setVoiceChannel(null);
         setVoiceParticipants([]);
