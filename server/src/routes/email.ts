@@ -214,11 +214,18 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       app.log.error({ err: error }, 'Failed to send email change confirmation');
       return reply.code(503).send({ error: 'email_delivery_unavailable' });
     }
-    try {
-      await sendEmail(account.email, 'Запрошено изменение почты AVERON',
-        '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Изменение адреса электронной почты</h2><p>Для аккаунта AVERON запрошена смена адреса на ' + newEmail.replace(/[&<>"']/g, '') + '.</p><p>Адрес не изменится, пока новый ящик не будет подтверждён. Если это были не вы, смените пароль и завершите остальные сеансы.</p></div>');
-    } catch (error) {
-      app.log.warn({ err: error }, 'Could not send old-address email change notification');
+    const emailPreference = await db.query<{ enabled: boolean }>(
+      `SELECT COALESCE(p.email_enabled,true) AND COALESCE(p.email_changes,true) AS enabled
+       FROM users u LEFT JOIN security_notification_preferences p ON p.user_id=u.id WHERE u.id=$1`,
+      [request.authUser!.id]
+    );
+    if (emailPreference.rows[0]?.enabled !== false) {
+      try {
+        await sendEmail(account.email, 'Запрошено изменение почты AVERON',
+          '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Изменение адреса электронной почты</h2><p>Для аккаунта AVERON запрошена смена адреса на ' + newEmail.replace(/[&<>"']/g, '') + '.</p><p>Адрес не изменится, пока новый ящик не будет подтверждён. Если это были не вы, смените пароль и завершите остальные сеансы.</p></div>');
+      } catch (error) {
+        app.log.warn({ err: error }, 'Could not send old-address email change notification');
+      }
     }
     return { accepted: true };
   });
