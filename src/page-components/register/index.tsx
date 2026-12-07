@@ -117,7 +117,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
 
     try {
       await averonSession.signUp({ username, email, password });
-      window.location.href = '/';
+      window.location.href = '/averon';
     } catch (error) {
       openErrorDialog(error instanceof Error ? error : new Error('AVERON registration failed'), () => {});
     } finally {
