@@ -25,7 +25,7 @@ import { registerAccountHandlers } from '@/main/accounts/electron';
 import { registerApiHandlers } from '@/main/api/electron';
 import { registerAppHandlers } from '@/main/app/electron';
 import { registerAppUpdateHandlers, runStartupUpdate } from '@/main/app-update/electron';
-import { registerAuthHandlers, autoLogin, logout } from '@/main/auth/electron';
+import { registerAuthHandlers, logout } from '@/main/auth/electron';
 import { registerCustomThemesHandlers } from '@/main/custom-themes/electron';
 import { registerDiscordRPCHandlers, configureDiscordRPC, clearDiscordPresence } from '@/main/discord/electron';
 import { registerEnvHandlers } from '@/main/env/electron';
