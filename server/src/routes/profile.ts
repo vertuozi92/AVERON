@@ -1,5 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { jwtVerify } from 'jose';
+import { createReadStream } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { extname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
@@ -32,6 +36,55 @@ const updateSchema = z.object({
 }).strict().refine((value) => Object.keys(value).length > 0);
 
 export async function registerProfileRoutes(app: FastifyInstance) {
+  const avatarDirectory = resolve(process.cwd(), 'uploads', 'avatars');
+  const avatarTypes = new Map([
+    ['image/jpeg', '.jpg'],
+    ['image/png', '.png'],
+    ['image/webp', '.webp']
+  ]);
+  app.addContentTypeParser(['image/jpeg', 'image/png', 'image/webp'], {
+    parseAs: 'buffer',
+    bodyLimit: 5 * 1024 * 1024
+  }, (_request, body, done) => done(null, body));
+
+  app.post('/me/avatar', { preHandler: requireAuth, bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
+    const contentType = (request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const extension = avatarTypes.get(contentType);
+    if (!extension || !Buffer.isBuffer(request.body) || request.body.length === 0) {
+      return reply.code(400).send({ error: 'invalid_avatar', message: 'Поддерживаются JPEG, PNG и WebP размером до 5 МБ.' });
+    }
+    const filename = randomUUID() + extension;
+    await mkdir(avatarDirectory, { recursive: true });
+    await writeFile(join(avatarDirectory, filename), request.body, { flag: 'wx' });
+    const avatarUrl = config.PUBLIC_API_URL.replace(/\\/$/, '') + '/api/avatars/' + filename;
+    const result = await db.query(
+      `UPDATE users SET avatar_url = $2, updated_at = now()
+       WHERE id = $1
+       RETURNING id, username, email, bio, avatar_url AS "avatarUrl", status,
+                 created_at AS "createdAt", last_seen_at AS "lastSeenAt"`,
+      [request.authUser!.id, avatarUrl]
+    );
+    if (!result.rows[0]) return reply.code(404).send({ error: 'user_not_found' });
+    return { user: result.rows[0] };
+  });
+
+  app.get('/avatars/:filename', async (request, reply) => {
+    const params = z.object({ filename: z.string().regex(/^[0-9a-f-]{36}\\.(jpg|png|webp)$/i) }).safeParse(request.params);
+    if (!params.success) return reply.code(404).send({ error: 'not_found' });
+    const filename = params.data.filename;
+    const filePath = join(avatarDirectory, filename);
+    try {
+      const file = await import('node:fs/promises').then(({ stat }) => stat(filePath));
+      if (!file.isFile()) return reply.code(404).send({ error: 'not_found' });
+      const extension = extname(filename).toLowerCase();
+      const contentType = extension === '.jpg' ? 'image/jpeg' : extension === '.png' ? 'image/png' : 'image/webp';
+      return reply.type(contentType).header('Cache-Control', 'public, max-age=31536000, immutable')
+        .header('X-Content-Type-Options', 'nosniff').send(createReadStream(filePath));
+    } catch {
+      return reply.code(404).send({ error: 'not_found' });
+    }
+  });
+
   app.get('/me', { preHandler: requireAuth }, async (request, reply) => {
     const userId = request.authUser!.id;
     const result = await db.query(
