@@ -254,7 +254,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
       EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
       FROM users u WHERE u.id=$2`, [me, other]);
     const policy = access.rows[0];
-    if (!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
+    if (!policy || policy.blocked || !(policy.privacy === 'everyone' || (policy.privacy === 'friends' && policy.friends))) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
 
     const result = await db.query(
       `INSERT INTO direct_messages (sender_id, recipient_id, content)
