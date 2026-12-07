@@ -76,15 +76,15 @@ export const averon = {
   },
 
   async sessions() {
-    return (await request<{ sessions: Array<{ id: string; userAgent: string | null; ipAddress: string | null; createdAt: string; lastUsedAt: string | null; expiresAt: string; current: boolean }> }>('/sessions')).sessions;
+    return (await request<{ sessions: Array<{ id: string; userAgent: string | null; ipAddress: string | null; createdAt: string; lastUsedAt: string | null; expiresAt: string; current: boolean }> }>('/auth/sessions')).sessions;
   },
 
   async revokeSession(sessionId: string) {
-    return await request<{ revoked: boolean; current: boolean }>(`/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+    return await request<{ revoked: boolean; current: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   },
 
   async revokeOtherSessions() {
-    return await request<{ revoked: number }>('/sessions/others', { method: 'DELETE' });
+    return await request<{ revoked: number }>('/auth/sessions/others', { method: 'DELETE' });
   },
 
   async me() {
