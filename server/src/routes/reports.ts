@@ -74,10 +74,12 @@ export async function registerReportRoutes(app:FastifyInstance) {
       `SELECT r.id,r.reporter_id AS "reporterId",reporter.username AS "reporterUsername",
               r.target_user_id AS "targetUserId",target.username AS "targetUsername",
               r.channel_id AS "channelId",r.community_message_id AS "communityMessageId",
+              CASE WHEN cm.deleted_at IS NULL THEN cm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
               r.category,r.description,r.status,r.reviewed_by AS "reviewedBy",
               r.reviewed_at AS "reviewedAt",r.resolution_note AS "resolutionNote",r.created_at AS "createdAt"
        FROM user_reports r JOIN users reporter ON reporter.id=r.reporter_id
        JOIN users target ON target.id=r.target_user_id
+       LEFT JOIN community_messages cm ON cm.id=r.community_message_id
        WHERE r.server_id=$1 AND ($2::text IS NULL OR r.status=$2)
        ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.created_at DESC LIMIT 200`,
       [p.data.serverId,q.data.status??null]);
@@ -125,11 +127,14 @@ export async function registerReportRoutes(app:FastifyInstance) {
     const result=await db.query(
       `SELECT r.id,r.reporter_id AS "reporterId",reporter.username AS "reporterUsername",
               r.target_user_id AS "targetUserId",target.username AS "targetUsername",
-              r.direct_message_id AS "directMessageId",r.category,r.description,r.status,
+              r.direct_message_id AS "directMessageId",
+              CASE WHEN dm.deleted_at IS NULL THEN dm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
+              r.category,r.description,r.status,
               r.reviewed_by AS "reviewedBy",r.reviewed_at AS "reviewedAt",
               r.resolution_note AS "resolutionNote",r.created_at AS "createdAt"
        FROM user_reports r JOIN users reporter ON reporter.id=r.reporter_id
        JOIN users target ON target.id=r.target_user_id
+       LEFT JOIN direct_messages dm ON dm.id=r.direct_message_id
        WHERE r.server_id IS NULL AND ($1::text IS NULL OR r.status=$1)
        ORDER BY r.created_at DESC LIMIT 200`,
       [q.data.status??null]);
