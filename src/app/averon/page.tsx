@@ -28,6 +28,7 @@ function ScreenShareTile({ share }: { share: VoiceScreenShare }) {
 
 export default function AveronHomePage() {
   const [user, setUser] = useState<AveronSessionUser | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [servers, setServers] = useState<Server[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [selectedServer, setSelectedServer] = useState<Server | null>(null);
@@ -100,6 +101,9 @@ export default function AveronHomePage() {
         setUser(profile);
         setServers(list);
         socketReady.current = true;
+        void averon.notifications(1).then((result) => active && setUnreadNotifications(result.unreadCount)).catch(() => undefined);
+        const notificationSocket = averon.socket();
+        notificationSocket?.on('averon:notification:new', () => setUnreadNotifications((count) => count + 1));
       })
       .catch((reason) => {
         if (active) setError(reason instanceof Error ? reason.message : 'Не удалось загрузить AVERON');
@@ -480,6 +484,7 @@ export default function AveronHomePage() {
         </div>
         <div className="flex items-center gap-4">
           <a href="/averon/friends" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">Друзья</a>
+          <a href="/averon/notifications" className="relative rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">Уведомления{unreadNotifications > 0 && <span className="ml-2 rounded-full bg-[#7186ff] px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}</a>
           <a href="/averon/profile" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">Профиль</a>
           <span className="text-sm text-white/65">{user?.username ?? 'Загрузка профиля…'}</span>
           <button onClick={logout} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">Выйти</button>
