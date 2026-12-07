@@ -9,7 +9,11 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must contain at least 32 characters'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
-  CORS_ORIGINS: z.string().default('http://localhost:3000')
+  CORS_ORIGINS: z.string().default('http://localhost:3000'),
+  MEDIASOUP_LISTEN_IP: z.string().default('0.0.0.0'),
+  MEDIASOUP_ANNOUNCED_IP: z.string().optional().default(''),
+  MEDIASOUP_RTC_MIN_PORT: z.coerce.number().int().min(1024).max(65535).default(40000),
+  MEDIASOUP_RTC_MAX_PORT: z.coerce.number().int().min(1024).max(65535).default(49999)
 });
 
 const parsed = schema.safeParse(process.env);
