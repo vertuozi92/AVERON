@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - dev
+      - averon/dark-theme
   pull_request:
 
 jobs:
