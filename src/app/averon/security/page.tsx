@@ -45,6 +45,10 @@ export default function SecurityPage() {
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [disablePassword, setDisablePassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordCode, setPasswordCode] = useState('');
 
   async function load() {
     setError('');
@@ -98,6 +102,24 @@ export default function SecurityPage() {
       setRecoveryCodes([]); setMessage('Двухфакторная защита отключена.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось отключить 2FA'); }
     finally { setBusy(''); }
+  }
+
+  async function changePassword() {
+    setBusy('password'); setError(''); setMessage('');
+    if (newPassword !== confirmPassword) {
+      setError('Новые пароли не совпадают.');
+      setBusy('');
+      return;
+    }
+    try {
+      await averon.changePassword(currentPassword, newPassword, passwordCode || undefined);
+      setMessage('Пароль изменён. Все сеансы завершены, войди заново.');
+      await averonSession.signOut();
+      window.location.replace('/auth');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось изменить пароль');
+      setBusy('');
+    }
   }
 
   async function revoke(id: string) {
