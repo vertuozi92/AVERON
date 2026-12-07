@@ -302,7 +302,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.delete('/sessions/others', { preHandler: requireAuth }, async (request) => {
     const result = await db.query(
       'UPDATE refresh_sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL',
-      [request.authUser!.id, request.authUser!.sessionId]
+      [request.authUser!.id, (request.authUser as (AuthUser & { sessionId: string }))!.sessionId]
     );
     return { revoked: result.rowCount ?? 0 };
   });
@@ -315,6 +315,6 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       [params.data.sessionId, request.authUser!.id]
     );
     if (!result.rowCount) return reply.code(404).send({ error: 'session_not_found' });
-    return { revoked: true, current: params.data.sessionId === request.authUser!.sessionId };
+    return { revoked: true, current: params.data.sessionId === (request.authUser as (AuthUser & { sessionId: string }))!.sessionId };
   });
 }
