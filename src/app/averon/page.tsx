@@ -45,6 +45,8 @@ export default function AveronHomePage() {
   const [error, setError] = useState('');
   const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [microphoneLevel, setMicrophoneLevel] = useState(0);
+  const [audioTestPlaying, setAudioTestPlaying] = useState(false);
   const [audioInputs, setAudioInputs] = useState<VoiceAudioDevice[]>([]);
   const [audioOutputs, setAudioOutputs] = useState<VoiceAudioDevice[]>([]);
   const [inputDeviceId, setInputDeviceId] = useState('');
@@ -263,6 +265,7 @@ export default function AveronHomePage() {
       voiceSession.current.configureAudioDevices(inputDeviceId, outputDeviceId);
       voiceSession.current.onParticipantsChange = setVoiceParticipants;
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
+      voiceSession.current.onInputLevelChange = setMicrophoneLevel;
       voiceSession.current.onScreenSharesChange = (shares) => { setScreenShares(shares); setScreenSharing(shares.some((share) => share.userId === '__local__')); };
       const socket = averon.socket();
       if (socket && !voiceReconnectHandlers.current) {
@@ -313,6 +316,47 @@ export default function AveronHomePage() {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось переключить устройство вывода'); }
   }
 
+  async function testAudioOutput() {
+    if (audioTestPlaying) return;
+    setAudioTestPlaying(true);
+    let context: AudioContext | null = null;
+    let element: HTMLAudioElement | null = null;
+    let stream: MediaStream | null = null;
+    try {
+      context = new AudioContext();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const destination = context.createMediaStreamDestination();
+      element = document.createElement('audio');
+      stream = destination.stream;
+      element.srcObject = stream;
+      element.autoplay = true;
+      const media = element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> };
+      if (outputDeviceId) {
+        if (!media.setSinkId) throw new Error('Этот браузер не поддерживает выбор устройства вывода');
+        await media.setSinkId(outputDeviceId);
+      }
+      oscillator.frequency.value = 440;
+      gain.gain.value = 0.12;
+      oscillator.connect(gain);
+      gain.connect(destination);
+      document.body.appendChild(element);
+      await element.play();
+      oscillator.start();
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      oscillator.stop();
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось проверить устройство вывода');
+    } finally {
+      element?.pause();
+      if (element) { element.srcObject = null; element.remove(); }
+      stream?.getTracks().forEach((track) => track.stop());
+      await context?.close().catch(() => undefined);
+      setAudioTestPlaying(false);
+    }
+  }
+
   async function leaveVoice() {
     voiceReconnectTarget.current = null;
     const socket = averon.socket();
@@ -328,6 +372,7 @@ export default function AveronHomePage() {
     setScreenShares([]);
     setScreenSharing(false);
     setLocalSpeaking(false);
+    setMicrophoneLevel(0);
     setVoiceConnection('connected');
   }
 
@@ -436,6 +481,19 @@ export default function AveronHomePage() {
             <div className="mt-3 flex flex-wrap gap-3">
               <div className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${localSpeaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${localSpeaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{user?.username ?? 'Вы'} · вы</span></div>
               {voiceParticipants.map((participant) => <div key={participant.userId} className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${participant.speaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${participant.speaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{participant.username}</span><input aria-label={`Громкость участника ${participant.userId}`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => voiceSession.current?.setPeerVolume(participant.userId, Number(event.target.value))} className="w-16 accent-[#7186ff]"/></div>)}</div>
+          </div>}
+          {voiceChannel && <div className="border-b border-white/10 bg-[#151922] px-5 py-3">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">Проверка микрофона</span>
+              <span className="text-[11px] tabular-nums text-white/45">{Math.round(microphoneLevel * 100)}%</span>
+            </div>
+            <div role="meter" aria-label="Уровень сигнала микрофона" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(microphoneLevel * 100)} className="h-2 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-amber-400 transition-[width] duration-75" style={{ width: `${Math.round(microphoneLevel * 100)}%` }} />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] text-white/35">Говори в микрофон, чтобы увидеть уровень сигнала</span>
+              <button onClick={() => void testAudioOutput()} disabled={audioTestPlaying} className="rounded-lg border border-[#7186ff]/35 px-3 py-2 text-xs text-[#bdc7ff] hover:bg-[#7186ff]/10 disabled:opacity-50">{audioTestPlaying ? 'Воспроизводим тест…' : 'Проверить динамики'}</button>
+            </div>
           </div>}
           {voiceChannel && <div className="flex flex-wrap gap-3 border-b border-white/10 bg-[#151922] px-5 py-3">
             <label className="flex min-w-56 flex-1 flex-col gap-1 text-[11px] text-white/45">Микрофон
