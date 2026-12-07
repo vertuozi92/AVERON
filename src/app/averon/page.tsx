@@ -310,10 +310,14 @@ export default function AveronHomePage() {
   }
 
   async function changeOutputDevice(deviceId: string) {
-    setOutputDeviceId(deviceId);
-    window.localStorage.setItem('averon.audio.output', deviceId);
-    try { await voiceSession.current?.setOutputDevice(deviceId); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось переключить устройство вывода'); }
+    try {
+      await voiceSession.current?.setOutputDevice(deviceId);
+      setOutputDeviceId(deviceId);
+      window.localStorage.setItem('averon.audio.output', deviceId);
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось переключить устройство вывода');
+    }
   }
 
   async function testAudioOutput() {
@@ -324,6 +328,7 @@ export default function AveronHomePage() {
     let stream: MediaStream | null = null;
     try {
       context = new AudioContext();
+      await context.resume();
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       const destination = context.createMediaStreamDestination();
