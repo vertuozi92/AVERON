@@ -126,7 +126,7 @@ export default function SecurityPage() {
   function encodeCredentialData(value:ArrayBuffer):string {
     const bytes=new Uint8Array(value); let binary='';
     for(const byte of bytes) binary+=String.fromCharCode(byte);
-    return btoa(binary).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+  return btoa(binary).split('+').join('-').split('/').join('_').replace(/=+$/,'');
   }
   async function addPasskey() {
     setBusy('passkey-add'); setError(''); setMessage('');
