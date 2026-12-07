@@ -120,6 +120,22 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     return { accepted: true };
   });
 
+  app.get('/email/verification/confirm', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const query = z.object({ token: z.string().min(32).max(256) }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid_input' });
+    const result = await db.query(
+      `UPDATE email_verification_tokens SET consumed_at=now()
+       WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() RETURNING user_id`,
+      [sha256(query.data.token)]
+    );
+    const userId = result.rows[0]?.user_id as string | undefined;
+    if (!userId) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
+    await db.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),updated_at=now() WHERE id=$1', [userId]);
+    return { verified: true, message: 'Электронная почта AVERON подтверждена.' };
+  });
+
   app.post('/email/verification/confirm', {
     config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
   }, async (request, reply) => {
@@ -189,6 +205,47 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       app.log.warn({ err: error }, 'Could not send old-address email change notification');
     }
     return { accepted: true };
+  });
+
+  app.get('/email/change/confirm', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const query = z.object({ token: z.string().min(32).max(256) }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid_input' });
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const pending = await client.query<{ id: string; user_id: string; pending_email: string; pending_email_normalized: string }>(
+        `SELECT id,user_id,pending_email,pending_email_normalized FROM email_change_requests
+         WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`,
+        [sha256(query.data.token)]
+      );
+      const change = pending.rows[0];
+      if (!change) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error: 'invalid_or_expired_email_change_token' });
+      }
+      const updated = await client.query(
+        `UPDATE users SET email=$2,email_normalized=$3,email_verified_at=now(),updated_at=now()
+         WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM users other WHERE other.email_normalized=$3 AND other.id<>$1)
+         RETURNING id`,
+        [change.user_id, change.pending_email, change.pending_email_normalized]
+      );
+      if (!updated.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'email_already_in_use' });
+      }
+      await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
+      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
+      await client.query('COMMIT');
+      return { changed: true, sessionsRevoked: true, message: 'Адрес электронной почты AVERON изменён. Войдите снова.' };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        return reply.code(409).send({ error: 'email_already_in_use' });
+      }
+      throw error;
+    } finally { client.release(); }
   });
 
   app.post('/email/change/confirm', {
