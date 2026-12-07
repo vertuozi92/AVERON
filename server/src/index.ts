@@ -10,6 +10,7 @@ import { registerSocialRoutes } from './routes/social.js';
 import { registerCommunityRoutes } from './routes/communities.js';
 import { registerGovernanceRoutes } from './routes/governance.js';
 import { attachRealtime } from './realtime.js';
+import { closeVoiceWorker } from './voice.js';
 
 const app = Fastify({
   logger: true,
@@ -65,6 +66,7 @@ app.setErrorHandler((error, _request, reply) => {
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'Shutting down AVERON API');
   await app.close();
+  await closeVoiceWorker();
   await db.end();
   process.exit(0);
 };
