@@ -1,0 +1,93 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { jwtVerify } from 'jose';
+import { createReadStream } from 'node:fs';
+import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { db } from '../db.js';
+
+type AuthUser = { id: string; email: string };
+declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
+async function requireAuth(request: FastifyRequest, reply: any) {
+  const header = request.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return reply.code(401).send({ error: 'unauthorized' });
+  try {
+    const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    request.authUser = { id: payload.sub, email: payload.email };
+  } catch { return reply.code(401).send({ error: 'unauthorized' }); }
+}
+
+const allowed = new Map([
+  ['image/jpeg', '.jpg'], ['image/png', '.png'], ['image/webp', '.webp'],
+  ['image/gif', '.gif'], ['application/pdf', '.pdf'], ['text/plain', '.txt']
+]);
+function validSignature(type: string, bytes: Buffer) {
+  if (type === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+  if (type === 'image/png') return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if (type === 'image/webp') return bytes.length >= 12 && bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP';
+  if (type === 'image/gif') return bytes.length >= 6 && ['GIF87a','GIF89a'].includes(bytes.toString('ascii',0,6));
+  if (type === 'application/pdf') return bytes.length >= 5 && bytes.toString('ascii',0,5) === '%PDF-';
+  return type === 'text/plain' && !bytes.subarray(0, Math.min(bytes.length,8192)).includes(0);
+}
+
+export async function registerAttachmentRoutes(app: FastifyInstance) {
+  const directory = fileURLToPath(new URL('../../uploads/attachments/', import.meta.url));
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 10 * 1024 * 1024 },
+    (_request, body, done) => done(null, body));
+
+  app.post('/messages/:userId/attachments', { preHandler: requireAuth, bodyLimit: 10 * 1024 * 1024 }, async (request, reply) => {
+    const params = z.object({ userId: z.string().uuid() }).safeParse(request.params);
+    const bytes = request.body;
+    const type = String(request.headers['x-file-type'] || '').toLowerCase();
+    const extension = allowed.get(type);
+    const rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255);
+    if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
+      return reply.code(400).send({ error: 'invalid_attachment', message: 'Разрешены изображения, PDF и TXT размером до 10 МБ.' });
+    }
+    const recipientId = params.data.userId, uploaderId = request.authUser!.id;
+    const friendship = await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2', [uploaderId,recipientId]);
+    if (!friendship.rowCount) return reply.code(403).send({ error: 'friendship_required' });
+    const storageKey = randomUUID() + extension;
+    const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
+    await mkdir(directory,{recursive:true});
+    await writeFile(join(directory,storageKey),bytes,{flag:'wx'});
+    try {
+      const result = await db.query(
+        `INSERT INTO direct_message_attachments(uploader_id,recipient_id,storage_key,original_name,mime_type,size_bytes)
+         VALUES($1,$2,$3,$4,$5,$6)
+         RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
+        [uploaderId,recipientId,storageKey,originalName,type,bytes.length]);
+      return reply.code(201).send({attachment:result.rows[0]});
+    } catch (error) {
+      await unlink(join(directory,storageKey)).catch(()=>undefined);
+      throw error;
+    }
+  });
+
+  app.get('/attachments/:attachmentId', { preHandler: requireAuth }, async (request,reply) => {
+    const params = z.object({attachmentId:z.string().uuid()}).safeParse(request.params);
+    if (!params.success) return reply.code(404).send({error:'not_found'});
+    const result = await db.query(
+      `SELECT a.storage_key AS "storageKey",a.original_name AS "originalName",a.mime_type AS "mimeType"
+       FROM direct_message_attachments a JOIN direct_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
+       WHERE a.id=$1 AND (a.uploader_id=$2 OR a.recipient_id=$2)
+         AND EXISTS (SELECT 1 FROM friendships f WHERE f.user_id=$2 AND f.friend_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END)`,
+      [params.data.attachmentId,request.authUser!.id]);
+    if (!result.rows[0]) return reply.code(404).send({error:'not_found'});
+    const filePath = join(directory,result.rows[0].storageKey);
+    try {
+      const info = await stat(filePath);
+      if (!info.isFile()) return reply.code(404).send({error:'not_found'});
+      const filename = encodeURIComponent(result.rows[0].originalName);
+      return reply.type(result.rows[0].mimeType).header('Content-Length',info.size)
+        .header('Content-Disposition',`attachment; filename*=UTF-8''${filename}`)
+        .header('X-Content-Type-Options','nosniff').header('Cache-Control','private, no-store')
+        .send(createReadStream(filePath));
+    } catch { return reply.code(404).send({error:'not_found'}); }
+  });
+}
