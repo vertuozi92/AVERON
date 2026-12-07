@@ -4,7 +4,9 @@
   "private": true,
   "description": "Independent AVERON API and realtime server",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
@@ -20,7 +22,8 @@
     "fastify": "^5.2.1",
     "jose": "^6.0.8",
     "pg": "^8.13.3",
-    "zod": "^3.24.2"
+    "zod": "^3.24.2",
+    "socket.io": "^4.8.1"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
