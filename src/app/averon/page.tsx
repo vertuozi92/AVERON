@@ -45,7 +45,9 @@ export default function AveronHomePage() {
   const [error, setError] = useState('');
   const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
-  const [voiceParticipants, setVoiceParticipants] = useState<VoiceParticipant[]>([]);\n  const [screenShares, setScreenShares] = useState<VoiceScreenShare[]>([]);\n  const [screenSharing, setScreenSharing] = useState(false);
+  const [voiceParticipants, setVoiceParticipants] = useState<VoiceParticipant[]>([]);
+  const [screenShares, setScreenShares] = useState<VoiceScreenShare[]>([]);
+  const [screenSharing, setScreenSharing] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [voiceConnection, setVoiceConnection] = useState<'connected' | 'reconnecting' | 'failed'>('connected');
   const voiceSession = useRef<AveronVoiceSession | null>(null);
@@ -239,7 +241,8 @@ export default function AveronHomePage() {
       setError('');
       if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
       voiceSession.current.onParticipantsChange = setVoiceParticipants;
-      voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;\n      voiceSession.current.onScreenSharesChange = (shares) => { setScreenShares(shares); setScreenSharing(shares.some((share) => share.userId === '__local__')); };
+      voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
+      voiceSession.current.onScreenSharesChange = (shares) => { setScreenShares(shares); setScreenSharing(shares.some((share) => share.userId === '__local__')); };
       const socket = averon.socket();
       if (socket && !voiceReconnectHandlers.current) {
         const onDisconnect = () => {
@@ -279,7 +282,9 @@ export default function AveronHomePage() {
     await voiceSession.current?.leave();
     setVoiceChannel(null);
     setVoiceMuted(false);
-    setVoiceParticipants([]);\n    setScreenShares([]);\n    setScreenSharing(false);
+    setVoiceParticipants([]);
+    setScreenShares([]);
+    setScreenSharing(false);
     setLocalSpeaking(false);
     setVoiceConnection('connected');
   }
