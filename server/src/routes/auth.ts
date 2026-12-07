@@ -122,8 +122,16 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => entities[char] || char);
 }
 
-async function notifySessionSecurity(app: FastifyInstance, user: { email: string; email_verified_at: Date | null }, subject: string, title: string, details: string) {
+async function notifySessionSecurity(app: FastifyInstance, user: { id?: string; email: string; email_verified_at: Date | null }, subject: string, title: string, details: string, category: 'newDevice' | 'passwordChanges' | 'emailChanges' | 'suspiciousActivity' = 'suspiciousActivity') {
   if (!user.email_verified_at || !config.RESEND_API_KEY) return;
+  if (user.id) {
+    const preference = await db.query<{ enabled: boolean }>(
+      `SELECT COALESCE(p.email_enabled, true) AND COALESCE(p.${category === 'newDevice' ? 'new_device' : category === 'passwordChanges' ? 'password_changes' : category === 'emailChanges' ? 'email_changes' : 'suspicious_activity'}, true) AS enabled
+       FROM users u LEFT JOIN security_notification_preferences p ON p.user_id=u.id WHERE u.id=$1`,
+      [user.id]
+    );
+    if (preference.rows[0]?.enabled === false) return;
+  }
   try {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -287,6 +295,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       [user.id, eventType, ipAddress, userAgent]
     );
     if (!previousDevice.rowCount && config.RESEND_API_KEY) {
+      const emailPreference = await db.query<{ enabled: boolean }>(`SELECT COALESCE(p.email_enabled,true) AND COALESCE(p.new_device,true) AS enabled FROM users u LEFT JOIN security_notification_preferences p ON p.user_id=u.id WHERE u.id=$1`, [user.id]);
+      if (emailPreference.rows[0]?.enabled === false) return session;
       try {
         const response = await fetch('https://api.resend.com/emails', {
           method: 'POST',
@@ -623,6 +633,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [request.authUser!.id, 'password_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       await client.query('COMMIT');
+      const notificationUser = await db.query<{ id: string; email: string; email_verified_at: Date | null }>(
+        'SELECT id,email,email_verified_at FROM users WHERE id=$1', [request.authUser!.id]
+      );
+      if (notificationUser.rows[0]) {
+        void notifySessionSecurity(app, notificationUser.rows[0], 'AVERON: пароль изменён', 'Пароль аккаунта изменён', 'Пароль AVERON был успешно изменён. Все активные сеансы завершены.', 'passwordChanges');
+      }
       return { changed: true, sessionsRevoked: true };
     } catch (error) {
       await client.query('ROLLBACK');
