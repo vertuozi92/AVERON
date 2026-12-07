@@ -118,7 +118,8 @@ function clientFingerprint(userAgent: string | null | undefined) {
 }
 
 function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
+  const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return value.replace(/[&<>"']/g, (char) => entities[char] || char);
 }
 
 async function notifySessionSecurity(app: FastifyInstance, user: { email: string; email_verified_at: Date | null }, subject: string, title: string, details: string) {
