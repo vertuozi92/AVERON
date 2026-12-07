@@ -163,16 +163,20 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
 
   app.get('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
     const params=channelParams.safeParse(request.params);
-    const query=z.object({limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);
+    const query=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),before:z.string().datetime().optional()}).safeParse(request.query);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
-    if (!query.success) return reply.code(400).send({ error: 'invalid_limit' });
+    if (!query.success) return reply.code(400).send({ error: 'invalid_pagination' });
     if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
     const result=await db.query(
-      `SELECT id,sender_id AS "senderId",content,created_at AS "createdAt"
+      `SELECT id,sender_id AS "senderId",
+              CASE WHEN deleted_at IS NULL THEN content ELSE '' END AS content,
+              created_at AS "createdAt",edited_at AS "editedAt",
+              (deleted_at IS NOT NULL) AS "deleted"
        FROM community_messages WHERE server_id=$1 AND channel_id=$2
-       ORDER BY created_at DESC LIMIT $3`,[params.data.serverId,params.data.channelId,query.data.limit]
+         AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+       ORDER BY created_at DESC LIMIT $3`,[params.data.serverId,params.data.channelId,query.data.limit,query.data.before??null]
     );
-    return { messages: result.rows.reverse() };
+    return { messages: result.rows.reverse(),hasMore:result.rowCount===query.data.limit };
   });
 
   app.post('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
@@ -189,4 +193,35 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     );
     return reply.code(201).send({ message: result.rows[0] });
   });
+
+  app.patch('/servers/:serverId/channels/:channelId/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
+    const params=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),messageId:z.string().uuid()}).safeParse(request.params);
+    const body=z.object({content:z.string().trim().min(1).max(4000)}).strict().safeParse(request.body);
+    if(!params.success || !body.success) return reply.code(400).send({error:'invalid_message_update'});
+    if(!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({error:'membership_required'});
+    const result=await db.query(
+      `UPDATE community_messages SET content=$5,edited_at=now()
+       WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+       RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,
+                 created_at AS "createdAt",edited_at AS "editedAt"`,
+      [params.data.messageId,params.data.serverId,params.data.channelId,request.authUser!.id,body.data.content]
+    );
+    if(!result.rowCount) return reply.code(404).send({error:'message_not_found'});
+    return {message:result.rows[0]};
+  });
+
+  app.delete('/servers/:serverId/channels/:channelId/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
+    const params=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),messageId:z.string().uuid()}).safeParse(request.params);
+    if(!params.success) return reply.code(400).send({error:'invalid_message_id'});
+    if(!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({error:'membership_required'});
+    const result=await db.query(
+      `UPDATE community_messages SET content='',deleted_at=now()
+       WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+       RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
+      [params.data.messageId,params.data.serverId,params.data.channelId,request.authUser!.id]
+    );
+    if(!result.rowCount) return reply.code(404).send({error:'message_not_found'});
+    return {message:result.rows[0]};
+  });
+
 }
