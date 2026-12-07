@@ -1,12 +1,11 @@
 {
-  "name": "ricecall",
+  "name": "averon",
   "version": "0.4.1",
   "private": false,
-  "description": "RiceCall",
+  "description": "AVERON — independent voice chat application",
   "author": {
-    "name": "RiceCall Group",
-    "email": "support@ricecall.com",
-    "url": "https://ricecall.com"
+    "name": "AVERON Project",
+    "url": "https://github.com/vertuozi92/AVERON"
   },
   "main": "./build/src/main/electron.js",
   "engines": {
