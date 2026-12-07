@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { averonSession, type AveronSessionUser } from '@/services/averon-session';
 import { averon } from '@/services/averon';
-import { AveronVoiceSession, type VoiceParticipant, type VoiceScreenShare } from '@/services/averon-voice';
+import { AveronVoiceSession, type VoiceParticipant, type VoiceScreenShare, type VoiceAudioDevice } from '@/services/averon-voice';
 
 type Server = { id: string; name: string; description: string; visibility: string; role: string };
 type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
@@ -45,6 +45,10 @@ export default function AveronHomePage() {
   const [error, setError] = useState('');
   const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [audioInputs, setAudioInputs] = useState<VoiceAudioDevice[]>([]);
+  const [audioOutputs, setAudioOutputs] = useState<VoiceAudioDevice[]>([]);
+  const [inputDeviceId, setInputDeviceId] = useState('');
+  const [outputDeviceId, setOutputDeviceId] = useState('');
   const [voiceParticipants, setVoiceParticipants] = useState<VoiceParticipant[]>([]);
   const [screenShares, setScreenShares] = useState<VoiceScreenShare[]>([]);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -56,6 +60,22 @@ export default function AveronHomePage() {
   const socketReady = useRef(false);
   const activeChannel = useRef<{ serverId: string; channelId: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const loadDevices = async () => {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        setAudioInputs(devices.filter((item) => item.kind === 'audioinput').map((item, index) => ({ deviceId: item.deviceId, label: item.label || `Микрофон ${index + 1}` })));
+        setAudioOutputs(devices.filter((item) => item.kind === 'audiooutput').map((item, index) => ({ deviceId: item.deviceId, label: item.label || `Динамик ${index + 1}` })));
+      } catch { /* Device enumeration may be blocked until permission is granted. */ }
+    };
+    setInputDeviceId(window.localStorage.getItem('averon.audio.input') || '');
+    setOutputDeviceId(window.localStorage.getItem('averon.audio.output') || '');
+    void loadDevices();
+    navigator.mediaDevices?.addEventListener?.('devicechange', loadDevices);
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', loadDevices);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -240,6 +260,7 @@ export default function AveronHomePage() {
     try {
       setError('');
       if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
+      voiceSession.current.configureAudioDevices(inputDeviceId, outputDeviceId);
       voiceSession.current.onParticipantsChange = setVoiceParticipants;
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
       voiceSession.current.onScreenSharesChange = (shares) => { setScreenShares(shares); setScreenSharing(shares.some((share) => share.userId === '__local__')); };
@@ -269,6 +290,20 @@ export default function AveronHomePage() {
       setError(reason instanceof Error ? reason.message : 'Не удалось подключиться к голосовому каналу');
       setVoiceChannel(null);
     }
+  }
+
+  async function changeInputDevice(deviceId: string) {
+    setInputDeviceId(deviceId);
+    window.localStorage.setItem('averon.audio.input', deviceId);
+    try { await voiceSession.current?.setInputDevice(deviceId); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось переключить микрофон'); }
+  }
+
+  async function changeOutputDevice(deviceId: string) {
+    setOutputDeviceId(deviceId);
+    window.localStorage.setItem('averon.audio.output', deviceId);
+    try { await voiceSession.current?.setOutputDevice(deviceId); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось переключить устройство вывода'); }
   }
 
   async function leaveVoice() {
@@ -394,6 +429,18 @@ export default function AveronHomePage() {
             <div className="mt-3 flex flex-wrap gap-3">
               <div className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${localSpeaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${localSpeaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{user?.username ?? 'Вы'} · вы</span></div>
               {voiceParticipants.map((participant) => <div key={participant.userId} className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${participant.speaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${participant.speaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{participant.username}</span><input aria-label={`Громкость участника ${participant.userId}`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => voiceSession.current?.setPeerVolume(participant.userId, Number(event.target.value))} className="w-16 accent-[#7186ff]"/></div>)}</div>
+          </div>}
+          {voiceChannel && <div className="flex flex-wrap gap-3 border-b border-white/10 bg-[#151922] px-5 py-3">
+            <label className="flex min-w-56 flex-1 flex-col gap-1 text-[11px] text-white/45">Микрофон
+              <select value={inputDeviceId} onChange={(event) => void changeInputDevice(event.target.value)} className="rounded-lg border border-white/10 bg-[#10141c] px-3 py-2 text-xs text-white/80">
+                <option value="">Устройство по умолчанию</option>{audioInputs.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
+              </select>
+            </label>
+            <label className="flex min-w-56 flex-1 flex-col gap-1 text-[11px] text-white/45">Вывод звука
+              <select value={outputDeviceId} onChange={(event) => void changeOutputDevice(event.target.value)} className="rounded-lg border border-white/10 bg-[#10141c] px-3 py-2 text-xs text-white/80">
+                <option value="">Устройство по умолчанию</option>{audioOutputs.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
+              </select>
+            </label>
           </div>}
           {voiceChannel && screenShares.length > 0 && <div className="grid grid-cols-1 gap-3 border-b border-white/10 px-5 py-4 lg:grid-cols-2">{screenShares.map((share) => <ScreenShareTile key={share.userId} share={share} />)}</div>}
           {error && <div className="m-4 rounded-lg border border-red-400/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>}
