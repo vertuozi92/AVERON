@@ -9,7 +9,7 @@ type Report = { id:string; reporterId:string; reporterUsername:string; targetUse
 type AuditEntry = { id:string; actorId:string|null; actorUsername:string|null; targetUserId:string|null; targetUsername:string|null; action:string; details:Record<string,unknown>; createdAt:string };
 const statusLabel:Record<string,string>={open:'Новая',reviewing:'На проверке',resolved:'Решена',dismissed:'Отклонена'};
 const categoryLabel:Record<string,string>={harassment:'Домогательства / травля',spam:'Спам',impersonation:'Выдаёт себя за другого',inappropriate_content:'Недопустимый контент',threats:'Угрозы',other:'Другое'};
-const actionLabel:Record<string,string>={report_reviewed:'Рассмотрена жалоба',member_role_changed:'Изменена роль',member_kicked:'Участник исключён',member_banned:'Участник заблокирован',member_unbanned:'Блокировка снята',ownership_transferred:'Передано владение',role_permissions_changed:'Изменены разрешения'};
+const actionLabel:Record<string,string>={report_reviewed:'Рассмотрена жалоба',member_role_changed:'Изменена роль',member_kicked:'Участник исключён',member_banned:'Участник заблокирован',member_unbanned:'Блокировка снята',ownership_transferred:'Передано владение',role_permissions_changed:'Изменены разрешения',server_settings_changed:'Изменены настройки сообщества',channel_created:'Создан канал',channel_updated:'Изменён канал',channel_deleted:'Удалён канал',invite_created:'Создано приглашение'};
 
 export default function ModerationPage() {
   const params=useParams<{serverId:string}>();
