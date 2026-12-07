@@ -20,7 +20,7 @@ function ScreenShareTile({ share }: { share: VoiceScreenShare }) {
   }, [share.stream]);
   return (
     <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0b0d12]">
-      <div className="border-b border-white/10 px-3 py-2 text-xs text-white/65">{share.username} · демонстрация экрана</div>
+      <div className="border-b border-white/10 px-3 py-2 text-xs text-white/65">{share.username} · демонстрация экрана · {share.stream.getAudioTracks().length > 0 ? 'звук захватывается' : 'без системного звука'}</div>
       <video ref={videoRef} autoPlay playsInline muted className="max-h-[55vh] w-full bg-black object-contain" />
     </div>
   );
