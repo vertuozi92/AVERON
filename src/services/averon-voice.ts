@@ -54,6 +54,7 @@ export class AveronVoiceSession {
   private readonly audioElements = new Map<string, { element: HTMLAudioElement; userId: string }>();
   private readonly peerVolumes = new Map<string, number>();
   private deafened = false;
+  private moderatedMuted = false;
   private participants = new Map<string, VoiceParticipant>();
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -174,6 +175,7 @@ export class AveronVoiceSession {
   private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };
   private onModeratedMute = (payload: { muted?: boolean }) => {
     if (typeof payload?.muted !== 'boolean') return;
+    this.moderatedMuted = payload.muted;
     if (payload.muted) this.setMuted(true);
     this.onModeratedMute?.(payload.muted);
   };
@@ -410,6 +412,7 @@ export class AveronVoiceSession {
   }
 
   setMuted(muted: boolean): void {
+    if (!muted && this.moderatedMuted) return;
     for (const track of this.stream?.getAudioTracks() ?? []) track.enabled = !muted;
   }
 
