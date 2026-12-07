@@ -11,7 +11,7 @@ type SocketData = { user: AuthenticatedUser };
 type Ack = (result: { ok: boolean; error?: string; message?: unknown; seq?: number; t?: number }) => void;
 
 const channelJoinSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid()});
-const channelMessageSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().min(1).max(4000)});
+const channelMessageSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().max(4000).default(''),attachmentId:z.string().uuid().optional()}).refine((value)=>value.content.length>0 || Boolean(value.attachmentId));
 const directMessageSchema=z.object({recipientId:z.string().uuid(),content:z.string().trim().max(4000).default(''),attachmentId:z.string().uuid().optional()}).refine((value)=>value.content.length>0 || Boolean(value.attachmentId));
 
 export function attachRealtime(httpServer: HttpServer) {
@@ -104,15 +104,31 @@ export function attachRealtime(httpServer: HttpServer) {
         if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
         if(!channel.rowCount){ack?.({ok:false,error:'text_channel_not_found'});return;}
+        if(parsed.data.attachmentId){
+          const pending=await db.query('SELECT 1 FROM community_message_attachments WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND uploader_id=$4 AND message_id IS NULL',
+            [parsed.data.attachmentId,parsed.data.serverId,parsed.data.channelId,user.id]);
+          if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
+        }
         const inserted=await db.query(
           `INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4)
            RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
           [parsed.data.channelId,parsed.data.serverId,user.id,parsed.data.content]);
         const message=inserted.rows[0];
-        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message});
-        ack?.({ok:true,message});
+        let attachment=null;
+        if(parsed.data.attachmentId){
+          const linked=await db.query(
+            `UPDATE community_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL
+             RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
+            [message.id,parsed.data.attachmentId,user.id]);
+          attachment=linked.rows[0] ?? null;
+          if(!attachment){await db.query('DELETE FROM community_messages WHERE id=$1',[message.id]);ack?.({ok:false,error:'attachment_not_found'});return;}
+        }
+        const fullMessage={...message,attachment};
+        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message:fullMessage});
+        ack?.({ok:true,message:fullMessage});
       }catch{ack?.({ok:false,error:'internal_error'});}
     });
+
 
     socket.on('averon:dm:send', async (payload: unknown, ack?: Ack) => {
       const parsed=directMessageSchema.safeParse(payload);
