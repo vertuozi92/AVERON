@@ -15,6 +15,7 @@ type Message = {
   editedAt?: string | null;
   readAt?: string | null;
   deleted?: boolean;
+  attachment?: { id: string; originalName: string; mimeType: string; sizeBytes: number } | null;
 };
 type Page<T> = { messages: T[]; hasMore: boolean };
 
@@ -204,6 +205,18 @@ export const averon = {
     return (await request<{ channels: Array<{ id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number }> }>(
       `/api/servers/${encodeURIComponent(serverId)}/channels`
     )).channels;
+  },
+
+  async uploadChannelAttachment(serverId: string, channelId: string, file: File) {
+    const response = await fetch(`${apiUrl()}/api/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/attachments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Type': file.type,
+        'X-File-Name': encodeURIComponent(file.name), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+      body: file
+    });
+    const body = await response.json().catch(() => ({})) as { attachment?: { id: string; originalName: string; mimeType: string; sizeBytes: number }; error?: string; message?: string };
+    if (!response.ok || !body.attachment) throw new Error(body.message || body.error || `AVERON API error: ${response.status}`);
+    return body.attachment;
   },
 
   async channelHistory(serverId: string, channelId: string, options: { limit?: number; before?: string } = {}): Promise<Page<Message>> {
