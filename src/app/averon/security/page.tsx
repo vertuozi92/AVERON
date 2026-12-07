@@ -169,6 +169,17 @@ export default function SecurityPage() {
         {error && <div className="mb-4 rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
         {message && <div className="mb-4 rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">{message}</div>}
         <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
+          <h2 className="font-semibold">Смена пароля</h2>
+          <p className="mt-1 text-xs text-white/40">После смены пароля AVERON завершит все активные сеансы на всех устройствах.</p>
+          <div className="mt-4 space-y-3">
+            <input value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            <input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="Новый пароль, минимум 12 символов" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            <input value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="Повтори новый пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            {twoFactorEnabled && <input value={passwordCode} onChange={(e) => setPasswordCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />}
+            <button onClick={changePassword} disabled={busy !== '' || currentPassword.length === 0 || newPassword.length < 12 || confirmPassword.length === 0 || (twoFactorEnabled && !passwordCode.trim())} className="rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === 'password' ? 'Меняем…' : 'Изменить пароль и завершить сеансы'}</button>
+          </div>
+        </section>
+        <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><div className="font-semibold">Двухфакторная аутентификация (TOTP)</div><div className="mt-1 text-xs text-white/40">Код из приложения-аутентификатора при каждом новом входе.</div></div>
             <span className={twoFactorEnabled ? 'rounded-full bg-emerald-500/15 px-2 py-1 text-xs text-emerald-200' : 'rounded-full bg-white/10 px-2 py-1 text-xs text-white/50'}>{twoFactorEnabled ? 'Включена' : 'Выключена'}</span>
