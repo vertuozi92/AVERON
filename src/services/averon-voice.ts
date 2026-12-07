@@ -240,6 +240,11 @@ export class AveronVoiceSession {
   }
 
   async stopScreenShare(): Promise<void> {
+    const producerId = this.screenProducer?.id;
+    if (producerId && this.channelId) {
+      const socket = averon.socket();
+      if (socket?.connected) socket.emit('averon:voice:producer:close', { channelId: this.channelId, producerId });
+    }
     this.screenProducer?.close();
     this.screenProducer = null;
     this.screenStream?.getTracks().forEach((track) => track.stop());
