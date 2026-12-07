@@ -81,7 +81,7 @@ async function sendEmail(to: string, subject: string, html: string) {
 }
 
 function actionUrl(path: string, token: string) {
-  return config.PUBLIC_API_URL.replace(/\\/+$/, '') + '/auth' + path + '?token=' + encodeURIComponent(token);
+  return config.PUBLIC_API_URL.replace(/\/+$/, '') + '/auth' + path + '?token=' + encodeURIComponent(token);
 }
 
 export async function registerEmailRoutes(app: FastifyInstance) {
