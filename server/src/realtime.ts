@@ -139,7 +139,7 @@ export function attachRealtime(httpServer: HttpServer) {
           EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
           FROM users u WHERE u.id=$2`,[user.id,parsed.data.recipientId]);
         const policy=access.rows[0];
-        if(!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')){
+        if(!policy || policy.blocked || !(policy.privacy === 'everyone' || (policy.privacy === 'friends' && policy.friends))){
           ack?.({ok:false,error:'direct_messages_not_allowed'});return;
         }
         if(parsed.data.attachmentId){
