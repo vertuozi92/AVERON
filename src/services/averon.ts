@@ -144,6 +144,44 @@ export const averon = {
     })).server;
   },
 
+  async serverMembers(serverId: string) {
+    return (await request<{ members: Array<{ userId: string; username: string; avatarUrl?: string | null; role: string; joinedAt: string }> }>(`/api/servers/${encodeURIComponent(serverId)}/members`)).members;
+  },
+
+  async updateMemberRole(serverId: string, userId: string, role: 'admin' | 'moderator' | 'member') {
+    return (await request<{ member: { userId: string; role: string } }>(`/api/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/role`, {
+      method: 'PATCH', body: JSON.stringify({ role })
+    })).member;
+  },
+
+  async createInvite(serverId: string, options: { expiresInHours?: number | null; maxUses?: number | null } = {}) {
+    return (await request<{ invite: { id: string; token: string; expiresAt: string | null; maxUses: number | null; createdAt: string } }>(`/api/servers/${encodeURIComponent(serverId)}/invites`, {
+      method: 'POST', body: JSON.stringify(options)
+    })).invite;
+  },
+
+  async acceptInvite(token: string) {
+    return await request<{ joined: boolean; serverId: string }>(`/api/invites/${encodeURIComponent(token)}/accept`, { method: 'POST' });
+  },
+
+  async kickMember(serverId: string, userId: string) {
+    return await request<{ kicked: boolean }>(`/api/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/kick`, { method: 'POST' });
+  },
+
+  async banMember(serverId: string, userId: string, reason = '', durationHours: number | null = null) {
+    return await request<{ banned: boolean; expiresAt: string | null }>(`/api/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/ban`, {
+      method: 'POST', body: JSON.stringify({ reason, durationHours })
+    });
+  },
+
+  async serverBans(serverId: string) {
+    return (await request<{ bans: Array<{ userId: string; username: string; reason: string; expiresAt: string | null; createdAt: string }> }>(`/api/servers/${encodeURIComponent(serverId)}/bans`)).bans;
+  },
+
+  async unbanMember(serverId: string, userId: string) {
+    return await request<{ unbanned: boolean }>(`/api/servers/${encodeURIComponent(serverId)}/bans/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+
   async channels(serverId: string) {
     return (await request<{ channels: Array<{ id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number }> }>(
       `/api/servers/${encodeURIComponent(serverId)}/channels`
