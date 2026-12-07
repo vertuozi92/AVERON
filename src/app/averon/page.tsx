@@ -6,7 +6,7 @@ import { averon } from '@/services/averon';
 
 type Server = { id: string; name: string; description: string; visibility: string; role: string };
 type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
-type Message = { id: string; senderId: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean };
+type Message = { id: string; senderId: string; channelId?: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean };
 
 export default function AveronHomePage() {
   const [user, setUser] = useState<AveronSessionUser | null>(null);
@@ -61,7 +61,7 @@ export default function AveronHomePage() {
     } finally {
       setChannelLoading(false);
     }
-  }, []);
+  }, [openChannel]);
 
   const openChannel = useCallback(async (server: Server, channel: Channel) => {
     const socket = averon.socket();
