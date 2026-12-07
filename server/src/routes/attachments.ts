@@ -54,8 +54,12 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'invalid_attachment', message: 'Разрешены изображения, PDF и TXT размером до 10 МБ.' });
     }
     const recipientId = params.data.userId, uploaderId = request.authUser!.id;
-    const friendship = await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2', [uploaderId,recipientId]);
-    if (!friendship.rowCount) return reply.code(403).send({ error: 'friendship_required' });
+    const access = await db.query(`SELECT u.dm_privacy AS privacy,
+      EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
+      EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
+      FROM users u WHERE u.id=$2`, [uploaderId,recipientId]);
+    const policy = access.rows[0];
+    if (!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
     await mkdir(directory,{recursive:true});
@@ -112,7 +116,9 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
       `SELECT a.storage_key AS "storageKey",a.original_name AS "originalName",a.mime_type AS "mimeType"
        FROM direct_message_attachments a JOIN direct_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
        WHERE a.id=$1 AND (a.uploader_id=$2 OR a.recipient_id=$2)
-         AND EXISTS (SELECT 1 FROM friendships f WHERE f.user_id=$2 AND f.friend_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END)
+         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END) OR (b.blocker_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND b.blocked_id=$2))
+         AND (EXISTS (SELECT 1 FROM friendships f WHERE f.user_id=$2 AND f.friend_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END)
+              OR EXISTS (SELECT 1 FROM users u WHERE u.id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND u.dm_privacy='everyone'))
        UNION ALL
        SELECT a.storage_key,a.original_name,a.mime_type
        FROM community_message_attachments a JOIN community_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
