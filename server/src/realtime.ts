@@ -134,8 +134,14 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=directMessageSchema.safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const friendship=await db.query('SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2',[user.id,parsed.data.recipientId]);
-        if(!friendship.rowCount){ack?.({ok:false,error:'friendship_required'});return;}
+        const access=await db.query(`SELECT u.dm_privacy AS privacy,
+          EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
+          EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
+          FROM users u WHERE u.id=$2`,[user.id,parsed.data.recipientId]);
+        const policy=access.rows[0];
+        if(!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')){
+          ack?.({ok:false,error:'direct_messages_not_allowed'});return;
+        }
         if(parsed.data.attachmentId){
           const pending=await db.query('SELECT 1 FROM direct_message_attachments WHERE id=$1 AND uploader_id=$2 AND recipient_id=$3 AND message_id IS NULL',[parsed.data.attachmentId,user.id,parsed.data.recipientId]);
           if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
