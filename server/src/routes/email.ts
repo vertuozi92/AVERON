@@ -81,7 +81,7 @@ async function sendEmail(to: string, subject: string, html: string) {
 }
 
 function actionUrl(path: string, token: string) {
-  return config.PUBLIC_APP_URL.replace(/\/+$/, '') + path + '?token=' + encodeURIComponent(token);
+  return config.PUBLIC_API_URL.replace(/\\/+$/, '') + '/auth' + path + '?token=' + encodeURIComponent(token);
 }
 
 export async function registerEmailRoutes(app: FastifyInstance) {
@@ -112,7 +112,7 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     );
     try {
       await sendEmail(user.email, 'Подтверждение электронной почты AVERON',
-        '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Подтвердите почту AVERON</h2><p>Чтобы подтвердить адрес электронной почты, перейдите по ссылке. Она действует 30 минут и используется один раз.</p><p><a href="' + actionUrl('/email/verify', token) + '">Подтвердить адрес</a></p><p>Если вы не запрашивали письмо, проигнорируйте его.</p></div>');
+        '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Подтвердите почту AVERON</h2><p>Чтобы подтвердить адрес электронной почты, перейдите по ссылке. Она действует 30 минут и используется один раз.</p><p><a href="' + actionUrl('/email/verification/confirm', token) + '">Подтвердить адрес</a></p><p>Если вы не запрашивали письмо, проигнорируйте его.</p></div>');
     } catch (error) {
       app.log.error({ err: error }, 'Failed to send email verification');
       return reply.code(503).send({ error: 'email_delivery_unavailable' });
