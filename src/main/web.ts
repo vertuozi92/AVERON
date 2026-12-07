@@ -10,7 +10,7 @@ import { setTokenRenewer } from '@/api';
 import { i18nReady } from '@/i18n';
 
 import { eventEmitter } from '@/main/event';
-import { autoLogin, renewToken } from '@/main/auth/web';
+
 
 export const START_TIMESTAMP = Date.now();
 export const MAIN_TITLE = 'RiceCall';
@@ -197,17 +197,11 @@ export * from '@/main/tray/web';
 export * from '@/main/window/web';
 
 async function onReady() {
-  setTokenRenewer(renewToken);
   await Env.load(store.get('env'));
   await i18nReady;
-  const token = store.get('token');
-
-  if (!token) {
-    if (window.location.pathname !== '/auth') window.location.replace('/auth');
-    return;
+  if (window.location.pathname !== '/auth' && window.location.pathname !== '/averon') {
+    window.location.replace('/auth');
   }
-
-  autoLogin(token);
 }
 
 onReady();
