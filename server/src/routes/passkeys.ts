@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { config } from '../config.js';
 
-type AuthUser = { id: string; email: string; sessionId: string };
+type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const rpID = new URL(config.PUBLIC_APP_URL).hostname;
@@ -146,7 +146,7 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
       const verified = await verifyAuthenticationResponse({
         response, expectedChallenge: async (challenge) => await consumeChallenge(null,'login',challenge),
         expectedOrigin, expectedRPID: rpID, requireUserVerification: true,
-        credential: { id: passkey.credential_id, publicKey: new Uint8Array(passkey.public_key), counter: Number(passkey.counter), transports: passkey.transports }
+        credential: { id: passkey.credential_id, publicKey: new Uint8Array(passkey.public_key), counter: Number(passkey.counter), transports: passkey.transports as any }
       });
       if (!verified.verified) return reply.code(401).send({error:'invalid_credentials'});
       await db.query('UPDATE passkeys SET counter=$1,last_used_at=now() WHERE id=$2',[verified.authenticationInfo.newCounter,passkey.id]);
