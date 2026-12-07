@@ -4,6 +4,7 @@ import { averon } from '@/services/averon';
 type VoicePeer = { producerId: string; userId: string; username?: string; kind: 'audio' | 'video' };
 export type VoiceParticipant = { userId: string; username: string; speaking: boolean };
 export type VoiceScreenShare = { userId: string; username: string; stream: MediaStream };
+export type VoiceAudioDevice = { deviceId: string; label: string };
 type VoiceAck = { ok: boolean; error?: string; routerRtpCapabilities?: MediasoupTypes.RtpCapabilities; peers?: VoicePeer[] };
 type TransportAck = { ok: boolean; error?: string; transport?: {
   id: string; iceParameters: MediasoupTypes.IceParameters;
@@ -36,6 +37,9 @@ export class AveronVoiceSession {
   private sendTransport: MediasoupTypes.Transport | null = null;
   private recvTransport: MediasoupTypes.Transport | null = null;
   private stream: MediaStream | null = null;
+  private microphoneProducer: MediasoupTypes.Producer | null = null;
+  private inputDeviceId = '';
+  private outputDeviceId = '';
   private screenStream: MediaStream | null = null;
   private screenProducer: MediasoupTypes.Producer | null = null;
   private screenAudioProducer: MediasoupTypes.Producer | null = null;
@@ -55,6 +59,46 @@ export class AveronVoiceSession {
   onParticipantsChange?: (participants: VoiceParticipant[]) => void;
   onLocalSpeakingChange?: (speaking: boolean) => void;
   onScreenSharesChange?: (shares: VoiceScreenShare[]) => void;
+  configureAudioDevices(inputDeviceId: string, outputDeviceId: string): void {
+    this.inputDeviceId = inputDeviceId;
+    this.outputDeviceId = outputDeviceId;
+    for (const { element } of this.audioElements.values()) void this.applyOutputDevice(element);
+  }
+  private async applyOutputDevice(element: HTMLAudioElement): Promise<void> {
+    if (!this.outputDeviceId) return;
+    const media = element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> };
+    if (media.setSinkId) { try { await media.setSinkId(this.outputDeviceId); } catch { /* Device may have disappeared. */ } }
+  }
+  async setInputDevice(deviceId: string): Promise<void> {
+    this.inputDeviceId = deviceId;
+    if (!this.channelId || !this.sendTransport || !this.microphoneProducer) return;
+    const nextStream = await navigator.mediaDevices.getUserMedia({ audio: {
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true
+    }, video: false });
+    const nextTrack = nextStream.getAudioTracks()[0];
+    if (!nextTrack) { nextStream.getTracks().forEach((track) => track.stop()); throw new Error('Выбранный микрофон не предоставил аудиопоток'); }
+    try {
+      await this.microphoneProducer.replaceTrack({ track: nextTrack });
+      const previous = this.stream;
+      this.stream = nextStream;
+      previous?.getTracks().forEach((track) => track.stop());
+      this.stopSpeakingDetection();
+      this.startSpeakingDetection();
+    } catch (error) {
+      nextStream.getTracks().forEach((track) => track.stop());
+      throw error;
+    }
+  }
+  async setOutputDevice(deviceId: string): Promise<void> {
+    this.outputDeviceId = deviceId;
+    for (const { element } of this.audioElements.values()) {
+      const media = element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> };
+      if (!media.setSinkId) throw new Error('Выбор устройства вывода не поддерживается этим браузером');
+      await media.setSinkId(deviceId);
+    }
+  }
+
   private publishScreenShares() { this.onScreenSharesChange?.([...this.remoteScreens.values(), ...(this.screenStream ? [{ userId: '__local__', username: 'Вы', stream: this.screenStream }] : [])]); }
   private onPeerJoined = (peer: { userId: string; username?: string }) => {
     if (!peer?.userId) return;
@@ -96,6 +140,7 @@ export class AveronVoiceSession {
     socket.on('averon:voice:producer-closed', this.onProducerClosed);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
         echoCancellation: true, noiseSuppression: true, autoGainControl: true
       }, video: false });
       const joined = await emitAck<VoiceAck>('averon:voice:join', { serverId, channelId });
@@ -128,13 +173,21 @@ export class AveronVoiceSession {
       const audioTrack = this.stream.getAudioTracks()[0];
       if (!audioTrack) throw new Error('Микрофон не найден');
       this.startSpeakingDetection();
-      await this.sendTransport.produce({ track: audioTrack });
+      this.microphoneProducer = await this.sendTransport.produce({ track: audioTrack });
       for (const peer of [...(joined.peers ?? []), ...this.pendingProducers]) await this.consume(peer);
       this.pendingProducers = [];
     } catch (error) {
       await this.leave();
       throw error;
     }
+  }
+
+  private stopSpeakingDetection(): void {
+    if (this.speakingFrame !== null) window.cancelAnimationFrame(this.speakingFrame);
+    this.speakingFrame = null;
+    this.audioContext?.close().catch(() => undefined);
+    this.audioContext = null;
+    this.analyser = null;
   }
 
   private startSpeakingDetection(): void {
@@ -192,6 +245,7 @@ export class AveronVoiceSession {
         element.autoplay = true;
         element.srcObject = stream;
         element.volume = this.peerVolumes.get(peer.userId) ?? 1;
+        void this.applyOutputDevice(element);
         this.audioElements.set(consumer.id, { element, userId: peer.userId });
         document.body.appendChild(element);
       } else {
@@ -289,11 +343,7 @@ export class AveronVoiceSession {
       if (this.localSpeaking) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: false });
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
-    if (this.speakingFrame !== null) window.cancelAnimationFrame(this.speakingFrame);
-    this.speakingFrame = null;
-    this.audioContext?.close().catch(() => undefined);
-    this.audioContext = null;
-    this.analyser = null;
+    this.stopSpeakingDetection();
     this.localSpeaking = false;
     this.quietSince = 0;
     this.onLocalSpeakingChange?.(false);
@@ -301,6 +351,8 @@ export class AveronVoiceSession {
     this.remoteScreens.clear();
     this.videoConsumerUsers.clear();
     this.publishScreenShares();
+    this.microphoneProducer?.close();
+    this.microphoneProducer = null;
     this.sendTransport?.close();
     this.recvTransport?.close();
     this.sendTransport = null;
