@@ -5,6 +5,20 @@ import { login as _login, register as _register, autoLogin as _autoLogin } from 
 import { createPopup, store } from '@/main/web';
 import { connectSocket, disconnectSocket, setSocketToken } from '@/main/socket/web';
 
+
+export async function saveAveronRefreshToken(token: string): Promise<void> {
+  if (!token) throw new Error('Invalid refresh token');
+  sessionStorage.setItem('averon-refresh-token', token);
+}
+
+export async function getAveronRefreshToken(): Promise<string | null> {
+  return sessionStorage.getItem('averon-refresh-token');
+}
+
+export async function clearAveronRefreshToken(): Promise<void> {
+  sessionStorage.removeItem('averon-refresh-token');
+}
+
 export async function login(formData: { account: string; password: string }): Promise<{ success: true; token: string } | { success: false }> {
   return await _login(formData)
     .then((res) => {
