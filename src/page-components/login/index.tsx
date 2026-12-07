@@ -69,7 +69,7 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
     try {
       await averonSession.signIn(account, password);
       localStorage.setItem('login-account', account);
-      window.location.href = '/';
+      window.location.href = '/averon';
     } catch (error) {
       openErrorDialog(error instanceof Error ? error : new Error('AVERON sign-in failed'), () => {});
     } finally {
