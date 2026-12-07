@@ -59,7 +59,7 @@ export function attachRealtime(httpServer: HttpServer) {
 
     if (count === 0) {
       await db.query("UPDATE users SET last_seen_at = now() WHERE id = $1", [user.id]);
-      broadcastPresence(user.id, true);
+      await broadcastPresence(user.id, true);
     }
 
     socket.emit('averon:ready', { userId: user.id, serverTime: new Date().toISOString() });
@@ -146,7 +146,7 @@ export function attachRealtime(httpServer: HttpServer) {
       if (current <= 1) {
         onlineCounts.delete(user.id);
         await db.query("UPDATE users SET last_seen_at = now() WHERE id = $1", [user.id]);
-        broadcastPresence(user.id, false);
+        await broadcastPresence(user.id, false);
       } else onlineCounts.set(user.id, current - 1);
     });
   });
