@@ -60,7 +60,7 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
   };
 
   const handleForgotPasswordClick = () => {
-    window.open(`${Env.get().WEBSITE_PUBLIC_URL}/password/forget`, '_blank');
+    window.location.href = '/password/forgot';
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>) => {
