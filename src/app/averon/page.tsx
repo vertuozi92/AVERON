@@ -15,7 +15,7 @@ export default function AveronHomePage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([averonSession.currentUser(), averon.servers()])
+    averonSession.restore().then((restored) => { if (!restored) throw new Error('Сессия завершена. Войдите снова.'); return Promise.all([averonSession.currentUser(), averon.servers()]); })
       .then(([profile, list]) => {
         if (!active) return;
         setUser(profile);
