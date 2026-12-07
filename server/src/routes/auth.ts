@@ -359,6 +359,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const user = result.rows[0];
     if (user && config.RESEND_API_KEY) {
       const token = randomBytes(32).toString('base64url');
+      await db.query('DELETE FROM password_reset_tokens WHERE expires_at < now() OR consumed_at IS NOT NULL');
       await db.query('INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES ($1,$2,now()+interval \'30 minutes\')', [user.id, sha256(token)]);
       const resetUrl = config.PUBLIC_APP_URL.replace(/\/+$/, '') + '/password/reset?token=' + encodeURIComponent(token);
       try {
