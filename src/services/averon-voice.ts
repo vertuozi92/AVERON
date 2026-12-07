@@ -220,6 +220,8 @@ export class AveronVoiceSession {
       socket.off('averon:voice:new-producer', this.onNewProducer);
       socket.off('averon:voice:peer-joined', this.onPeerJoined);
       socket.off('averon:voice:peer-left', this.onPeerLeft);
+      socket.off('averon:voice:speaking', this.onPeerSpeaking);
+      if (this.localSpeaking) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: false });
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
     if (this.speakingFrame !== null) window.cancelAnimationFrame(this.speakingFrame);
