@@ -112,6 +112,16 @@ export const averon = {
     return (await request<{ servers: Array<{ id: string; name: string; description: string; memberCount: number }> }>(`/api/servers/discover?q=${encodeURIComponent(q)}`)).servers;
   },
 
+  async joinServer(serverId: string) {
+    return await request<{ joined: boolean }>(`/api/servers/${encodeURIComponent(serverId)}/join`, { method: 'POST' });
+  },
+
+  async createChannel(serverId: string, input: { name: string; description?: string; kind?: 'text' | 'voice' | 'category'; position?: number }) {
+    return (await request<{ channel: { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number } }>(
+      `/api/servers/${encodeURIComponent(serverId)}/channels`, { method: 'POST', body: JSON.stringify(input) }
+    )).channel;
+  },
+
   async createServer(input: { name: string; description?: string; visibility?: 'public' | 'private' }) {
     return (await request<{ server: { id: string; name: string; description: string; visibility: string } }>('/api/servers', {
       method: 'POST', body: JSON.stringify(input)
