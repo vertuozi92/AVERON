@@ -24,7 +24,8 @@
     "pg": "^8.13.3",
     "zod": "^3.24.2",
     "socket.io": "^4.8.1",
-    "mediasoup": "^3.34.0"
+    "mediasoup": "^3.34.0",
+    "@simplewebauthn/server": "^13.2.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
