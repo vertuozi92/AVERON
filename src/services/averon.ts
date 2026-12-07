@@ -112,6 +112,10 @@ export const averon = {
     return (await request<{ servers: Array<{ id: string; name: string; description: string; memberCount: number }> }>(`/api/servers/discover?q=${encodeURIComponent(q)}`)).servers;
   },
 
+  async leaveServer(serverId: string) {
+    return await request<{ left: boolean }>(`/api/servers/${encodeURIComponent(serverId)}/leave`, { method: 'DELETE' });
+  },
+
   async joinServer(serverId: string) {
     return await request<{ joined: boolean }>(`/api/servers/${encodeURIComponent(serverId)}/join`, { method: 'POST' });
   },
