@@ -307,6 +307,7 @@ export const store = new Store<Types.StoreType>({
     pendingUpdateVersion: null,
     env: 'prod',
     token: '',
+    averonRefreshToken: '',
   },
 });
 
