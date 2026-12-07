@@ -194,7 +194,6 @@ export class AveronVoiceSession {
       } else {
         element.className = 'averon-remote-video';
       }
-      document.body.appendChild(element);
       await emitAck('averon:voice:consumer:resume', { channelId: this.channelId, consumerId: consumer.id });
       consumer.on('transportclose', () => this.removeMedia(consumer.id));
       consumer.on('trackended', () => this.removeMedia(consumer.id));
