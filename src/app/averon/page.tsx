@@ -284,6 +284,9 @@ export default function AveronHomePage() {
       voiceReconnectTarget.current = { serverId: selectedServer.id, channel };
       setVoiceConnection('connected');
       await voiceSession.current.join(selectedServer.id, channel.id);
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      setAudioInputs(devices.filter((item) => item.kind === 'audioinput').map((item, index) => ({ deviceId: item.deviceId, label: item.label || `Микрофон ${index + 1}` })));
+      setAudioOutputs(devices.filter((item) => item.kind === 'audiooutput').map((item, index) => ({ deviceId: item.deviceId, label: item.label || `Динамик ${index + 1}` })));
       setVoiceChannel(channel);
       setVoiceMuted(false);
     } catch (reason) {
