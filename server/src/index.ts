@@ -1,0 +1,69 @@
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import { config } from './config.js';
+import { checkDatabase, db } from './db.js';
+
+const app = Fastify({
+  logger: true,
+  trustProxy: config.NODE_ENV === 'production',
+  bodyLimit: 1_048_576
+});
+
+await app.register(helmet);
+await app.register(cors, {
+  origin: config.corsOrigins,
+  credentials: false
+});
+await app.register(rateLimit, {
+  max: 100,
+  timeWindow: '1 minute'
+});
+
+app.get('/health', async () => ({
+  service: 'AVERON API',
+  status: 'ok',
+  timestamp: new Date().toISOString()
+}));
+
+app.get('/health/ready', async (_request, reply) => {
+  try {
+    await checkDatabase();
+    return { service: 'AVERON API', status: 'ready', database: 'connected' };
+  } catch (error) {
+    app.log.error(error);
+    return reply.code(503).send({
+      service: 'AVERON API',
+      status: 'not_ready',
+      database: 'unavailable'
+    });
+  }
+});
+
+app.setErrorHandler((error, _request, reply) => {
+  app.log.error(error);
+  const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+  return reply.code(statusCode).send({
+    error: statusCode >= 500 ? 'internal_error' : 'request_error',
+    message: statusCode >= 500 ? 'Внутренняя ошибка сервера' : error.message
+  });
+});
+
+const shutdown = async (signal: string) => {
+  app.log.info({ signal }, 'Shutting down AVERON API');
+  await app.close();
+  await db.end();
+  process.exit(0);
+};
+
+process.once('SIGINT', () => void shutdown('SIGINT'));
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
+
+try {
+  await app.listen({ host: config.HOST, port: config.PORT });
+} catch (error) {
+  app.log.error(error);
+  await db.end();
+  process.exit(1);
+}
