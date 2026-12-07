@@ -1,0 +1,148 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import { averonSession, type AveronSessionUser } from '@/services/averon-session';
+import { averon } from '@/services/averon';
+
+type Friend = { id: string; username: string; status: 'online' | 'away' | 'busy' | 'offline'; bio?: string };
+type Request = { id: string; senderId: string; senderUsername: string; createdAt: string };
+type Message = { id: string; senderId: string; recipientId?: string; content: string; createdAt: string; deleted?: boolean };
+
+export default function FriendsPage() {
+  const [user, setUser] = useState<AveronSessionUser | null>(null);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [requests, setRequests] = useState<Request[]>([]);
+  const [results, setResults] = useState<Friend[]>([]);
+  const [selected, setSelected] = useState<Friend | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [query, setQuery] = useState('');
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  async function refresh() {
+    const data = await Promise.all([averon.friends(), averon.friendRequests()]);
+    setFriends(data[0]);
+    setRequests(data[1]);
+  }
+
+  useEffect(() => {
+    let active = true;
+    averonSession.restore().then(async (restored) => {
+      if (!restored) throw new Error('Сессия завершена. Войдите снова.');
+      const profile = await averonSession.currentUser();
+      await refresh();
+      if (active) setUser(profile);
+    }).catch((e) => active && setError(e instanceof Error ? e.message : 'Ошибка загрузки'))
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const socket = averon.socket();
+    if (!socket) return;
+    const onMessage = (payload: { message: Message }) => {
+      const m = payload.message;
+      if (!selected || (m.senderId !== selected.id && m.recipientId !== selected.id)) return;
+      setMessages((old) => old.some((x) => x.id === m.id) ? old : [...old, m]);
+    };
+    socket.on('averon:dm:new', onMessage);
+    return () => { socket.off('averon:dm:new', onMessage); };
+  }, [selected]);
+
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+
+  async function findUsers(event: React.FormEvent) {
+    event.preventDefault();
+    if (query.trim().length < 2) { setError('Введи минимум два символа.'); return; }
+    try { setResults(await averon.searchUsers(query.trim())); setError(''); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Поиск не удался'); }
+  }
+
+  async function addFriend(id: string) {
+    try { await averon.sendFriendRequest(id); setResults((old) => old.filter((x) => x.id !== id)); setError('Заявка отправлена.'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Не удалось отправить заявку'); }
+  }
+
+  async function answerRequest(id: string, accept: boolean) {
+    try {
+      if (accept) await averon.acceptFriendRequest(id);
+      else await averon.rejectFriendRequest(id);
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось обработать заявку'); }
+  }
+
+  async function openChat(friend: Friend) {
+    setSelected(friend);
+    setMessages([]);
+    try {
+      const page = await averon.directHistory(friend.id);
+      setMessages(page.messages);
+      averon.socket()?.emit('averon:dm:read', { senderId: friend.id });
+      setError('');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось загрузить переписку'); }
+  }
+
+  async function sendMessage(event: React.FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    const socket = averon.socket();
+    if (!text || !selected || !socket?.connected) { if (!socket?.connected) setError('Нет соединения с сервером.'); return; }
+    socket.emit('averon:dm:send', { recipientId: selected.id, content: text }, (result: { ok: boolean; error?: string; message?: Message }) => {
+      if (!result?.ok || !result.message) { setError(result?.error || 'Сообщение не отправлено'); return; }
+      setMessages((old) => old.some((x) => x.id === result.message!.id) ? old : [...old, result.message!]);
+      setDraft('');
+      setError('');
+    });
+  }
+
+  async function removeFriend(id: string) {
+    try {
+      await averon.removeFriend(id);
+      setFriends((old) => old.filter((x) => x.id !== id));
+      if (selected?.id === id) { setSelected(null); setMessages([]); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось удалить друга'); }
+  }
+
+  return (
+    <main className="min-h-screen bg-[#111318] text-[#eef0f6]">
+      <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
+        <a href="/averon" className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#4e70ff] to-[#9b55e8] font-black italic">AV</span><span className="font-bold tracking-[0.18em]">AVERON</span></a>
+        <span className="text-sm text-white/55">{user?.username || 'Друзья'}</span>
+      </header>
+      <div className="mx-auto grid min-h-[calc(100vh-65px)] max-w-7xl grid-cols-1 md:grid-cols-[320px_minmax(0,1fr)]">
+        <aside className="border-r border-white/10 bg-[#171a21] p-5">
+          <h1 className="mb-4 text-xl font-bold">Друзья</h1>
+          {error && <div className="mb-4 rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-xs text-red-200">{error}</div>}
+          {loading ? <p className="text-sm text-white/40">Загрузка…</p> : <>
+            <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">Мои друзья · {friends.length}</div>
+            {friends.map((friend) => <div key={friend.id} className="mb-1 flex items-center gap-2"><button onClick={() => openChat(friend)} className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${selected?.id === friend.id ? 'bg-[#303957]' : 'hover:bg-white/5'}`}><span className={`h-2 w-2 rounded-full ${friend.status === 'online' ? 'bg-emerald-400' : 'bg-white/25'}`} /><span className="truncate">{friend.username}</span></button><button onClick={() => removeFriend(friend.id)} title="Удалить из друзей" className="px-2 text-xs text-white/30 hover:text-red-300">×</button></div>)}
+            {friends.length === 0 && <p className="mb-4 text-xs text-white/35">Пока никого нет.</p>}
+            <form onSubmit={findUsers} className="mt-5 space-y-2 border-t border-white/10 pt-4">
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-white/35">Найти пользователя</div>
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Имя пользователя" maxLength={32} className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-sm outline-none focus:border-[#7186ff]" />
+              <button className="w-full rounded-lg border border-white/10 px-3 py-2 text-sm hover:bg-white/5">Поиск</button>
+            </form>
+            {results.map((item) => <div key={item.id} className="mt-2 flex items-center justify-between rounded-lg bg-[#202431] p-3"><span className="text-sm">{item.username}</span><button onClick={() => addFriend(item.id)} className="rounded-md bg-[#465bd0] px-3 py-1.5 text-xs">Добавить</button></div>)}
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">Входящие заявки · {requests.length}</div>
+              {requests.map((item) => <div key={item.id} className="mb-2 rounded-lg bg-[#202431] p-3"><div className="mb-2 text-sm">{item.senderUsername}</div><div className="flex gap-2"><button onClick={() => answerRequest(item.id, true)} className="flex-1 rounded-md bg-[#465bd0] px-2 py-1.5 text-xs">Принять</button><button onClick={() => answerRequest(item.id, false)} className="flex-1 rounded-md border border-white/10 px-2 py-1.5 text-xs">Отклонить</button></div></div>)}
+              {requests.length === 0 && <p className="text-xs text-white/35">Новых заявок нет.</p>}
+            </div>
+          </>}
+        </aside>
+        <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
+          {selected ? <>
+            <div className="flex items-center justify-between border-b border-white/10 px-6 py-4"><div><div className="font-semibold">{selected.username}</div><div className="mt-1 text-xs text-white/35">{selected.status === 'online' ? 'В сети' : 'Не в сети'}</div></div><button onClick={() => removeFriend(selected.id)} className="rounded-lg border border-red-400/20 px-3 py-2 text-xs text-red-200/70">Удалить из друзей</button></div>
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+              {messages.map((m) => <article key={m.id} className="flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] text-xs font-bold">{m.senderId === user?.id ? 'Я' : 'AV'}</div><div><div className="flex items-baseline gap-2"><span className="text-sm font-semibold">{m.senderId === user?.id ? user?.username : selected.username}</span><time className="text-[10px] text-white/30">{new Date(m.createdAt).toLocaleString()}</time></div><p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/80">{m.deleted ? 'Сообщение удалено' : m.content}</p></div></article>)}
+              {messages.length === 0 && <div className="flex h-full min-h-48 items-center justify-center text-sm text-white/35">Начни личную переписку.</div>}<div ref={bottom} />
+            </div>
+            <form onSubmit={sendMessage} className="border-t border-white/10 p-4"><div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2"><textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(e as unknown as React.FormEvent); } }} rows={1} maxLength={4000} placeholder={'Сообщение для ' + selected.username} className="min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm outline-none" /><button disabled={!draft.trim()} className="rounded-lg bg-[#586ff0] px-4 py-2 text-sm font-semibold disabled:opacity-40">Отправить</button></div></form>
+          </> : <div className="flex flex-1 items-center justify-center text-sm text-white/40">Выбери друга слева или найди пользователя.</div>}
+        </section>
+      </div>
+    </main>
+  );
+}
