@@ -20,7 +20,11 @@ function emitAck<T>(event: string, payload: unknown): Promise<T> {
   const socket = averon.socket();
   if (!socket?.connected) return Promise.reject(new Error('Нет соединения с AVERON'));
   return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      reject(new Error('Сервер не ответил на запрос голосовой связи. Проверьте соединение и попробуйте ещё раз.'));
+    }, 15000);
     socket.emit(event, payload, (result: T & { ok?: boolean; error?: string }) => {
+      window.clearTimeout(timeout);
       if (!result?.ok) reject(new Error(result?.error || 'Ошибка голосового соединения'));
       else resolve(result);
     });
