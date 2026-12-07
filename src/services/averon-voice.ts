@@ -392,6 +392,11 @@ export class AveronVoiceSession {
     for (const entry of this.audioElements.values()) entry.element.muted = deafened;
   }
 
+  async moderatePeer(targetUserId: string, action: 'mute' | 'unmute' | 'kick'): Promise<void> {
+    if (!this.channelId) throw new Error('Вы не подключены к голосовому каналу');
+    await emitAck('averon:voice:moderate', { channelId: this.channelId, targetUserId, action });
+  }
+
   isDeafened(): boolean {
     return this.deafened;
   }
