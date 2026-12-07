@@ -93,7 +93,6 @@ async function leaveVoice(io: Server, socket: Socket, userId: string, channelId?
       room.router.close();
       rooms.delete(id);
     }
-    io.emit('averon:voice:room-count', { channelId: id, count: room.peers.size });
   }
 }
 
@@ -122,7 +121,6 @@ export function attachVoice(io: Server) {
         io.to(`voice:${parsed.data.channelId}`).emit('averon:voice:peer-joined', {
           userId, socketId: socket.id, count: room.peers.size
         });
-        io.emit('averon:voice:room-count', { channelId: parsed.data.channelId, count: room.peers.size });
       } catch {
         ack?.({ ok: false, error: 'voice_join_failed' });
       }
