@@ -45,6 +45,8 @@ export default function AveronHomePage() {
   const [error, setError] = useState('');
   const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voiceInputMode, setVoiceInputMode] = useState<'voice' | 'push-to-talk'>('voice');
+  const [pushToTalkPressed, setPushToTalkPressed] = useState(false);
   const [microphoneLevel, setMicrophoneLevel] = useState(0);
   const [audioTestPlaying, setAudioTestPlaying] = useState(false);
   const [noiseSuppression, setNoiseSuppression] = useState(true);
@@ -271,6 +273,8 @@ export default function AveronHomePage() {
       if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
       voiceSession.current.configureAudioDevices(inputDeviceId, outputDeviceId);
       voiceSession.current.configureAudioProcessing({ noiseSuppression, autoGainControl, vadThreshold });
+      voiceSession.current.setMuted(voiceInputMode === 'push-to-talk');
+      setVoiceMuted(voiceInputMode === 'push-to-talk');
       voiceSession.current.onParticipantsChange = setVoiceParticipants;
       voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
       voiceSession.current.onInputLevelChange = setMicrophoneLevel;
@@ -400,6 +404,7 @@ export default function AveronHomePage() {
     await voiceSession.current?.leave();
     setVoiceChannel(null);
     setVoiceMuted(false);
+    setPushToTalkPressed(false);
     setVoiceParticipants([]);
     setScreenShares([]);
     setScreenSharing(false);
@@ -413,6 +418,49 @@ export default function AveronHomePage() {
     voiceSession.current?.setMuted(next);
     setVoiceMuted(next);
   }
+
+  function changeVoiceInputMode(mode: 'voice' | 'push-to-talk') {
+    setVoiceInputMode(mode);
+    window.localStorage.setItem('averon.audio.inputMode', mode);
+    setPushToTalkPressed(false);
+    const muted = mode === 'push-to-talk';
+    voiceSession.current?.setMuted(muted);
+    setVoiceMuted(muted);
+  }
+
+  function setPushToTalk(active: boolean) {
+    if (voiceInputMode !== 'push-to-talk' || !voiceChannel) return;
+    setPushToTalkPressed(active);
+    voiceSession.current?.setMuted(!active);
+    setVoiceMuted(!active);
+  }
+
+  useEffect(() => {
+    const savedMode = window.localStorage.getItem('averon.audio.inputMode');
+    if (savedMode === 'voice' || savedMode === 'push-to-talk') setVoiceInputMode(savedMode);
+  }, []);
+
+  useEffect(() => {
+    if (!voiceChannel || voiceInputMode !== 'push-to-talk') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.code !== 'Space' || event.repeat || target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target?.tagName || '')) return;
+      event.preventDefault();
+      setPushToTalk(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') setPushToTalk(false);
+    };
+    const onBlur = () => setPushToTalk(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [voiceChannel, voiceInputMode]);
 
   useEffect(() => () => { void voiceSession.current?.leave(); }, []);
 
@@ -509,7 +557,7 @@ export default function AveronHomePage() {
 
         <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
           {voiceChannel && <div className="border-b border-emerald-400/20 bg-[#17241f] px-5 py-3">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><div className={`text-sm font-semibold ${voiceConnection === 'connected' ? 'text-emerald-200' : voiceConnection === 'reconnecting' ? 'text-amber-200' : 'text-red-200'}`}>{voiceConnection === 'connected' ? 'Голосовое подключение активно' : voiceConnection === 'reconnecting' ? 'Восстанавливаем голосовое соединение…' : 'Не удалось восстановить голосовую связь'}</div><div className="text-xs text-white/45">◖ {voiceChannel.name} · микрофон {voiceMuted ? 'выключен' : 'включён'} · участников: {voiceParticipants.length + 1}</div></div><div className="flex gap-2"><button onClick={toggleMute} className="rounded-lg border border-white/15 px-3 py-2 text-xs">{voiceMuted ? 'Включить микрофон' : 'Выключить микрофон'}</button><button onClick={() => { const task = screenSharing ? voiceSession.current?.stopScreenShare() : voiceSession.current?.startScreenShare(); void task?.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось запустить демонстрацию экрана')); }} className="rounded-lg border border-[#7186ff]/40 px-3 py-2 text-xs text-[#b8c3ff]">{screenSharing ? 'Остановить показ' : 'Показать экран'}</button><button onClick={() => void leaveVoice()} className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">Отключиться</button></div></div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><div className={`text-sm font-semibold ${voiceConnection === 'connected' ? 'text-emerald-200' : voiceConnection === 'reconnecting' ? 'text-amber-200' : 'text-red-200'}`}>{voiceConnection === 'connected' ? 'Голосовое подключение активно' : voiceConnection === 'reconnecting' ? 'Восстанавливаем голосовое соединение…' : 'Не удалось восстановить голосовую связь'}</div><div className="text-xs text-white/45">◖ {voiceChannel.name} · микрофон {voiceMuted ? 'выключен' : 'включён'} · участников: {voiceParticipants.length + 1}</div></div><div className="flex gap-2">{voiceInputMode === 'voice' ? <button onClick={toggleMute} className="rounded-lg border border-white/15 px-3 py-2 text-xs">{voiceMuted ? 'Включить микрофон' : 'Выключить микрофон'}</button> : <button onPointerDown={() => setPushToTalk(true)} onPointerUp={() => setPushToTalk(false)} onPointerLeave={() => setPushToTalk(false)} onPointerCancel={() => setPushToTalk(false)} onContextMenu={(event) => event.preventDefault()} className={`rounded-lg border px-3 py-2 text-xs select-none touch-none ${pushToTalkPressed ? 'border-emerald-400/50 bg-emerald-400/15 text-emerald-200' : 'border-white/15 text-white/75'}`}>Зажми, чтобы говорить</button>}<button onClick={() => { const task = screenSharing ? voiceSession.current?.stopScreenShare() : voiceSession.current?.startScreenShare(); void task?.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось запустить демонстрацию экрана')); }} className="rounded-lg border border-[#7186ff]/40 px-3 py-2 text-xs text-[#b8c3ff]">{screenSharing ? 'Остановить показ' : 'Показать экран'}</button><button onClick={() => void leaveVoice()} className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">Отключиться</button></div></div>
             <div className="mt-3 flex flex-wrap gap-3">
               <div className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${localSpeaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${localSpeaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{user?.username ?? 'Вы'} · вы</span></div>
               {voiceParticipants.map((participant) => <div key={participant.userId} className={`flex min-w-40 items-center gap-2 rounded-lg border px-3 py-2 ${participant.speaking ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-black/10'}`}><span className={`h-2 w-2 rounded-full ${participant.speaking ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/25'}`}/><span className="max-w-28 truncate text-xs text-white/80">{participant.username}</span><input aria-label={`Громкость участника ${participant.userId}`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => voiceSession.current?.setPeerVolume(participant.userId, Number(event.target.value))} className="w-16 accent-[#7186ff]"/></div>)}</div>
@@ -525,6 +573,14 @@ export default function AveronHomePage() {
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] text-white/35">Говори в микрофон, чтобы увидеть уровень сигнала</span>
               <button onClick={() => void testAudioOutput()} disabled={audioTestPlaying} className="rounded-lg border border-[#7186ff]/35 px-3 py-2 text-xs text-[#bdc7ff] hover:bg-[#7186ff]/10 disabled:opacity-50">{audioTestPlaying ? 'Воспроизводим тест…' : 'Проверить динамики'}</button>
+            </div>
+            <div className="mt-4 border-t border-white/10 pt-3">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-white/45">Режим микрофона</div>
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => changeVoiceInputMode('voice')} className={`rounded-lg border px-3 py-2 text-xs ${voiceInputMode === 'voice' ? 'border-[#7186ff]/50 bg-[#7186ff]/15 text-[#c5ceff]' : 'border-white/10 text-white/55'}`}>Голосовая активация</button>
+                <button onClick={() => changeVoiceInputMode('push-to-talk')} className={`rounded-lg border px-3 py-2 text-xs ${voiceInputMode === 'push-to-talk' ? 'border-[#7186ff]/50 bg-[#7186ff]/15 text-[#c5ceff]' : 'border-white/10 text-white/55'}`}>Push-to-Talk · Space</button>
+              </div>
+              <p className="mt-2 text-[10px] text-white/35">{voiceInputMode === 'push-to-talk' ? 'Микрофон включается только пока удерживаешь Space или кнопку «Зажми, чтобы говорить».' : 'Микрофон передаёт голос автоматически, когда ты говоришь.'}</p>
             </div>
             <div className="mt-4 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <label className="flex items-center justify-between gap-3 text-xs text-white/70">
