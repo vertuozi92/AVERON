@@ -49,14 +49,16 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const me = request.authUser!.id, other = params.data.userId;
     const exists = await db.query('SELECT 1 FROM users WHERE id=$1', [other]);
     if (!exists.rowCount) return reply.code(404).send({ error: 'user_not_found' });
-    await db.query('BEGIN');
+    const client = await db.connect();
     try {
-      await db.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [me, other]);
-      await db.query('DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)', [me, other]);
-      await db.query(`UPDATE friend_requests SET status='cancelled',updated_at=now()
-                      WHERE status='pending' AND ((sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1))`, [me, other]);
-      await db.query('COMMIT');
-    } catch (error) { await db.query('ROLLBACK'); throw error; }
+      await client.query('BEGIN');
+      await client.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [me, other]);
+      await client.query('DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)', [me, other]);
+      await client.query(`UPDATE friend_requests SET status='cancelled',updated_at=now()
+                          WHERE status='pending' AND ((sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1))`, [me, other]);
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
     return { blocked: true };
   });
 
