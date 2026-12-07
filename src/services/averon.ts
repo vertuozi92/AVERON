@@ -109,6 +109,24 @@ export const averon = {
     return (await request<{ users: User[] }>(`/api/users/search?q=${encodeURIComponent(q)}`)).users;
   },
 
+  async privacySettings() {
+    return await request<{ dmPrivacy: 'everyone' | 'friends' | 'nobody'; blockedUsers: Array<{ id: string; username: string; avatarUrl?: string | null; blockedAt: string }> }>('/api/privacy');
+  },
+
+  async updateDmPrivacy(dmPrivacy: 'everyone' | 'friends' | 'nobody') {
+    return await request<{ dmPrivacy: 'everyone' | 'friends' | 'nobody' }>('/api/privacy', {
+      method: 'PATCH', body: JSON.stringify({ dmPrivacy })
+    });
+  },
+
+  async blockUser(userId: string) {
+    return await request<{ blocked: boolean }>(`/api/users/${encodeURIComponent(userId)}/block`, { method: 'POST' });
+  },
+
+  async unblockUser(userId: string) {
+    return await request<{ unblocked: boolean }>(`/api/users/${encodeURIComponent(userId)}/block`, { method: 'DELETE' });
+  },
+
   async friends() {
     return (await request<{ friends: User[] }>('/api/friends')).friends;
   },
