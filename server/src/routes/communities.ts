@@ -1,0 +1,190 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { jwtVerify } from 'jose';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { db } from '../db.js';
+
+type AuthUser = { id: string; email: string };
+declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
+async function requireAuth(request: FastifyRequest, reply: any) {
+  const header = request.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return reply.code(401).send({ error: 'unauthorized' });
+  try {
+    const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return reply.code(401).send({ error: 'unauthorized' });
+    request.authUser = { id: payload.sub, email: payload.email };
+  } catch { return reply.code(401).send({ error: 'unauthorized' }); }
+}
+const idParams = z.object({ serverId: z.string().uuid() });
+const channelParams = z.object({ serverId: z.string().uuid(), channelId: z.string().uuid() });
+const createServerSchema = z.object({
+  name: z.string().trim().min(2).max(64),
+  description: z.string().trim().max(500).default(''),
+  visibility: z.enum(['public','private']).default('public')
+}).strict();
+const createChannelSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  description: z.string().trim().max(240).default(''),
+  kind: z.enum(['text','voice','category']).default('text'),
+  position: z.number().int().min(0).max(10000).default(0)
+}).strict();
+const messageSchema = z.object({ content: z.string().trim().min(1).max(4000) }).strict();
+
+async function memberRole(serverId: string, userId: string) {
+  const result = await db.query<{ role: string }>(
+    'SELECT role FROM community_members WHERE server_id = $1 AND user_id = $2', [serverId, userId]
+  );
+  return result.rows[0]?.role ?? null;
+}
+async function canManage(serverId: string, userId: string) {
+  return ['owner','admin'].includes((await memberRole(serverId,userId)) ?? '');
+}
+
+export async function registerCommunityRoutes(app: FastifyInstance) {
+  app.post('/servers', { preHandler: requireAuth }, async (request, reply) => {
+    const body = createServerSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid_server', details: body.error.flatten() });
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const created = await client.query(
+        `INSERT INTO community_servers (owner_id,name,description,visibility)
+         VALUES ($1,$2,$3,$4) RETURNING id, owner_id AS "ownerId", name, description, visibility, created_at AS "createdAt"`,
+        [request.authUser!.id,body.data.name,body.data.description,body.data.visibility]
+      );
+      const server = created.rows[0];
+      await client.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'owner')",[server.id,request.authUser!.id]);
+      await client.query(
+        "INSERT INTO community_channels (server_id,name,kind,position) VALUES ($1,'Общий','text',0),($1,'Голосовой','voice',1)",
+        [server.id]
+      );
+      await client.query('COMMIT');
+      return reply.code(201).send({ server });
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+  });
+
+  app.get('/servers', { preHandler: requireAuth }, async (request) => {
+    const result = await db.query(
+      `SELECT s.id, s.owner_id AS "ownerId", s.name, s.description, s.visibility,
+              s.created_at AS "createdAt", m.role, m.joined_at AS "joinedAt"
+       FROM community_members m JOIN community_servers s ON s.id=m.server_id
+       WHERE m.user_id=$1 ORDER BY m.joined_at DESC`, [request.authUser!.id]
+    );
+    return { servers: result.rows };
+  });
+
+  app.get('/servers/discover', { preHandler: requireAuth }, async (request, reply) => {
+    const query = z.object({ q: z.string().trim().max(64).optional() }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid_query' });
+    const result = await db.query(
+      `SELECT s.id, s.name, s.description, s.owner_id AS "ownerId",
+              (SELECT count(*)::int FROM community_members m WHERE m.server_id=s.id) AS "memberCount"
+       FROM community_servers s
+       WHERE s.visibility='public' AND s.name ILIKE $1
+         AND NOT EXISTS (SELECT 1 FROM community_members m WHERE m.server_id=s.id AND m.user_id=$2)
+       ORDER BY s.created_at DESC LIMIT 50`,
+      [query.data.q ? `%${query.data.q}%` : '%',request.authUser!.id]
+    );
+    return { servers: result.rows };
+  });
+
+  app.post('/servers/:serverId/join', { preHandler: requireAuth }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
+    const server=await db.query("SELECT id FROM community_servers WHERE id=$1 AND visibility='public'",[params.data.serverId]);
+    if (!server.rowCount) return reply.code(404).send({ error: 'public_server_not_found' });
+    await db.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'member') ON CONFLICT DO NOTHING",[params.data.serverId,request.authUser!.id]);
+    return { joined: true };
+  });
+
+  app.delete('/servers/:serverId/leave', { preHandler: requireAuth }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
+    const role=await memberRole(params.data.serverId,request.authUser!.id);
+    if (!role) return reply.code(404).send({ error: 'membership_not_found' });
+    if (role==='owner') return reply.code(409).send({ error: 'owner_cannot_leave_transfer_or_delete_server' });
+    await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[params.data.serverId,request.authUser!.id]);
+    return { left: true };
+  });
+
+  app.get('/servers/:serverId/channels', { preHandler: requireAuth }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
+    if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
+    const result=await db.query(
+      `SELECT id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"
+       FROM community_channels WHERE server_id=$1 ORDER BY position,created_at`,[params.data.serverId]
+    );
+    return { channels: result.rows };
+  });
+
+  app.post('/servers/:serverId/channels', { preHandler: requireAuth }, async (request, reply) => {
+    const params=idParams.safeParse(request.params), body=createChannelSchema.safeParse(request.body);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid_channel',details:body.error.flatten() });
+    if (!await canManage(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    const result=await db.query(
+      `INSERT INTO community_channels (server_id,name,description,kind,position)
+       VALUES ($1,$2,$3,$4,$5)
+       RETURNING id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"`,
+      [params.data.serverId,body.data.name,body.data.description,body.data.kind,body.data.position]
+    );
+    return reply.code(201).send({ channel: result.rows[0] });
+  });
+
+  app.patch('/servers/:serverId/channels/:channelId', { preHandler: requireAuth }, async (request, reply) => {
+    const params=channelParams.safeParse(request.params);
+    const body=z.object({name:z.string().trim().min(1).max(64).optional(),description:z.string().trim().max(240).optional(),position:z.number().int().min(0).max(10000).optional()}).strict().refine(v=>Object.keys(v).length>0).safeParse(request.body);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid_channel_update' });
+    if (!await canManage(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    const result=await db.query(
+      `UPDATE community_channels SET name=COALESCE($3,name),description=COALESCE($4,description),
+       position=COALESCE($5,position),updated_at=now() WHERE server_id=$1 AND id=$2
+       RETURNING id,server_id AS "serverId",name,description,kind,position`,
+      [params.data.serverId,params.data.channelId,body.data.name??null,body.data.description??null,body.data.position??null]
+    );
+    if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
+    return { channel: result.rows[0] };
+  });
+
+  app.delete('/servers/:serverId/channels/:channelId', { preHandler: requireAuth }, async (request, reply) => {
+    const params=channelParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
+    if (!await canManage(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'manage_permission_required' });
+    const result=await db.query('DELETE FROM community_channels WHERE server_id=$1 AND id=$2 RETURNING id',[params.data.serverId,params.data.channelId]);
+    if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
+    return { deleted: true };
+  });
+
+  app.get('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
+    const params=channelParams.safeParse(request.params);
+    const query=z.object({limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
+    if (!query.success) return reply.code(400).send({ error: 'invalid_limit' });
+    if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
+    const result=await db.query(
+      `SELECT id,sender_id AS "senderId",content,created_at AS "createdAt"
+       FROM community_messages WHERE server_id=$1 AND channel_id=$2
+       ORDER BY created_at DESC LIMIT $3`,[params.data.serverId,params.data.channelId,query.data.limit]
+    );
+    return { messages: result.rows.reverse() };
+  });
+
+  app.post('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
+    const params=channelParams.safeParse(request.params), body=messageSchema.safeParse(request.body);
+    if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid_message' });
+    if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
+    const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[params.data.channelId,params.data.serverId]);
+    if (!channel.rowCount) return reply.code(404).send({ error: 'text_channel_not_found' });
+    const result=await db.query(
+      `INSERT INTO community_messages (channel_id,server_id,sender_id,content) VALUES ($1,$2,$3,$4)
+       RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
+      [params.data.channelId,params.data.serverId,request.authUser!.id,body.data.content]
+    );
+    return reply.code(201).send({ message: result.rows[0] });
+  });
+}
