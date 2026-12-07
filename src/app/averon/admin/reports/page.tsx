@@ -4,7 +4,7 @@ import React,{useEffect,useState} from 'react';
 import {averonSession} from '@/services/averon-session';
 import {averon} from '@/services/averon';
 
-type Report={id:string;reporterUsername:string;targetUsername:string;directMessageId:string|null;category:string;description:string;status:string;resolutionNote:string;createdAt:string};
+type Report={id:string;reporterUsername:string;targetUsername:string;directMessageId:string|null;reportedMessage:string|null;category:string;description:string;status:string;resolutionNote:string;createdAt:string};
 const categories:Record<string,string>={harassment:'Травля',spam:'Спам',impersonation:'Выдаёт себя за другого',inappropriate_content:'Недопустимый контент',threats:'Угрозы',other:'Другое'};
 const statuses:Record<string,string>={open:'Новая',reviewing:'На проверке',resolved:'Решена',dismissed:'Отклонена'};
 
@@ -45,7 +45,8 @@ export default function PlatformReportsPage(){
     {loading?<p className="mt-4 text-sm text-white/40">Загрузка…</p>:reports.length===0?<p className="mt-4 rounded-lg bg-[#101218] p-4 text-sm text-white/35">Жалоб нет.</p>:<div className="mt-4 space-y-3">{reports.map(report=><article key={report.id} className="rounded-xl border border-white/10 bg-[#101218] p-4">
      <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-sm font-semibold">{report.targetUsername}<span className="font-normal text-white/40"> · жалоба от {report.reporterUsername}</span></div><span className="rounded-full bg-white/10 px-2 py-1 text-[10px]">{statuses[report.status]||report.status}</span></div>
      <div className="mt-2 text-xs text-amber-200/80">{categories[report.category]||report.category}</div>
-     {report.description&&<p className="mt-2 whitespace-pre-wrap text-sm text-white/75">{report.description}</p>}
+     {report.description&&<p className="mt-2 whitespace-pre-wrap text-sm text-white/75">Комментарий: {report.description}</p>}
+     {report.reportedMessage&&<blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-[#7186ff] bg-white/5 px-3 py-2 text-sm text-white/75">{report.reportedMessage}</blockquote>}
      {report.directMessageId&&<p className="mt-2 break-all text-[10px] text-white/30">ID личного сообщения: {report.directMessageId}</p>}
      <div className="mt-2 text-[10px] text-white/30">{new Date(report.createdAt).toLocaleString()}</div>
      {report.resolutionNote&&<p className="mt-2 text-xs text-white/45">Решение: {report.resolutionNote}</p>}
