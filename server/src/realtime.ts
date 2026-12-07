@@ -172,6 +172,41 @@ export function attachRealtime(httpServer: HttpServer) {
       }catch{ack?.({ok:false,error:'internal_error'});}
     });
 
+    socket.on('averon:dm:edit', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ messageId: z.string().uuid(), content: z.string().trim().min(1).max(4000) }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      try {
+        const updated = await db.query(
+          `UPDATE direct_messages SET content=$3, edited_at=now()
+           WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
+           RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,
+                     created_at AS "createdAt",read_at AS "readAt",edited_at AS "editedAt"`,
+          [parsed.data.messageId, user.id, parsed.data.content]
+        );
+        const message = updated.rows[0];
+        if (!message) { ack?.({ ok: false, error: 'message_not_found' }); return; }
+        io.to(`user:${message.senderId}`).to(`user:${message.recipientId}`).emit('averon:dm:updated', { message });
+        ack?.({ ok: true, message });
+      } catch { ack?.({ ok: false, error: 'internal_error' }); }
+    });
+
+    socket.on('averon:dm:delete', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ messageId: z.string().uuid() }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      try {
+        const removed = await db.query(
+          `UPDATE direct_messages SET deleted_at=now(),content=''
+           WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
+           RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",created_at AS "createdAt",deleted_at AS "deletedAt"`,
+          [parsed.data.messageId, user.id]
+        );
+        const message = removed.rows[0];
+        if (!message) { ack?.({ ok: false, error: 'message_not_found' }); return; }
+        io.to(`user:${message.senderId}`).to(`user:${message.recipientId}`).emit('averon:dm:deleted', { message });
+        ack?.({ ok: true, message });
+      } catch { ack?.({ ok: false, error: 'internal_error' }); }
+    });
+
     socket.on('averon:dm:read', async (payload: unknown, ack?: Ack) => {
       const parsed=z.object({senderId:z.string().uuid()}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
