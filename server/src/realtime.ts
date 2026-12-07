@@ -61,6 +61,21 @@ export function attachRealtime(httpServer: HttpServer) {
   io.on('connection', async (socket) => {
     const { user } = socket.data as SocketData;
     const userRoom = `user:${user.id}`;
+    const sessionCheck = setInterval(async () => {
+      try {
+        const active = await db.query(
+          'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+          [user.sessionId, user.id]
+        );
+        if (!active.rowCount) {
+          socket.emit('averon:session:revoked');
+          socket.disconnect(true);
+        }
+      } catch {
+        // A temporary database error must not disconnect every active user.
+      }
+    }, 15_000);
+    sessionCheck.unref?.();
     const count = onlineCounts.get(user.id) ?? 0;
     onlineCounts.set(user.id, count + 1);
     socket.join(userRoom);
@@ -265,6 +280,7 @@ export function attachRealtime(httpServer: HttpServer) {
     });
 
     socket.on('disconnect', async () => {
+      clearInterval(sessionCheck);
       const current = onlineCounts.get(user.id) ?? 1;
       if (current <= 1) {
         onlineCounts.delete(user.id);
