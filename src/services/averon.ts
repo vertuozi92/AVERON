@@ -109,6 +109,17 @@ export const averon = {
     return (await request<{ users: User[] }>(`/api/users/search?q=${encodeURIComponent(q)}`)).users;
   },
 
+  async adminReports(status?: 'open'|'reviewing'|'resolved'|'dismissed') {
+    const query=status ? `?status=${encodeURIComponent(status)}` : '';
+    return (await request<{reports:Array<{id:string;reporterId:string;reporterUsername:string;targetUserId:string;targetUsername:string;directMessageId:string|null;category:string;description:string;status:string;resolutionNote:string;createdAt:string}>}>(`/api/admin/reports${query}`)).reports;
+  },
+
+  async reviewAdminReport(reportId:string,status:'reviewing'|'resolved'|'dismissed',resolutionNote='') {
+    return await request<{report:{id:string;status:string;reviewedAt:string;resolutionNote:string;targetUserId:string}}>(
+      `/api/admin/reports/${encodeURIComponent(reportId)}`,{method:'PATCH',body:JSON.stringify({status,resolutionNote})}
+    );
+  },
+
   async submitReport(input: { targetUserId: string; category: 'harassment'|'spam'|'impersonation'|'inappropriate_content'|'threats'|'other'; description?: string; directMessageId?: string; serverId?: string; channelId?: string; communityMessageId?: string }) {
     return await request<{ report: { id: string; status: string; createdAt: string } }>('/api/reports', {
       method: 'POST', body: JSON.stringify(input)
