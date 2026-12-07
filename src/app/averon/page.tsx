@@ -237,6 +237,8 @@ export default function AveronHomePage() {
     setVoiceMuted(next);
   }
 
+  useEffect(() => () => { void voiceSession.current?.leave(); }, []);
+
   async function logout() {
     try { await averonSession.signOut(); }
     finally { window.location.replace('/auth'); }
