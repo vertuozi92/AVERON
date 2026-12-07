@@ -1,5 +1,5 @@
 import type { Server as HttpServer } from 'node:http';
-import { Server, type Socket } from 'socket.io';
+import { Server } from 'socket.io';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from './config.js';
@@ -23,8 +23,12 @@ export function attachRealtime(httpServer: HttpServer) {
   });
 
   const onlineCounts = new Map<string, number>();
-  const broadcastPresence = (userId: string, online: boolean) => {
-    io.emit('averon:presence', { userId, status: online ? 'online' : 'offline', timestamp: new Date().toISOString() });
+  const broadcastPresence = async (userId: string, online: boolean) => {
+    const friends = await db.query<{ friend_id: string }>(
+      'SELECT friend_id FROM friendships WHERE user_id = $1', [userId]
+    );
+    const event = { userId, status: online ? 'online' : 'offline', timestamp: new Date().toISOString() };
+    for (const friend of friends.rows) io.to(`user:${friend.friend_id}`).emit('averon:presence', event);
   };
 
   io.use(async (socket, next) => {
