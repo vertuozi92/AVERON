@@ -6,6 +6,8 @@ import Logger from '@/utils/logger';
 export type EnvType = {
   MAIN_SERVICE_URL: string;
   MAIN_SERVICE_WS_URL: string;
+  AVERON_API_URL: string;
+  AVERON_WS_URL: string;
   DOCS_BASE_URL: string;
   WEBSITE_PUBLIC_URL: string;
   SHOW_PUBLIC_URL: string;
@@ -22,6 +24,8 @@ async function loadEnv(enviroment: 'dev' | 'prod' = 'prod') {
     ...process.env,
     MAIN_SERVICE_URL: process.env.MAIN_SERVICE_URL || '',
     MAIN_SERVICE_WS_URL: process.env.MAIN_SERVICE_WS_URL || '',
+    AVERON_API_URL: process.env.AVERON_API_URL || '',
+    AVERON_WS_URL: process.env.AVERON_WS_URL || '',
     DOCS_BASE_URL: process.env.DOCS_BASE_URL || '',
     WEBSITE_PUBLIC_URL: process.env.WEBSITE_PUBLIC_URL || '',
     SHOW_PUBLIC_URL: process.env.SHOW_PUBLIC_URL || '',
@@ -89,6 +93,8 @@ export default class Env {
       return {
         MAIN_SERVICE_URL: '',
         MAIN_SERVICE_WS_URL: '',
+        AVERON_API_URL: '',
+        AVERON_WS_URL: '',
         DOCS_BASE_URL: '',
         WEBSITE_PUBLIC_URL: '',
         SHOW_PUBLIC_URL: '',
