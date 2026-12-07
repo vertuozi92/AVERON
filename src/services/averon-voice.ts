@@ -2,7 +2,7 @@ import { Device, type types as MediasoupTypes } from 'mediasoup-client';
 import { averon } from '@/services/averon';
 
 type VoicePeer = { producerId: string; userId: string; username?: string; kind: 'audio' | 'video' };
-export type VoiceParticipant = { userId: string; username: string; speaking: boolean };
+export type VoiceParticipant = { userId: string; username: string; speaking: boolean; muted?: boolean };
 export type VoiceScreenShare = { userId: string; username: string; stream: MediaStream };
 export type VoiceAudioDevice = { deviceId: string; label: string };
 type VoiceAck = { ok: boolean; error?: string; routerRtpCapabilities?: MediasoupTypes.RtpCapabilities; peers?: VoicePeer[] };
@@ -158,6 +158,13 @@ export class AveronVoiceSession {
     this.participants.set(peer.userId, { ...participant, speaking: peer.speaking });
     this.publishParticipants();
   };
+  private onParticipantMuted = (peer: { userId: string; muted: boolean }) => {
+    if (!peer?.userId || typeof peer.muted !== 'boolean') return;
+    const participant = this.participants.get(peer.userId);
+    if (!participant) return;
+    this.participants.set(peer.userId, { ...participant, muted: peer.muted, speaking: peer.muted ? false : participant.speaking });
+    this.publishParticipants();
+  };
   private onPeerLeft = (peer: { userId: string }) => {
     if (!peer?.userId) return;
     this.participants.delete(peer.userId);
@@ -192,6 +199,7 @@ export class AveronVoiceSession {
     socket.on('averon:voice:peer-joined', this.onPeerJoined);
     socket.on('averon:voice:peer-left', this.onPeerLeft);
     socket.on('averon:voice:speaking', this.onPeerSpeaking);
+    socket.on('averon:voice:participant-muted', this.onParticipantMuted);
     socket.on('averon:voice:producer-closed', this.onProducerClosed);
     socket.on('averon:voice:moderated-mute', this.onModeratedMute);
     socket.on('averon:voice:kicked', this.onKicked);
@@ -412,6 +420,7 @@ export class AveronVoiceSession {
       socket.off('averon:voice:peer-joined', this.onPeerJoined);
       socket.off('averon:voice:peer-left', this.onPeerLeft);
       socket.off('averon:voice:speaking', this.onPeerSpeaking);
+      socket.off('averon:voice:participant-muted', this.onParticipantMuted);
       socket.off('averon:voice:producer-closed', this.onProducerClosed);
       socket.off('averon:voice:moderated-mute', this.onModeratedMute);
       socket.off('averon:voice:kicked', this.onKicked);
