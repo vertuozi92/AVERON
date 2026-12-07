@@ -111,7 +111,7 @@ export const averon = {
 
   async adminReports(status?: 'open'|'reviewing'|'resolved'|'dismissed') {
     const query=status ? `?status=${encodeURIComponent(status)}` : '';
-    return (await request<{reports:Array<{id:string;reporterId:string;reporterUsername:string;targetUserId:string;targetUsername:string;directMessageId:string|null;category:string;description:string;status:string;resolutionNote:string;createdAt:string}>}>(`/api/admin/reports${query}`)).reports;
+    return (await request<{reports:Array<{id:string;reporterId:string;reporterUsername:string;targetUserId:string;targetUsername:string;directMessageId:string|null;category:string;description:string;reportedMessage:string|null;status:string;resolutionNote:string;createdAt:string}>}>(`/api/admin/reports${query}`)).reports;
   },
 
   async reviewAdminReport(reportId:string,status:'reviewing'|'resolved'|'dismissed',resolutionNote='') {
