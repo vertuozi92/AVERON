@@ -129,20 +129,26 @@ export async function registerSocialRoutes(app: FastifyInstance) {
   app.get('/messages/:userId', { preHandler: requireAuth }, async (request, reply) => {
     const params = userIdSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
-    const limitQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).safeParse(request.query);
-    if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_limit' });
+    const limitQuery = z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      before: z.string().datetime().optional()
+    }).safeParse(request.query);
+    if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_pagination' });
     const me = request.authUser!.id, other = params.data.userId;
     const friend = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [me, other]);
     if (!friend.rowCount) return reply.code(403).send({ error: 'friendship_required' });
     const result = await db.query(
       `SELECT id, sender_id AS "senderId", recipient_id AS "recipientId",
-              content, created_at AS "createdAt", read_at AS "readAt"
+              CASE WHEN deleted_at IS NULL THEN content ELSE '' END AS content,
+              created_at AS "createdAt", read_at AS "readAt",
+              edited_at AS "editedAt", (deleted_at IS NOT NULL) AS "deleted"
        FROM direct_messages
-       WHERE (sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1)
+       WHERE ((sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1))
+         AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
        ORDER BY created_at DESC LIMIT $3`,
-      [me, other, limitQuery.data.limit]
+      [me, other, limitQuery.data.limit, limitQuery.data.before ?? null]
     );
-    return { messages: result.rows.reverse() };
+    return { messages: result.rows.reverse(), hasMore: result.rowCount === limitQuery.data.limit };
   });
 
   app.post('/messages/:userId', { preHandler: requireAuth }, async (request, reply) => {
@@ -161,4 +167,34 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     );
     return reply.code(201).send({ message: result.rows[0] });
   });
+ 
+  app.patch('/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
+    const params=z.object({messageId:z.string().uuid()}).safeParse(request.params);
+    const body=z.object({content:z.string().trim().min(1).max(4000)}).strict().safeParse(request.body);
+    if(!params.success || !body.success) return reply.code(400).send({error:'invalid_message_update'});
+    const result=await db.query(
+      `UPDATE direct_messages SET content=$3,edited_at=now()
+       WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
+       RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,
+                 created_at AS "createdAt",read_at AS "readAt",edited_at AS "editedAt"`,
+      [params.data.messageId,request.authUser!.id,body.data.content]
+    );
+    if(!result.rowCount) return reply.code(404).send({error:'message_not_found'});
+    const message=result.rows[0];
+    return {message};
+  });
+
+  app.delete('/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
+    const params=z.object({messageId:z.string().uuid()}).safeParse(request.params);
+    if(!params.success) return reply.code(400).send({error:'invalid_message_id'});
+    const result=await db.query(
+      `UPDATE direct_messages SET deleted_at=now(),content=''
+       WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
+       RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",created_at AS "createdAt",deleted_at AS "deletedAt"`,
+      [params.data.messageId,request.authUser!.id]
+    );
+    if(!result.rowCount) return reply.code(404).send({error:'message_not_found'});
+    return {message:result.rows[0]};
+  });
+
 }
