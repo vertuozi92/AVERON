@@ -52,7 +52,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const p=z.object({serverId:z.string().uuid(),role:z.enum(['admin','moderator','member'])}).safeParse(request.params);
   const permissionSchema=z.object({
    manage_server:z.boolean(),manage_channels:z.boolean(),manage_roles:z.boolean(),
-   create_invite:z.boolean(),kick_members:z.boolean(),ban_members:z.boolean(),moderate_voice:z.boolean()
+   create_invite:z.boolean(),kick_members:z.boolean(),ban_members:z.boolean(),moderate_voice:z.boolean(),manage_reports:z.boolean()
   }).strict();
   const b=permissionSchema.strict().safeParse(request.body);
   if(!p.success)return reply.code(400).send({error:'invalid_role'});
