@@ -24,6 +24,12 @@ async function roleOf(serverId:string,userId:string):Promise<string|null>{
  return r.rows[0]?.role??null;
 }
 const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
+async function writeAudit(serverId:string|null,actorId:string,targetUserId:string|null,action:string,details:Record<string,unknown>={}){
+ await db.query(
+  'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+  [serverId,actorId,targetUserId,action,JSON.stringify(details)]
+ );
+}
 const roleRank:Record<string,number>={owner:4,admin:3,moderator:2,member:1};
 function cannotModerate(actorRole:string|null,targetRole:string|null){return !targetRole||targetRole==='owner'||(actorRole!=='owner'&&(roleRank[targetRole]??99)>=(roleRank[actorRole??'']??0));}
 
@@ -65,6 +71,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
     SET permissions=EXCLUDED.permissions,updated_at=now()`,
    [p.data.serverId,p.data.role,JSON.stringify(b.data)]
   );
+  await writeAudit(p.data.serverId,request.authUser!.id,null,'role_permissions_changed',{role:p.data.role,permissions:b.data});
   return {role:p.data.role,permissions:b.data};
  });
 
@@ -82,6 +89,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const r=await db.query(
    'UPDATE community_members SET role=$3 WHERE server_id=$1 AND user_id=$2 RETURNING user_id AS "userId",role',
    [p.data.serverId,p.data.userId,b.data.role]);
+  await writeAudit(p.data.serverId,request.authUser!.id,p.data.userId,'member_role_changed',{role:b.data.role,previousRole:target});
   return {member:r.rows[0]};
  });
 
@@ -103,6 +111,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
    await client.query("UPDATE community_members SET role='owner' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,b.data.userId]);
    await client.query('UPDATE community_servers SET owner_id=$2,updated_at=now() WHERE id=$1',[p.data.serverId,b.data.userId]);
    await client.query('COMMIT');
+   await writeAudit(p.data.serverId,request.authUser!.id,b.data.userId,'ownership_transferred',{previousOwnerId:request.authUser!.id});
    return {transferred:true,ownerId:b.data.userId};
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
@@ -119,6 +128,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
    `INSERT INTO community_invites(server_id,token_hash,created_by,max_uses,expires_at)
     VALUES($1,$2,$3,$4,$5) RETURNING id,expires_at AS "expiresAt",max_uses AS "maxUses",created_at AS "createdAt"`,
    [p.data.serverId,tokenHash,request.authUser!.id,b.data.maxUses,expires]);
+  await writeAudit(p.data.serverId,request.authUser!.id,null,'invite_created',{inviteId:r.rows[0].id,expiresAt:expires,maxUses:b.data.maxUses});
   return reply.code(201).send({invite:{...r.rows[0],token}});
  });
 
@@ -153,6 +163,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   if(!targetRole)return reply.code(404).send({error:'member_not_found'});
   if(p.data.userId===actor||cannotModerate(actorRole,targetRole))return reply.code(403).send({error:'insufficient_role'});
   await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+  await writeAudit(p.data.serverId,actor,p.data.userId,'member_kicked',{});
   return {kicked:true};
  });
 
@@ -171,6 +182,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
     reason=EXCLUDED.reason,banned_by=EXCLUDED.banned_by,expires_at=EXCLUDED.expires_at,created_at=now()`,
    [p.data.serverId,p.data.userId,b.data.reason,actor,expires]);
   await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+  await writeAudit(p.data.serverId,actor,p.data.userId,'member_banned',{reason:b.data.reason,expiresAt:expires});
   return {banned:true,expiresAt:expires};
  });
 
@@ -179,6 +191,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   if(!await hasPermission(p.data.serverId,request.authUser!.id,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
   const r=await db.query('DELETE FROM community_bans WHERE server_id=$1 AND user_id=$2 RETURNING user_id',[p.data.serverId,p.data.userId]);
   if(!r.rowCount)return reply.code(404).send({error:'ban_not_found'});
+  await writeAudit(p.data.serverId,request.authUser!.id,p.data.userId,'member_unbanned',{});
   return {unbanned:true};
  });
 
