@@ -7,6 +7,7 @@ import { checkDatabase, db } from './db.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerEmailRoutes } from './routes/email.js';
 import { registerAccountControlRoutes } from './routes/account-control.js';
+import { registerTrustedDeviceRoutes } from './routes/trusted-devices.js';
 import { registerProfileRoutes } from './routes/profile.js';
 import { registerSocialRoutes } from './routes/social.js';
 import { registerCommunityRoutes } from './routes/communities.js';
@@ -36,6 +37,7 @@ await app.register(rateLimit, {
 await app.register(registerAuthRoutes, { prefix: '/auth' });
 await app.register(registerEmailRoutes, { prefix: '/auth' });
 await app.register(registerAccountControlRoutes, { prefix: '/auth' });
+await app.register(registerTrustedDeviceRoutes, { prefix: '/auth' });
 await app.register(registerProfileRoutes, { prefix: '/api' });
 await app.register(registerSocialRoutes, { prefix: '/api' });
 await app.register(registerCommunityRoutes, { prefix: '/api' });
