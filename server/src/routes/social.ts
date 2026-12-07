@@ -78,6 +78,12 @@ export async function registerSocialRoutes(app: FastifyInstance) {
        RETURNING id, sender_id AS "senderId", receiver_id AS "receiverId", created_at AS "createdAt"`,
       [request.authUser!.id, targetId]
     );
+    const actor = await db.query('SELECT username FROM users WHERE id = $1', [request.authUser!.id]);
+    await db.query(
+      `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
+       VALUES($1,$2,'friend_request','Новая заявка в друзья',$3,$4)`,
+      [targetId,request.authUser!.id,actor.rows[0]?.username || 'Пользователь',result.rows[0].id]
+    );
     return reply.code(201).send({ request: result.rows[0] });
   });
 
