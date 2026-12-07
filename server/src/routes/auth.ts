@@ -217,35 +217,59 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/2fa/verify-login', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ challengeToken: z.string().min(20).max(2048), code: z.string().min(6).max(32) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
+    let user: { id:string; username:string; email:string } | undefined;
+    const client = await db.connect();
     try {
       const { payload } = await jwtVerify(body.data.challengeToken, config.jwtSecret, { algorithms: ['HS256'] });
-      if (payload.purpose !== 'averon-2fa-login' || typeof payload.sub !== 'string') return reply.code(401).send({ error: 'invalid_challenge' });
-      const result = await db.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[] }>(
-        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes FROM users WHERE id=$1 AND two_factor_enabled=true',
+      if (payload.purpose !== 'averon-2fa-login' || typeof payload.sub !== 'string') {
+        client.release();
+        return reply.code(401).send({ error: 'invalid_challenge' });
+      }
+      await client.query('BEGIN');
+      const challenge = await client.query(
+        'SELECT token_hash FROM two_factor_login_challenges WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+        [sha256(body.data.challengeToken), payload.sub]
+      );
+      if (!challenge.rowCount) {
+        await client.query('ROLLBACK');
+        client.release();
+        return reply.code(401).send({ error: 'invalid_challenge' });
+      }
+      const result = await client.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[] }>(
+        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
         [payload.sub]
       );
-      const user = result.rows[0];
-      if (!user || !user.two_factor_secret) return reply.code(401).send({ error: 'invalid_challenge' });
+      const account = result.rows[0];
+      if (!account || !account.two_factor_secret) {
+        await client.query('ROLLBACK');
+        client.release();
+        return reply.code(401).send({ error: 'invalid_challenge' });
+      }
       let valid = false;
-      try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
+      try { valid = verifyTotp(decryptSecret(account.two_factor_secret), body.data.code); } catch { valid = false; }
       if (!valid) {
         const recoveryHash = sha256(body.data.code.replace(/-/g, '').toUpperCase());
-        const consumed = await db.query(
+        const consumed = await client.query(
           'UPDATE users SET two_factor_recovery_hashes=array_remove(two_factor_recovery_hashes,$2) WHERE id=$1 AND $2=ANY(two_factor_recovery_hashes) RETURNING id',
-          [user.id, recoveryHash]
+          [account.id, recoveryHash]
         );
-        if (!consumed.rowCount) return reply.code(401).send({ error: 'invalid_two_factor_code' });
+        if (!consumed.rowCount) {
+          await client.query('ROLLBACK');
+          client.release();
+          return reply.code(401).send({ error: 'invalid_two_factor_code' });
+        }
       }
-      const challenge = await db.query(
-        'UPDATE two_factor_login_challenges SET consumed_at=now() WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() RETURNING token_hash',
-        [sha256(body.data.challengeToken), user.id]
-      );
-      if (!challenge.rowCount) return reply.code(401).send({ error: 'challenge_already_used' });
-      await db.query('UPDATE users SET last_seen_at=now() WHERE id=$1', [user.id]);
-      return await issueLoginSession(user, request);
+      await client.query('UPDATE two_factor_login_challenges SET consumed_at=now() WHERE token_hash=$1', [sha256(body.data.challengeToken)]);
+      await client.query('UPDATE users SET last_seen_at=now() WHERE id=$1', [account.id]);
+      await client.query('COMMIT');
+      user = { id: account.id, username: account.username, email: account.email };
     } catch {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
       return reply.code(401).send({ error: 'invalid_challenge' });
     }
+    client.release();
+    return await issueLoginSession(user!, request);
   });
 
   app.get('/2fa/status', { preHandler: requireAuth }, async (request) => {
