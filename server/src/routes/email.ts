@@ -85,6 +85,21 @@ function actionUrl(path: string, token: string) {
 }
 
 export async function registerEmailRoutes(app: FastifyInstance) {
+  app.get('/security/events', { preHandler: requireAuth }, async (request) => {
+    const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }).safeParse(request.query);
+    const limit = query.success ? query.data.limit : 30;
+    const result = await db.query(
+      `SELECT id,event_type AS "eventType",ip_address AS "ipAddress",
+              user_agent AS "userAgent",details,created_at AS "createdAt"
+       FROM account_security_events
+       WHERE user_id=$1
+       ORDER BY created_at DESC
+       LIMIT $2`,
+      [request.authUser!.id, limit]
+    );
+    return { events: result.rows };
+  });
+
   app.get('/email/status', { preHandler: requireAuth }, async (request, reply) => {
     const result = await db.query<{ email: string; email_verified_at: Date | null }>(
       'SELECT email,email_verified_at FROM users WHERE id=$1', [request.authUser!.id]
