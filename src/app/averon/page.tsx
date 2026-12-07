@@ -289,7 +289,7 @@ export default function AveronHomePage() {
           if (!target) return;
           setVoiceConnection('reconnecting');
           void voiceSession.current?.join(target.serverId, target.channel.id)
-            .then(() => setVoiceConnection('connected'))
+            .then(() => { voiceSession.current?.setMuted(voiceInputMode === 'push-to-talk'); setVoiceMuted(voiceInputMode === 'push-to-talk'); setVoiceConnection('connected'); })
             .catch(() => setVoiceConnection('failed'));
         };
         socket.on('disconnect', onDisconnect);
@@ -299,6 +299,8 @@ export default function AveronHomePage() {
       voiceReconnectTarget.current = { serverId: selectedServer.id, channel };
       setVoiceConnection('connected');
       await voiceSession.current.join(selectedServer.id, channel.id);
+      voiceSession.current.setMuted(voiceInputMode === 'push-to-talk');
+      setVoiceMuted(voiceInputMode === 'push-to-talk');
       const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
       setAudioInputs(devices.filter((item) => item.kind === 'audioinput').map((item, index) => ({ deviceId: item.deviceId, label: item.label || `Микрофон ${index + 1}` })));
       setAudioOutputs(devices.filter((item) => item.kind === 'audiooutput').map((item, index) => ({ deviceId: item.deviceId, label: item.label || `Динамик ${index + 1}` })));
