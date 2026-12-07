@@ -88,6 +88,21 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
     }
   };
 
+  const handlePasskeySignIn = async () => {
+    setIsLoading(true);
+    try {
+      const result = await averonSession.signInWithPasskey();
+      if ('requiresTwoFactor' in result && result.requiresTwoFactor) {
+        setTwoFactorChallenge(result.challengeToken);
+        setTwoFactorCode('');
+        return;
+      }
+      window.location.href = '/averon';
+    } catch (error) {
+      openErrorDialog(error instanceof Error ? error : new Error('Passkey sign-in failed'), () => {});
+    } finally { setIsLoading(false); }
+  };
+
   const handleChangeServerBtnClick = () => {
     onChangeServerBtnClick();
   };
@@ -224,6 +239,7 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
                 </div>
               </div>
               </>}
+              {!twoFactorChallenge && <button type="button" onClick={handlePasskeySignIn} className="w-[200px] h-[38px] mt-[2px] text-text-color-secondary cursor-pointer border border-border rounded-[4px] hover:bg-hover">Войти с Passkey</button>}
               <button
                 type="button"
                 className="w-[200px] h-[42px] mt-[10px] text-white cursor-pointer bg-[#1680ce] rounded-[4px] hover:bg-[#419ddd] active:bg-[#1680ce] disabled:cursor-not-allowed disabled:bg-[#1680ce] disabled:opacity-60"
