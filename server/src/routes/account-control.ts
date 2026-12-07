@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createHash, createDecipheriv, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
@@ -46,6 +46,48 @@ async function authenticate(request:FastifyRequest,reply:any) {
   } catch { return reply.code(401).send({error:'unauthorized'}); }
 }
 export async function registerAccountControlRoutes(app:FastifyInstance) {
+  app.post('/security-hold/activate',{preHandler:authenticate,config:{rateLimit:{max:2,timeWindow:'1 hour'}}},async(request,reply)=>{
+    const parsed=z.object({password:z.string().min(1).max(128),code:z.string().max(32).optional(),reason:z.enum(['suspicious_login','device_lost','account_compromised']).default('suspicious_login')}).safeParse(request.body);
+    if(!parsed.success) return reply.code(400).send({error:'invalid_input'});
+    const userId=request.accountControlUser!.id;
+    const found=await db.query<{email:string;email_verified_at:Date|null;password_hash:string;two_factor_enabled:boolean;two_factor_secret:string|null}>(
+      'SELECT email,email_verified_at,password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1',[userId]
+    );
+    const user=found.rows[0];
+    if(!user||!(await argon2.verify(user.password_hash,parsed.data.password))) return reply.code(401).send({error:'invalid_credentials'});
+    if(!user.email_verified_at) return reply.code(409).send({error:'verified_email_required'});
+    if(user.two_factor_enabled) {
+      let valid=false;
+      try { valid=!!parsed.data.code&&!!user.two_factor_secret&&verifyTotp(decryptSecret(user.two_factor_secret),parsed.data.code); } catch { valid=false; }
+      if(!valid) return reply.code(401).send({error:'invalid_two_factor_code'});
+    }
+    const client=await db.connect();
+    let revokedCount=0;
+    try {
+      await client.query('BEGIN');
+      const locked=await client.query('SELECT security_hold_at FROM users WHERE id=$1 FOR UPDATE',[userId]);
+      if(!locked.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'user_not_found'});}
+      if(locked.rows[0].security_hold_at){await client.query('ROLLBACK');return reply.code(409).send({error:'security_hold_already_active'});}
+      await client.query('UPDATE users SET security_hold_at=now(),security_hold_reason=$2,updated_at=now() WHERE id=$1',[userId,parsed.data.reason]);
+      const revoked=await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[userId]);
+      revokedCount=revoked.rowCount??0;
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
+      await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'security_hold_activated',$2,$3,$4::jsonb)",[userId,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({reason:parsed.data.reason,revokedCount})]);
+      await client.query('COMMIT');
+    } catch(error) {await client.query('ROLLBACK');throw error;}
+    finally {client.release();}
+    if(config.RESEND_API_KEY) {
+      try {
+        const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+config.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({
+          from:config.EMAIL_FROM,to:[user.email],subject:'Защита аккаунта AVERON включена',
+          html:'<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Аккаунт временно защищён</h2><p>Включён режим повышенной защиты. Все активные сеансы завершены, новые входы и обновление токенов заблокированы.</p><p>Чтобы восстановить доступ, запросите сброс пароля с подтверждённого адреса электронной почты. Если включена 2FA, понадобится код приложения или одноразовый резервный код.</p><p>Если действие выполнили не вы, немедленно защитите почтовый ящик.</p></div>'
+        })});
+        if(!response.ok) throw new Error('Email provider returned HTTP '+response.status);
+      } catch(error) {app.log.warn({err:error},'Security hold notification failed');}
+    }
+    return {activated:true,revoked:revokedCount,currentSessionRevoked:true};
+  });
+
   app.post('/sessions/revoke-all',{preHandler:authenticate,config:{rateLimit:{max:3,timeWindow:'15 minutes'}}},async(request,reply)=>{
     const parsed=z.object({password:z.string().min(1).max(128),code:z.string().max(32).optional()}).safeParse(request.body);
     if(!parsed.success) return reply.code(400).send({error:'invalid_input'});
