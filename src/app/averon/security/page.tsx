@@ -49,13 +49,18 @@ export default function SecurityPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordCode, setPasswordCode] = useState('');
+  const [email, setEmail] = useState<{ email: string; verified: boolean } | null>(null);
+  const [newEmail, setNewEmail] = useState('');
+  const [emailPassword, setEmailPassword] = useState('');
+  const [emailCode, setEmailCode] = useState('');
 
   async function load() {
     setError('');
     try {
-      const [result, twoFactor] = await Promise.all([averon.sessions(), averon.twoFactorStatus()]);
+      const [result, twoFactor, emailResult] = await Promise.all([averon.sessions(), averon.twoFactorStatus(), averon.emailStatus()]);
       setSessions(result);
       setTwoFactorEnabled(twoFactor.enabled);
+      setEmail({ email: emailResult.email, verified: emailResult.verified });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось загрузить сеансы');
     } finally {
@@ -102,6 +107,27 @@ export default function SecurityPage() {
       setRecoveryCodes([]); setMessage('Двухфакторная защита отключена.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось отключить 2FA'); }
     finally { setBusy(''); }
+  }
+
+  async function sendVerification() {
+    setBusy('email-verify'); setError(''); setMessage('');
+    try {
+      const result = await averon.sendVerificationEmail();
+      setMessage(result.alreadyVerified ? 'Этот адрес уже подтверждён.' : 'Письмо для подтверждения отправлено. Проверь почту и папку «Спам».');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось отправить письмо');
+    } finally { setBusy(''); }
+  }
+
+  async function changeEmail() {
+    setBusy('email-change'); setError(''); setMessage('');
+    try {
+      await averon.requestEmailChange(newEmail.trim(), emailPassword, emailCode || undefined);
+      setMessage('Ссылка подтверждения отправлена на новый адрес. Почта изменится только после перехода по ссылке. После подтверждения потребуется войти заново.');
+      setNewEmail(''); setEmailPassword(''); setEmailCode('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось запросить смену почты');
+    } finally { setBusy(''); }
   }
 
   async function changePassword() {
@@ -168,6 +194,25 @@ export default function SecurityPage() {
         <p className="mb-6 mt-2 text-sm text-white/45">Устройства и активные сеансы, в которых открыт твой аккаунт.</p>
         {error && <div className="mb-4 rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
         {message && <div className="mb-4 rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">{message}</div>}
+        <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
+          <h2 className="font-semibold">Электронная почта</h2>
+          <p className="mt-1 text-xs text-white/40">Адрес аккаунта и подтверждение владения почтовым ящиком.</p>
+          {email && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <span className="break-all">{email.email}</span>
+            <span className={email.verified ? 'rounded-full bg-emerald-500/15 px-2 py-1 text-xs text-emerald-200' : 'rounded-full bg-amber-500/15 px-2 py-1 text-xs text-amber-200'}>{email.verified ? 'Подтверждена' : 'Не подтверждена'}</span>
+          </div>}
+          {email && !email.verified && <button onClick={sendVerification} disabled={busy !== ''} className="mt-3 rounded-lg border border-[#7186ff]/40 px-3 py-2 text-sm text-[#c5ceff] disabled:opacity-40">{busy === 'email-verify' ? 'Отправляем…' : 'Отправить письмо подтверждения'}</button>}
+          <div className="mt-4 border-t border-white/10 pt-4">
+            <div className="text-sm font-medium">Изменить адрес</div>
+            <p className="mt-1 text-xs text-white/40">Старый адрес останется активным, пока ты не подтвердишь новый. Все сеансы будут завершены после подтверждения.</p>
+            <div className="mt-3 space-y-3">
+              <input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} type="email" autoComplete="email" placeholder="Новый адрес электронной почты" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+              <input value={emailPassword} onChange={(e) => setEmailPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="Текущий пароль для подтверждения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+              {twoFactorEnabled && <input value={emailCode} onChange={(e) => setEmailCode(e.target.value)} inputMode="numeric" placeholder="Код 2FA" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />}
+              <button onClick={changeEmail} disabled={busy !== '' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim()) || !emailPassword || (twoFactorEnabled && !/^\d{6}$/.test(emailCode))} className="rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === 'email-change' ? 'Отправляем…' : 'Запросить смену почты'}</button>
+            </div>
+          </div>
+        </section>
         <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
           <h2 className="font-semibold">Смена пароля</h2>
           <p className="mt-1 text-xs text-white/40">После смены пароля AVERON завершит все активные сеансы на всех устройствах.</p>
