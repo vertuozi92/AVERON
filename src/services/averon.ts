@@ -239,6 +239,25 @@ export const averon = {
   },
 
 
+  async notifications(limit = 30) {
+    return await request<{ notifications: Array<{
+      id: string; kind: 'direct_message' | 'friend_request' | 'friend_accepted';
+      title: string; body: string; resourceId?: string | null; createdAt: string;
+      readAt?: string | null; actorId?: string | null; actorUsername?: string | null;
+      actorAvatarUrl?: string | null;
+    }>; unreadCount: number }>(`/api/notifications?limit=${limit}`);
+  },
+
+  async markNotificationRead(notificationId: string) {
+    return await request<{ notification: { id: string; readAt: string } }>(
+      `/api/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'PATCH' }
+    );
+  },
+
+  async markAllNotificationsRead() {
+    return await request<{ markedRead: number }>('/api/notifications/read-all', { method: 'PATCH' });
+  },
+
   async restoreSession(refreshToken: string) {
     const session = await this.refresh(refreshToken);
     this.setAccessToken(session.accessToken);
