@@ -78,7 +78,8 @@ export class AveronVoiceSession {
     this.pendingProducers = [];
     socket.on('averon:voice:new-producer', this.onNewProducer);
     socket.on('averon:voice:peer-joined', this.onPeerJoined);
-    socket.on('averon:voice:peer-left', this.onPeerLeft);\n    socket.on('averon:voice:speaking', this.onPeerSpeaking);
+    socket.on('averon:voice:peer-left', this.onPeerLeft);
+    socket.on('averon:voice:speaking', this.onPeerSpeaking);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true, noiseSuppression: true, autoGainControl: true
@@ -112,7 +113,8 @@ export class AveronVoiceSession {
       });
       const audioTrack = this.stream.getAudioTracks()[0];
       if (!audioTrack) throw new Error('Микрофон не найден');
-      this.startSpeakingDetection();\n      await this.sendTransport.produce({ track: audioTrack });
+      this.startSpeakingDetection();
+      await this.sendTransport.produce({ track: audioTrack });
       for (const peer of [...(joined.peers ?? []), ...this.pendingProducers]) await this.consume(peer);
       this.pendingProducers = [];
     } catch (error) {
@@ -220,7 +222,15 @@ export class AveronVoiceSession {
       socket.off('averon:voice:peer-left', this.onPeerLeft);
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
-    if (this.speakingFrame !== null) window.cancelAnimationFrame(this.speakingFrame);\n    this.speakingFrame = null;\n    this.audioContext?.close().catch(() => undefined);\n    this.audioContext = null;\n    this.analyser = null;\n    this.localSpeaking = false;\n    this.quietSince = 0;\n    this.onLocalSpeakingChange?.(false);\n    this.sendTransport?.close();
+    if (this.speakingFrame !== null) window.cancelAnimationFrame(this.speakingFrame);
+    this.speakingFrame = null;
+    this.audioContext?.close().catch(() => undefined);
+    this.audioContext = null;
+    this.analyser = null;
+    this.localSpeaking = false;
+    this.quietSince = 0;
+    this.onLocalSpeakingChange?.(false);
+    this.sendTransport?.close();
     this.recvTransport?.close();
     this.sendTransport = null;
     this.recvTransport = null;
