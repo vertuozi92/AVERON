@@ -43,7 +43,7 @@ const AuthPageComponent: React.FC = React.memo(() => {
   useEffect(() => {
     let active = true;
     averonSession.restore().then((user) => {
-      if (active && user) window.location.replace('/');
+      if (active && user) window.location.replace('/averon');
     }).catch((error) => {
       console.error('AVERON session restore failed:', error);
     });
