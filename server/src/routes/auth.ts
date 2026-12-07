@@ -159,6 +159,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         'INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \'5 minutes\')',
         [sha256(challengeToken), user.id]
       );
+      await db.query('DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval \'1 day\' OR consumed_at < now() - interval \'1 day\'');
       return { requiresTwoFactor: true, challengeToken };
     }
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
