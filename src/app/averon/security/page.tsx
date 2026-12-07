@@ -319,7 +319,7 @@ export default function SecurityPage() {
       </header>
       <section className="mx-auto max-w-3xl p-5 md:p-10">
         <h1 className="text-2xl font-bold">Безопасность аккаунта</h1>
-        <Link href="/averon/security/notifications" className="mt-3 inline-flex rounded-lg border border-[#7186ff]/40 px-3 py-2 text-sm text-[#c5ceff] hover:bg-[#7186ff]/10">Центр уведомлений безопасности →</Link>
+        <a href="/averon/security/notifications" className="mt-3 inline-flex rounded-lg border border-[#7186ff]/40 px-3 py-2 text-sm text-[#c5ceff] hover:bg-[#7186ff]/10">Центр уведомлений безопасности →</a>
         <p className="mb-6 mt-2 text-sm text-white/45">Устройства и активные сеансы, в которых открыт твой аккаунт.</p>
         {error && <div className="mb-4 rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
         {message && <div className="mb-4 rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">{message}</div>}
