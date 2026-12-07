@@ -74,11 +74,6 @@ function verifyTotp(secret: string, code: string) {
 function makeRecoveryCodes() {
   return Array.from({ length: 10 }, () => randomBytes(5).toString('hex').toUpperCase().match(/.{1,5}/g)!.join('-'));
 }
-function consumeRecoveryCode(stored: string[], code: string) {
-  const hash = sha256(code.replace(/-/g, '').toUpperCase());
-  const index = stored.indexOf(hash);
-  return index < 0 ? null : stored.filter((_, i) => i !== index);
-}
 async function issueLoginSession(user: { id: string; email: string; username: string }, request: FastifyRequest) {
   const session = await createRefreshSession(user.id, request);
   const accessToken = await issueAccessToken(user, session.sessionId);
