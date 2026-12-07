@@ -1,0 +1,152 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { createHash, randomBytes } from 'node:crypto';
+import { jwtVerify } from 'jose';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { db } from '../db.js';
+
+type AuthUser = { id: string; email: string };
+declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
+async function requireAuth(request: FastifyRequest, reply: any) {
+  const header=request.headers.authorization, token=header?.startsWith('Bearer ')?header.slice(7):'';
+  if(!token) return reply.code(401).send({error:'unauthorized'});
+  try {
+    const {payload}=await jwtVerify(token,config.jwtSecret,{algorithms:['HS256']});
+    if(typeof payload.sub!=='string'||typeof payload.email!=='string') return reply.code(401).send({error:'unauthorized'});
+    request.authUser={id:payload.sub,email:payload.email};
+  } catch { return reply.code(401).send({error:'unauthorized'}); }
+}
+const paramsSchema=z.object({serverId:z.string().uuid()});
+const memberParams=z.object({serverId:z.string().uuid(),userId:z.string().uuid()});
+async function roleOf(serverId:string,userId:string):Promise<string|null>{
+ const r=await db.query<{role:string}>('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]);
+ return r.rows[0]?.role??null;
+}
+async function hasManageRole(serverId:string,userId:string){
+ return ['owner','admin'].includes((await roleOf(serverId,userId))??'');
+}
+async function hasModerationRole(serverId:string,userId:string){
+ return ['owner','admin','moderator'].includes((await roleOf(serverId,userId))??'');
+}
+const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
+
+export async function registerGovernanceRoutes(app:FastifyInstance){
+ app.get('/servers/:serverId/members',{preHandler:requireAuth},async(request,reply)=>{
+  const p=paramsSchema.safeParse(request.params); if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
+  if(!await roleOf(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'membership_required'});
+  const r=await db.query(
+   `SELECT m.user_id AS "userId",u.username,u.avatar_url AS "avatarUrl",m.role,m.joined_at AS "joinedAt"
+    FROM community_members m JOIN users u ON u.id=m.user_id
+    WHERE m.server_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,u.username_normalized`,
+   [p.data.serverId]);
+  return {members:r.rows};
+ });
+
+ app.patch('/servers/:serverId/members/:userId/role',{preHandler:requireAuth},async(request,reply)=>{
+  const p=memberParams.safeParse(request.params);
+  const b=z.object({role:z.enum(['admin','moderator','member'])}).strict().safeParse(request.body);
+  if(!p.success)return reply.code(400).send({error:'invalid_member'});
+  if(!b.success)return reply.code(400).send({error:'invalid_role'});
+  const actor=await roleOf(p.data.serverId,request.authUser!.id);
+  if(!['owner','admin'].includes(actor??''))return reply.code(403).send({error:'manage_permission_required'});
+  const target=await roleOf(p.data.serverId,p.data.userId);
+  if(!target)return reply.code(404).send({error:'member_not_found'});
+  if(target==='owner')return reply.code(409).send({error:'cannot_change_owner_role'});
+  if(actor==='admin'&&(target==='admin'||b.data.role==='admin'))return reply.code(403).send({error:'only_owner_can_manage_admins'});
+  const r=await db.query(
+   'UPDATE community_members SET role=$3 WHERE server_id=$1 AND user_id=$2 RETURNING user_id AS "userId",role',
+   [p.data.serverId,p.data.userId,b.data.role]);
+  return {member:r.rows[0]};
+ });
+
+ app.post('/servers/:serverId/invites',{preHandler:requireAuth},async(request,reply)=>{
+  const p=paramsSchema.safeParse(request.params);
+  const b=z.object({expiresInHours:z.number().int().min(1).max(24*30).nullable().default(24*7),maxUses:z.number().int().min(1).max(10000).nullable().default(null)}).strict().safeParse(request.body??{});
+  if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
+  if(!b.success)return reply.code(400).send({error:'invalid_invite_options'});
+  if(!await hasManageRole(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'manage_permission_required'});
+  const token=randomBytes(32).toString('base64url'), tokenHash=hashToken(token);
+  const expires=b.data.expiresInHours===null?null:new Date(Date.now()+b.data.expiresInHours*3600000);
+  const r=await db.query(
+   `INSERT INTO community_invites(server_id,token_hash,created_by,max_uses,expires_at)
+    VALUES($1,$2,$3,$4,$5) RETURNING id,expires_at AS "expiresAt",max_uses AS "maxUses",created_at AS "createdAt"`,
+   [p.data.serverId,tokenHash,request.authUser!.id,b.data.maxUses,expires]);
+  return reply.code(201).send({invite:{...r.rows[0],token}});
+ });
+
+ app.post('/invites/:token/accept',{preHandler:requireAuth},async(request,reply)=>{
+  const p=z.object({token:z.string().min(32).max(128)}).safeParse(request.params);
+  if(!p.success)return reply.code(400).send({error:'invalid_invite'});
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const found=await client.query(
+    `SELECT id,server_id,max_uses,uses,expires_at,revoked_at FROM community_invites
+     WHERE token_hash=$1 FOR UPDATE`,[hashToken(p.data.token)]);
+   const invite=found.rows[0];
+   if(!invite||invite.revoked_at|| (invite.expires_at&&new Date(invite.expires_at).getTime()<=Date.now()) || (invite.max_uses!==null&&invite.uses>=invite.max_uses)){
+    await client.query('ROLLBACK');return reply.code(404).send({error:'invite_invalid_or_expired'});
+   }
+   const banned=await client.query(
+    'SELECT 1 FROM community_bans WHERE server_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>now())',
+    [invite.server_id,request.authUser!.id]);
+   if(banned.rowCount){await client.query('ROLLBACK');return reply.code(403).send({error:'banned_from_server'});}
+   await client.query("INSERT INTO community_members(server_id,user_id,role) VALUES($1,$2,'member') ON CONFLICT DO NOTHING",[invite.server_id,request.authUser!.id]);
+   await client.query('UPDATE community_invites SET uses=uses+1 WHERE id=$1',[invite.id]);
+   await client.query('COMMIT');
+   return {joined:true,serverId:invite.server_id};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ });
+
+ app.post('/servers/:serverId/members/:userId/kick',{preHandler:requireAuth},async(request,reply)=>{
+  const p=memberParams.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_member'});
+  const actor=request.authUser!.id, actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
+  if(!['owner','admin','moderator'].includes(actorRole??''))return reply.code(403).send({error:'moderation_permission_required'});
+  if(!targetRole)return reply.code(404).send({error:'member_not_found'});
+  if(p.data.userId===actor||targetRole==='owner')return reply.code(409).send({error:'cannot_kick_this_member'});
+  if(actorRole==='moderator'&&['admin','moderator'].includes(targetRole))return reply.code(403).send({error:'insufficient_role'});
+  if(actorRole==='admin'&&targetRole==='admin')return reply.code(403).send({error:'only_owner_can_moderate_admins'});
+  await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+  return {kicked:true};
+ });
+
+ app.post('/servers/:serverId/members/:userId/ban',{preHandler:requireAuth},async(request,reply)=>{
+  const p=memberParams.safeParse(request.params);
+  const b=z.object({reason:z.string().trim().max(500).default(''),durationHours:z.number().int().min(1).max(24*365).nullable().default(null)}).strict().safeParse(request.body??{});
+  if(!p.success)return reply.code(400).send({error:'invalid_member'});
+  if(!b.success)return reply.code(400).send({error:'invalid_ban'});
+  const actor=request.authUser!.id,actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
+  if(!['owner','admin','moderator'].includes(actorRole??''))return reply.code(403).send({error:'moderation_permission_required'});
+  if(p.data.userId===actor||targetRole==='owner')return reply.code(409).send({error:'cannot_ban_this_member'});
+  if(actorRole==='moderator'&&['admin','moderator'].includes(targetRole??''))return reply.code(403).send({error:'insufficient_role'});
+  if(actorRole==='admin'&&targetRole==='admin')return reply.code(403).send({error:'only_owner_can_moderate_admins'});
+  const expires=b.data.durationHours===null?null:new Date(Date.now()+b.data.durationHours*3600000);
+  await db.query(
+   `INSERT INTO community_bans(server_id,user_id,reason,banned_by,expires_at)
+    VALUES($1,$2,$3,$4,$5) ON CONFLICT(server_id,user_id) DO UPDATE SET
+    reason=EXCLUDED.reason,banned_by=EXCLUDED.banned_by,expires_at=EXCLUDED.expires_at,created_at=now()`,
+   [p.data.serverId,p.data.userId,b.data.reason,actor,expires]);
+  await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+  return {banned:true,expiresAt:expires};
+ });
+
+ app.delete('/servers/:serverId/bans/:userId',{preHandler:requireAuth},async(request,reply)=>{
+  const p=memberParams.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_member'});
+  if(!await hasManageRole(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'manage_permission_required'});
+  const r=await db.query('DELETE FROM community_bans WHERE server_id=$1 AND user_id=$2 RETURNING user_id',[p.data.serverId,p.data.userId]);
+  if(!r.rowCount)return reply.code(404).send({error:'ban_not_found'});
+  return {unbanned:true};
+ });
+
+ app.get('/servers/:serverId/bans',{preHandler:requireAuth},async(request,reply)=>{
+  const p=paramsSchema.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
+  if(!await hasManageRole(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'manage_permission_required'});
+  const r=await db.query(
+   `SELECT b.user_id AS "userId",u.username,b.reason,b.banned_by AS "bannedBy",
+    b.expires_at AS "expiresAt",b.created_at AS "createdAt"
+    FROM community_bans b JOIN users u ON u.id=b.user_id
+    WHERE b.server_id=$1 AND (b.expires_at IS NULL OR b.expires_at>now()) ORDER BY b.created_at DESC`,
+   [p.data.serverId]);
+  return {bans:r.rows};
+ });
+}
