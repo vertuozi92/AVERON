@@ -58,6 +58,7 @@ export class AveronVoiceSession {
   private quietSince = 0;
   onParticipantsChange?: (participants: VoiceParticipant[]) => void;
   onLocalSpeakingChange?: (speaking: boolean) => void;
+  onInputLevelChange?: (level: number) => void;
   onScreenSharesChange?: (shares: VoiceScreenShare[]) => void;
   configureAudioDevices(inputDeviceId: string, outputDeviceId: string): void {
     this.inputDeviceId = inputDeviceId;
@@ -212,6 +213,7 @@ export class AveronVoiceSession {
           sum += normalized * normalized;
         }
         const rms = Math.sqrt(sum / samples.length);
+        this.onInputLevelChange?.(Math.min(1, rms * 4));
         const now = performance.now();
         if (rms > 0.035) this.quietSince = 0;
         else if (this.localSpeaking && this.quietSince === 0) this.quietSince = now;
@@ -350,6 +352,7 @@ export class AveronVoiceSession {
     this.localSpeaking = false;
     this.quietSince = 0;
     this.onLocalSpeakingChange?.(false);
+    this.onInputLevelChange?.(0);
     await this.stopScreenShare();
     this.remoteScreens.clear();
     this.videoConsumerUsers.clear();
