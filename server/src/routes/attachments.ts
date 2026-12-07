@@ -69,6 +69,38 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     }
   });
 
+  app.post('/servers/:serverId/channels/:channelId/attachments', { preHandler: requireAuth, bodyLimit: 10 * 1024 * 1024 }, async (request,reply) => {
+    const params = z.object({serverId:z.string().uuid(),channelId:z.string().uuid()}).safeParse(request.params);
+    const bytes = request.body;
+    const type = String(request.headers['x-file-type'] || '').toLowerCase();
+    const extension = allowed.get(type);
+    let rawName = 'file';
+    try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); } catch { return reply.code(400).send({error:'invalid_filename'}); }
+    if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
+      return reply.code(400).send({error:'invalid_attachment',message:'Разрешены изображения, PDF и TXT размером до 10 МБ.'});
+    }
+    const membership = await db.query(
+      `SELECT 1 FROM community_members m JOIN community_channels c ON c.server_id=m.server_id
+       WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'`,
+      [params.data.serverId,request.authUser!.id,params.data.channelId]);
+    if (!membership.rowCount) return reply.code(403).send({error:'membership_or_channel_required'});
+    const storageKey = randomUUID() + extension;
+    const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
+    await mkdir(directory,{recursive:true});
+    await writeFile(join(directory,storageKey),bytes,{flag:'wx'});
+    try {
+      const result = await db.query(
+        `INSERT INTO community_message_attachments(server_id,channel_id,uploader_id,storage_key,original_name,mime_type,size_bytes)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
+        [params.data.serverId,params.data.channelId,request.authUser!.id,storageKey,originalName,type,bytes.length]);
+      return reply.code(201).send({attachment:result.rows[0]});
+    } catch (error) {
+      await unlink(join(directory,storageKey)).catch(()=>undefined);
+      throw error;
+    }
+  });
+
   app.get('/attachments/:attachmentId', { preHandler: requireAuth }, async (request,reply) => {
     const params = z.object({attachmentId:z.string().uuid()}).safeParse(request.params);
     if (!params.success) return reply.code(404).send({error:'not_found'});
@@ -76,7 +108,13 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
       `SELECT a.storage_key AS "storageKey",a.original_name AS "originalName",a.mime_type AS "mimeType"
        FROM direct_message_attachments a JOIN direct_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
        WHERE a.id=$1 AND (a.uploader_id=$2 OR a.recipient_id=$2)
-         AND EXISTS (SELECT 1 FROM friendships f WHERE f.user_id=$2 AND f.friend_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END)`,
+         AND EXISTS (SELECT 1 FROM friendships f WHERE f.user_id=$2 AND f.friend_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END)
+       UNION ALL
+       SELECT a.storage_key,a.original_name,a.mime_type
+       FROM community_message_attachments a JOIN community_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
+       JOIN community_members cm ON cm.server_id=a.server_id AND cm.user_id=$2
+       WHERE a.id=$1
+       LIMIT 1`,
       [params.data.attachmentId,request.authUser!.id]);
     if (!result.rows[0]) return reply.code(404).send({error:'not_found'});
     const filePath = join(directory,result.rows[0].storageKey);
