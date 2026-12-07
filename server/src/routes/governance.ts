@@ -69,7 +69,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
    await client.query('BEGIN');
    const server=await client.query('SELECT owner_id FROM community_servers WHERE id=$1 FOR UPDATE',[p.data.serverId]);
    if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
-   if(server.rows[0].owner_id!==request.authUser!.id){await client.query('ROLLBACK');return reply.code(403).send({error:'owner_only');}
+   if(server.rows[0].owner_id!==request.authUser!.id){await client.query('ROLLBACK');return reply.code(403).send({error:'owner_only'});
    if(b.data.userId===request.authUser!.id){await client.query('ROLLBACK');return reply.code(409).send({error:'already_owner'});}
    const target=await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR UPDATE',[p.data.serverId,b.data.userId]);
    if(!target.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'target_must_be_member'});}
