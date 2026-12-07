@@ -61,7 +61,7 @@ export default function AveronHomePage() {
     } finally {
       setChannelLoading(false);
     }
-  }, [openChannel]);
+  }, []);
 
   const openChannel = useCallback(async (server: Server, channel: Channel) => {
     const socket = averon.socket();
