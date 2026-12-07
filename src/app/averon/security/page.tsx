@@ -39,12 +39,19 @@ export default function SecurityPage() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [totpSecret, setTotpSecret] = useState('');
+  const [totpUri, setTotpUri] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [disablePassword, setDisablePassword] = useState('');
 
   async function load() {
     setError('');
     try {
-      const result = await averon.sessions();
+      const [result, twoFactor] = await Promise.all([averon.sessions(), averon.twoFactorStatus()]);
       setSessions(result);
+      setTwoFactorEnabled(twoFactor.enabled);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось загрузить сеансы');
     } finally {
@@ -60,6 +67,38 @@ export default function SecurityPage() {
     }).catch((reason) => active && setError(reason instanceof Error ? reason.message : 'Не удалось восстановить сессию'));
     return () => { active = false; };
   }, []);
+
+  async function beginTwoFactorSetup() {
+    setError(''); setMessage(''); setRecoveryCodes([]);
+    try {
+      const result = await averon.setupTwoFactor();
+      setTotpSecret(result.secret);
+      setTotpUri(result.otpauthUri);
+      setTotpCode('');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось начать настройку 2FA'); }
+  }
+
+  async function confirmTwoFactor() {
+    setBusy('2fa-enable'); setError(''); setMessage('');
+    try {
+      const result = await averon.enableTwoFactor(totpCode.trim());
+      setTwoFactorEnabled(true);
+      setRecoveryCodes(result.recoveryCodes);
+      setTotpSecret(''); setTotpUri(''); setTotpCode('');
+      setMessage('Двухфакторная защита включена. Сохрани резервные коды сейчас.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось включить 2FA'); }
+    finally { setBusy(''); }
+  }
+
+  async function disableTwoFactor() {
+    setBusy('2fa-disable'); setError(''); setMessage('');
+    try {
+      await averon.disableTwoFactor(disablePassword, totpCode.trim());
+      setTwoFactorEnabled(false); setDisablePassword(''); setTotpCode('');
+      setRecoveryCodes([]); setMessage('Двухфакторная защита отключена.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось отключить 2FA'); }
+    finally { setBusy(''); }
+  }
 
   async function revoke(id: string) {
     setBusy(id);
@@ -107,6 +146,31 @@ export default function SecurityPage() {
         <p className="mb-6 mt-2 text-sm text-white/45">Устройства и активные сеансы, в которых открыт твой аккаунт.</p>
         {error && <div className="mb-4 rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
         {message && <div className="mb-4 rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">{message}</div>}
+        <section className="mb-5 rounded-xl border border-white/10 bg-[#171a21] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><div className="font-semibold">Двухфакторная аутентификация (TOTP)</div><div className="mt-1 text-xs text-white/40">Код из приложения-аутентификатора при каждом новом входе.</div></div>
+            <span className={twoFactorEnabled ? 'rounded-full bg-emerald-500/15 px-2 py-1 text-xs text-emerald-200' : 'rounded-full bg-white/10 px-2 py-1 text-xs text-white/50'}>{twoFactorEnabled ? 'Включена' : 'Выключена'}</span>
+          </div>
+          {!twoFactorEnabled && !totpSecret && <button onClick={beginTwoFactorSetup} className="mt-4 rounded-lg border border-[#7186ff]/40 px-3 py-2 text-sm text-[#c5ceff] hover:bg-[#7186ff]/10">Настроить 2FA</button>}
+          {!twoFactorEnabled && totpSecret && <div className="mt-4 space-y-3">
+            <p className="text-sm text-white/65">Добавь AVERON в Google Authenticator, Aegis или другое приложение. Можно отсканировать URI через QR-генератор или ввести ключ вручную:</p>
+            <div className="break-all rounded-lg bg-black/25 p-3 font-mono text-sm select-all">{totpSecret}</div>
+            <div className="break-all text-xs text-white/35">{totpUri}</div>
+            <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} inputMode="numeric" placeholder="6-значный код из приложения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            <button onClick={confirmTwoFactor} disabled={busy !== '' || !/^\\d{6}$/.test(totpCode)} className="rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-4 py-2 text-sm font-semibold disabled:opacity-40">{busy === '2fa-enable' ? 'Проверяем…' : 'Подтвердить и включить'}</button>
+          </div>}
+          {twoFactorEnabled && <div className="mt-4 space-y-3">
+            <input value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} type="password" placeholder="Текущий пароль" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="Код из приложения" className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-3 text-sm outline-none focus:border-[#7186ff]" />
+            <button onClick={disableTwoFactor} disabled={busy !== '' || !disablePassword || !totpCode.trim()} className="rounded-lg border border-red-400/30 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-40">{busy === '2fa-disable' ? 'Отключаем…' : 'Отключить 2FA'}</button>
+          </div>}
+          {recoveryCodes.length > 0 && <div className="mt-4 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3">
+            <div className="font-semibold text-amber-100">Резервные коды. Сохрани их сейчас!</div>
+            <p className="my-2 text-xs text-amber-100/70">Каждый код одноразовый. Повторно показать этот список нельзя.</p>
+            <div className="grid grid-cols-2 gap-2 font-mono text-sm text-amber-50">{recoveryCodes.map((code) => <div key={code}>{code}</div>)}</div>
+            <button onClick={() => navigator.clipboard.writeText(recoveryCodes.join('\n'))} className="mt-3 rounded-lg border border-amber-200/30 px-3 py-2 text-xs text-amber-100">Копировать коды</button>
+          </div>}
+        </section>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#171a21] p-4">
           <div><div className="font-semibold">Активные сеансы</div><div className="mt-1 text-xs text-white/40">Текущий сеанс останется открытым.</div></div>
           <button onClick={revokeOthers} disabled={loading || busy !== '' || sessions.filter((s) => !s.current).length === 0} className="rounded-lg border border-red-400/30 px-3 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-40">{busy === 'others' ? 'Завершаем…' : 'Завершить остальные'}</button>
