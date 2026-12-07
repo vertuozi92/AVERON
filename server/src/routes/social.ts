@@ -132,12 +132,41 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     return { removed: true };
   });
 
+  app.get('/conversations', { preHandler: requireAuth }, async (request) => {
+    const me = request.authUser!.id;
+    const result = await db.query(
+      `SELECT u.id AS "userId", u.username, u.avatar_url AS "avatarUrl", u.status,
+              latest.content AS "lastMessage", latest.created_at AS "lastMessageAt",
+              latest.sender_id AS "lastMessageSenderId",
+              COALESCE(unread.count, 0)::int AS "unreadCount"
+       FROM friendships f JOIN users u ON u.id = f.friend_id
+       LEFT JOIN LATERAL (
+         SELECT CASE WHEN dm.deleted_at IS NULL THEN dm.content ELSE '' END AS content,
+                dm.created_at, dm.sender_id
+         FROM direct_messages dm
+         WHERE (dm.sender_id = $1 AND dm.recipient_id = u.id)
+            OR (dm.sender_id = u.id AND dm.recipient_id = $1)
+         ORDER BY dm.created_at DESC LIMIT 1
+       ) latest ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*) AS count FROM direct_messages dm
+         WHERE dm.sender_id = u.id AND dm.recipient_id = $1
+           AND dm.read_at IS NULL AND dm.deleted_at IS NULL
+       ) unread ON true
+       WHERE f.user_id = $1
+       ORDER BY latest.created_at DESC NULLS LAST, u.username_normalized`,
+      [me]
+    );
+    return { conversations: result.rows };
+  });
+
   app.get('/messages/:userId', { preHandler: requireAuth }, async (request, reply) => {
     const params = userIdSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
     const limitQuery = z.object({
       limit: z.coerce.number().int().min(1).max(100).default(50),
-      before: z.string().datetime().optional()
+      before: z.string().datetime().optional(),
+      q: z.string().trim().min(1).max(200).optional()
     }).safeParse(request.query);
     if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_pagination' });
     const me = request.authUser!.id, other = params.data.userId;
@@ -151,8 +180,9 @@ export async function registerSocialRoutes(app: FastifyInstance) {
        FROM direct_messages
        WHERE ((sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1))
          AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
+         AND ($5::text IS NULL OR content ILIKE '%' || $5 || '%')
        ORDER BY created_at DESC LIMIT $3`,
-      [me, other, limitQuery.data.limit, limitQuery.data.before ?? null]
+      [me, other, limitQuery.data.limit, limitQuery.data.before ?? null, limitQuery.data.q ?? null]
     );
     return { messages: result.rows.reverse(), hasMore: result.rowCount === limitQuery.data.limit };
   });
