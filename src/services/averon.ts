@@ -476,6 +476,12 @@ export const averon = {
   },
 
 
+  async checkExternalLink(url: string) {
+    return await request<{ allowed: boolean; warning: boolean; normalizedUrl: string | null; hostname: string | null; reasons: string[] }>(
+      '/api/link-safety/check', { method: 'POST', body: JSON.stringify({ url }) }
+    );
+  },
+
   async securityNotifications(limit = 50) {
     return await request<{ events: Array<{
       id: string; eventType: string; ipAddress: string | null; userAgent: string | null;
