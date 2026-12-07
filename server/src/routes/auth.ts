@@ -357,7 +357,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: 'invalid_challenge' });
     }
     client.release();
-    return await issueLoginSession(user!, request);
+    const session = await issueLoginSession(user!, request);
+    await db.query(
+      'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
+      [user!.id, 'login_success', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
+    );
+    return session;
   });
 
   app.get('/2fa/status', { preHandler: requireAuth }, async (request) => {
