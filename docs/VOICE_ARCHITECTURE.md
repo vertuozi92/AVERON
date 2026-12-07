@@ -13,6 +13,7 @@ The voice channel signaling and SFU foundation uses mediasoup v3. The AVERON Soc
 - Microphone mute by disabling the local audio track.
 - Worker shutdown during graceful server termination.
 - Screen capture publishing through the existing video producer path.
+- Optional system/display audio publishing when the browser and selected capture source expose an audio track.
 - Remote screen-share consumption and in-channel video previews.
 - Stop sharing from the AVERON control or the browser's native share-stop control.
 
@@ -49,4 +50,4 @@ The API and Socket.IO endpoint should be served over HTTPS/WSS in production. Br
 
 This first implementation keeps workers, routers, peers, transports, and producers in process memory. Run a single AVERON media-server instance for now. Multiple instances require a voice-room coordinator and routing layer so that participants in one room are assigned to the same worker/host, plus a distributed presence/room registry. Production deployment also needs TURN servers for restrictive NAT/firewall networks, monitoring, capacity limits, abuse protection, and load testing.
 
-The client currently publishes microphone audio and optional screen video. Screen capture uses the browser's native sharing picker; system audio capture is not included. Camera publishing is not implemented. Screen previews are delivered through the same mediasoup video producer/consumer path. This code is a development foundation, not a claim that public production voice hosting is already deployed.
+The client publishes microphone audio, optional screen video, and optional system/display audio when `getDisplayMedia` provides an audio track. Availability depends on browser, operating system, and the selected share source. On Windows, browser/tab or full-display capture may offer audio, while some window-sharing choices do not. The native picker controls which source is shared; AVERON cannot force audio capture when the browser does not provide a track. Camera publishing is not implemented. Screen previews are delivered through the same mediasoup video producer/consumer path. This code is a development foundation, not a claim that public production voice hosting is already deployed.
