@@ -28,7 +28,8 @@ export default function AveronHomePage() {
   const [error, setError] = useState('');
   const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
-  const [voiceParticipants, setVoiceParticipants] = useState<VoiceParticipant[]>([]);\n  const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [voiceParticipants, setVoiceParticipants] = useState<VoiceParticipant[]>([]);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
   const voiceSession = useRef<AveronVoiceSession | null>(null);
   const socketReady = useRef(false);
   const activeChannel = useRef<{ serverId: string; channelId: string } | null>(null);
@@ -217,7 +218,8 @@ export default function AveronHomePage() {
     try {
       setError('');
       if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
-      voiceSession.current.onParticipantsChange = setVoiceParticipants;\n      voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
+      voiceSession.current.onParticipantsChange = setVoiceParticipants;
+      voiceSession.current.onLocalSpeakingChange = setLocalSpeaking;
       await voiceSession.current.join(selectedServer.id, channel.id);
       setVoiceChannel(channel);
       setVoiceMuted(false);
@@ -231,7 +233,8 @@ export default function AveronHomePage() {
     await voiceSession.current?.leave();
     setVoiceChannel(null);
     setVoiceMuted(false);
-    setVoiceParticipants([]);\n    setLocalSpeaking(false);
+    setVoiceParticipants([]);
+    setLocalSpeaking(false);
   }
 
   function toggleMute() {
