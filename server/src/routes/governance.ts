@@ -4,6 +4,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { getRolePermissions, hasPermission, permissionKeys, type PermissionKey } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -22,9 +23,7 @@ async function roleOf(serverId:string,userId:string):Promise<string|null>{
  const r=await db.query<{role:string}>('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]);
  return r.rows[0]?.role??null;
 }
-async function hasManageRole(serverId:string,userId:string){
- return ['owner','admin'].includes((await roleOf(serverId,userId))??'');
-}
+async function hasManageRole(serverId:string,userId:string){ return hasPermission(serverId,userId,'manage_server'); }
 async function hasModerationRole(serverId:string,userId:string){
  return ['owner','admin','moderator'].includes((await roleOf(serverId,userId))??'');
 }
@@ -42,13 +41,45 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   return {members:r.rows};
  });
 
+ app.get('/servers/:serverId/role-permissions',{preHandler:requireAuth},async(request,reply)=>{
+  const p=paramsSchema.safeParse(request.params); if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
+  if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_roles'))return reply.code(403).send({error:'manage_roles_permission_required'});
+  const roles=['admin','moderator','member'] as const;
+  const permissions:Record<string,unknown>={};
+  for(const role of roles) permissions[role]=await getRolePermissions(p.data.serverId,role);
+  return {permissions,keys:permissionKeys};
+ });
+
+ app.patch('/servers/:serverId/role-permissions/:role',{preHandler:requireAuth},async(request,reply)=>{
+  const p=z.object({serverId:z.string().uuid(),role:z.enum(['admin','moderator','member'])}).safeParse(request.params);
+  const permissionSchema=z.object({
+   manage_server:z.boolean(),manage_channels:z.boolean(),manage_roles:z.boolean(),
+   create_invite:z.boolean(),kick_members:z.boolean(),ban_members:z.boolean(),moderate_voice:z.boolean()
+  }).strict();
+  const b=permissionSchema.strict().safeParse(request.body);
+  if(!p.success)return reply.code(400).send({error:'invalid_role'});
+  if(!b.success)return reply.code(400).send({error:'invalid_permissions'});
+  const actorRole=await roleOf(p.data.serverId,request.authUser!.id);
+  if(actorRole!=='owner')return reply.code(403).send({error:'owner_only'});
+  if(p.data.role==='admin'&&b.data.manage_roles===false){
+   // The owner can restrict admin permissions, but ownership remains unaffected.
+  }
+  await db.query(
+   `INSERT INTO community_role_permissions(server_id,role,permissions)
+    VALUES($1,$2,$3::jsonb) ON CONFLICT(server_id,role) DO UPDATE
+    SET permissions=EXCLUDED.permissions,updated_at=now()`,
+   [p.data.serverId,p.data.role,JSON.stringify(b.data)]
+  );
+  return {role:p.data.role,permissions:b.data};
+ });
+
  app.patch('/servers/:serverId/members/:userId/role',{preHandler:requireAuth},async(request,reply)=>{
   const p=memberParams.safeParse(request.params);
   const b=z.object({role:z.enum(['admin','moderator','member'])}).strict().safeParse(request.body);
   if(!p.success)return reply.code(400).send({error:'invalid_member'});
   if(!b.success)return reply.code(400).send({error:'invalid_role'});
   const actor=await roleOf(p.data.serverId,request.authUser!.id);
-  if(!['owner','admin'].includes(actor??''))return reply.code(403).send({error:'manage_permission_required'});
+  if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_roles'))return reply.code(403).send({error:'manage_permission_required'});
   const target=await roleOf(p.data.serverId,p.data.userId);
   if(!target)return reply.code(404).send({error:'member_not_found'});
   if(target==='owner')return reply.code(409).send({error:'cannot_change_owner_role'});
@@ -123,7 +154,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
  app.post('/servers/:serverId/members/:userId/kick',{preHandler:requireAuth},async(request,reply)=>{
   const p=memberParams.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_member'});
   const actor=request.authUser!.id, actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
-  if(!['owner','admin','moderator'].includes(actorRole??''))return reply.code(403).send({error:'moderation_permission_required'});
+  if(!await hasPermission(p.data.serverId,actor,'kick_members'))return reply.code(403).send({error:'kick_permission_required'});
   if(!targetRole)return reply.code(404).send({error:'member_not_found'});
   if(p.data.userId===actor||targetRole==='owner')return reply.code(409).send({error:'cannot_kick_this_member'});
   if(actorRole==='moderator'&&['admin','moderator'].includes(targetRole))return reply.code(403).send({error:'insufficient_role'});
@@ -138,7 +169,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   if(!p.success)return reply.code(400).send({error:'invalid_member'});
   if(!b.success)return reply.code(400).send({error:'invalid_ban'});
   const actor=request.authUser!.id,actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
-  if(!['owner','admin','moderator'].includes(actorRole??''))return reply.code(403).send({error:'moderation_permission_required'});
+  if(!await hasPermission(p.data.serverId,actor,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
   if(p.data.userId===actor||targetRole==='owner')return reply.code(409).send({error:'cannot_ban_this_member'});
   if(actorRole==='moderator'&&['admin','moderator'].includes(targetRole??''))return reply.code(403).send({error:'insufficient_role'});
   if(actorRole==='admin'&&targetRole==='admin')return reply.code(403).send({error:'only_owner_can_moderate_admins'});
@@ -154,7 +185,7 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
 
  app.delete('/servers/:serverId/bans/:userId',{preHandler:requireAuth},async(request,reply)=>{
   const p=memberParams.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_member'});
-  if(!await hasManageRole(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'manage_permission_required'});
+  if(!await hasPermission(p.data.serverId,request.authUser!.id,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
   const r=await db.query('DELETE FROM community_bans WHERE server_id=$1 AND user_id=$2 RETURNING user_id',[p.data.serverId,p.data.userId]);
   if(!r.rowCount)return reply.code(404).send({error:'ban_not_found'});
   return {unbanned:true};
