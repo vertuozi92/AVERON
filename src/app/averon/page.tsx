@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { averonSession, type AveronSessionUser } from '@/services/averon-session';
 import { averon } from '@/services/averon';
+import { AveronVoiceSession } from '@/services/averon-voice';
 
 type Server = { id: string; name: string; description: string; visibility: string; role: string };
 type Channel = { id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number };
@@ -25,6 +26,9 @@ export default function AveronHomePage() {
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
+  const [voiceChannel, setVoiceChannel] = useState<Channel | null>(null);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const voiceSession = useRef<AveronVoiceSession | null>(null);
   const socketReady = useRef(false);
   const activeChannel = useRef<{ serverId: string; channelId: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -207,6 +211,32 @@ export default function AveronHomePage() {
     });
   }
 
+  async function joinVoice(channel: Channel) {
+    if (!selectedServer) return;
+    try {
+      setError('');
+      if (!voiceSession.current) voiceSession.current = new AveronVoiceSession();
+      await voiceSession.current.join(selectedServer.id, channel.id);
+      setVoiceChannel(channel);
+      setVoiceMuted(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось подключиться к голосовому каналу');
+      setVoiceChannel(null);
+    }
+  }
+
+  async function leaveVoice() {
+    await voiceSession.current?.leave();
+    setVoiceChannel(null);
+    setVoiceMuted(false);
+  }
+
+  function toggleMute() {
+    const next = !voiceMuted;
+    voiceSession.current?.setMuted(next);
+    setVoiceMuted(next);
+  }
+
   async function logout() {
     try { await averonSession.signOut(); }
     finally { window.location.replace('/auth'); }
@@ -292,13 +322,14 @@ export default function AveronHomePage() {
             <div className="mt-5 border-t border-white/10 pt-4">
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">Голосовые каналы</div>
               {channels.filter((channel) => channel.kind === 'voice').map((channel) => (
-                <div key={channel.id} className="flex items-center gap-2 px-3 py-2 text-sm text-white/35"><span>◖</span>{channel.name}<span className="ml-auto text-[10px]">скоро</span></div>
+                <button key={channel.id} onClick={() => voiceChannel?.id === channel.id ? void leaveVoice() : void joinVoice(channel)} className={`mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${voiceChannel?.id === channel.id ? 'bg-[#263c36] text-emerald-200' : 'text-white/55 hover:bg-white/5 hover:text-white'}`}><span>◖</span>{channel.name}<span className="ml-auto text-[10px]">{voiceChannel?.id === channel.id ? 'Подключён' : 'Войти'}</span></button>
               ))}
             </div>
           )}
         </aside>
 
         <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
+          {voiceChannel && <div className="flex items-center justify-between border-b border-emerald-400/20 bg-[#17241f] px-5 py-3"><div><div className="text-sm font-semibold text-emerald-200">Голосовое подключение активно</div><div className="text-xs text-white/45">◖ {voiceChannel.name} · микрофон {voiceMuted ? 'выключен' : 'включён'}</div></div><div className="flex gap-2"><button onClick={toggleMute} className="rounded-lg border border-white/15 px-3 py-2 text-xs">{voiceMuted ? 'Включить микрофон' : 'Выключить микрофон'}</button><button onClick={() => void leaveVoice()} className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">Отключиться</button></div></div>}
           {error && <div className="m-4 rounded-lg border border-red-400/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>}
           {selectedChannel ? (
             <>
