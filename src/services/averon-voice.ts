@@ -2,6 +2,7 @@ import { Device, type types as MediasoupTypes } from 'mediasoup-client';
 import { averon } from '@/services/averon';
 
 type VoicePeer = { producerId: string; userId: string; kind: 'audio' | 'video' };
+export type VoiceParticipant = { userId: string; speaking: boolean };
 type VoiceAck = { ok: boolean; error?: string; routerRtpCapabilities?: MediasoupTypes.RtpCapabilities; peers?: VoicePeer[] };
 type TransportAck = { ok: boolean; error?: string; transport?: {
   id: string; iceParameters: MediasoupTypes.IceParameters;
@@ -33,7 +34,21 @@ export class AveronVoiceSession {
   private channelId: string | null = null;
   private pendingProducers: VoicePeer[] = [];
   private readonly consumed = new Set<string>();
-  private readonly audioElements = new Map<string, HTMLAudioElement>();
+  private readonly audioElements = new Map<string, { element: HTMLAudioElement; userId: string }>();
+  private readonly peerVolumes = new Map<string, number>();
+  private participants = new Map<string, VoiceParticipant>();
+  onParticipantsChange?: (participants: VoiceParticipant[]) => void;
+  private onPeerJoined = (peer: { userId: string }) => {
+    if (!peer?.userId) return;
+    this.participants.set(peer.userId, { userId: peer.userId, speaking: false });
+    this.publishParticipants();
+  };
+  private onPeerLeft = (peer: { userId: string }) => {
+    if (!peer?.userId) return;
+    this.participants.delete(peer.userId);
+    this.publishParticipants();
+  };
+  private publishParticipants() { this.onParticipantsChange?.([...this.participants.values()]); }
   private onNewProducer = (peer: VoicePeer) => {
     if (!this.device || !this.recvTransport || !this.channelId) {
       this.pendingProducers.push(peer);
@@ -49,12 +64,17 @@ export class AveronVoiceSession {
     this.channelId = channelId;
     this.pendingProducers = [];
     socket.on('averon:voice:new-producer', this.onNewProducer);
+    socket.on('averon:voice:peer-joined', this.onPeerJoined);
+    socket.on('averon:voice:peer-left', this.onPeerLeft);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true, noiseSuppression: true, autoGainControl: true
       }, video: false });
       const joined = await emitAck<VoiceAck>('averon:voice:join', { serverId, channelId });
       if (!joined.routerRtpCapabilities) throw new Error('Сервер не передал RTP-возможности');
+      this.participants.clear();
+      for (const peer of joined.peers ?? []) this.participants.set(peer.userId, { userId: peer.userId, speaking: false });
+      this.publishParticipants();
       this.device = new Device();
       await this.device.load({ routerRtpCapabilities: joined.routerRtpCapabilities });
       const [sendInfo, recvInfo] = await Promise.all([
@@ -105,7 +125,8 @@ export class AveronVoiceSession {
       element.srcObject = stream;
       if (element instanceof HTMLAudioElement) {
         element.controls = false;
-        this.audioElements.set(consumer.id, element);
+        element.volume = this.peerVolumes.get(peer.userId) ?? 1;
+        this.audioElements.set(consumer.id, { element, userId: peer.userId });
       } else {
         element.className = 'averon-remote-video';
       }
@@ -120,13 +141,19 @@ export class AveronVoiceSession {
   }
 
   private removeMedia(consumerId: string) {
-    const element = this.audioElements.get(consumerId);
-    if (element) {
-      element.pause();
-      element.srcObject = null;
-      element.remove();
+    const entry = this.audioElements.get(consumerId);
+    if (entry) {
+      entry.element.pause();
+      entry.element.srcObject = null;
+      entry.element.remove();
       this.audioElements.delete(consumerId);
     }
+  }
+
+  setPeerVolume(userId: string, volume: number): void {
+    const normalized = Math.max(0, Math.min(1, volume));
+    this.peerVolumes.set(userId, normalized);
+    for (const entry of this.audioElements.values()) if (entry.userId === userId) entry.element.volume = normalized;
   }
 
   setMuted(muted: boolean): void {
@@ -137,6 +164,8 @@ export class AveronVoiceSession {
     const socket = averon.socket();
     if (this.channelId && socket?.connected) {
       socket.off('averon:voice:new-producer', this.onNewProducer);
+      socket.off('averon:voice:peer-joined', this.onPeerJoined);
+      socket.off('averon:voice:peer-left', this.onPeerLeft);
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
     this.sendTransport?.close();
@@ -148,6 +177,8 @@ export class AveronVoiceSession {
     this.stream = null;
     for (const id of this.audioElements.keys()) this.removeMedia(id);
     this.consumed.clear();
+    this.participants.clear();
+    this.publishParticipants();
     this.pendingProducers = [];
     this.channelId = null;
   }
