@@ -217,12 +217,14 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     }).safeParse(request.query);
     if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_pagination' });
     const me = request.authUser!.id, other = params.data.userId;
-    const access = await db.query(`SELECT u.dm_privacy AS privacy,
+    const access = await db.query(`SELECT
       EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
-      EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
-      FROM users u WHERE u.id=$2`, [me, other]);
+      EXISTS(SELECT 1 FROM direct_messages dm JOIN users recipient ON recipient.id=dm.recipient_id
+             WHERE ((dm.sender_id=$1 AND dm.recipient_id=$2) OR (dm.sender_id=$2 AND dm.recipient_id=$1))
+               AND recipient.dm_privacy='everyone') AS public_conversation,
+      EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked`, [me, other]);
     const policy = access.rows[0];
-    if (!policy || policy.blocked || !(policy.friends || policy.privacy === 'everyone')) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
+    if (!policy || policy.blocked || !(policy.friends || policy.public_conversation)) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
 
     const result = await db.query(
       `SELECT id, sender_id AS "senderId", recipient_id AS "recipientId",
