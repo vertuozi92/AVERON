@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import * as ipc from '@/main/ipc';
+import { averonSession } from '@/services/averon-session';
 
 import AuthHeader from '@/components/auth-header';
 
@@ -38,6 +39,18 @@ const AuthPageComponent: React.FC = React.memo(() => {
   const handleCloseBtnClick = () => {
     ipc.window.close();
   };
+
+  useEffect(() => {
+    let active = true;
+    averonSession.restore().then((user) => {
+      if (active && user) window.location.replace('/');
+    }).catch((error) => {
+      console.error('AVERON session restore failed:', error);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     ipc.discord.updatePresence({
