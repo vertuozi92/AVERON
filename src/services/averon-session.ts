@@ -29,7 +29,7 @@ export const averonSession = {
     averon.setAccessToken(session.accessToken);
     await modules.default.saveAveronRefreshToken(session.refreshToken);
     averon.connect();
-    return session.user as AveronSessionUser;
+    return await averon.currentUser();
   },
 
   async restore(): Promise<AveronSessionUser | null> {
