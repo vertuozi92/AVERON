@@ -1,0 +1,261 @@
+import { createWorker, type Worker, type Router, type WebRtcTransport, type Producer, type Consumer, type DtlsParameters, type RtpParameters, type RtpCapabilities, type MediaKind } from 'mediasoup';
+import type { Server, Socket } from 'socket.io';
+import { z } from 'zod';
+import { config } from './config.js';
+import { db } from './db.js';
+
+type Ack = (result: Record<string, unknown> & { ok: boolean; error?: string }) => void;
+type Peer = {
+  socket: Socket;
+  userId: string;
+  transports: Map<string, WebRtcTransport>;
+  producers: Map<string, Producer>;
+  consumers: Map<string, Consumer>;
+};
+type VoiceRoom = { router: Router; peers: Map<string, Peer> };
+
+let worker: Worker | null = null;
+const rooms = new Map<string, VoiceRoom>();
+
+const codecs = [
+  { kind: 'audio' as const, mimeType: 'audio/opus', clockRate: 48000, channels: 2, parameters: { useinbandfec: 1, usedtx: 1 } },
+  { kind: 'video' as const, mimeType: 'video/VP8', clockRate: 90000, parameters: {} }
+];
+
+async function getWorker(): Promise<Worker> {
+  if (worker && !worker.closed) return worker;
+  worker = await createWorker({
+    logLevel: 'warn',
+    rtcMinPort: config.MEDIASOUP_RTC_MIN_PORT,
+    rtcMaxPort: config.MEDIASOUP_RTC_MAX_PORT
+  });
+  worker.on('died', () => {
+    worker = null;
+    for (const room of rooms.values()) room.router.close();
+    rooms.clear();
+  });
+  return worker;
+}
+
+async function getRoom(channelId: string): Promise<VoiceRoom> {
+  const existing = rooms.get(channelId);
+  if (existing && !existing.router.closed) return existing;
+  const mediasoupWorker = await getWorker();
+  const router = await mediasoupWorker.createRouter({ mediaCodecs: codecs });
+  const room = { router, peers: new Map<string, Peer>() };
+  rooms.set(channelId, room);
+  router.on('workerclose', () => rooms.delete(channelId));
+  return room;
+}
+
+async function canJoinVoice(serverId: string, channelId: string, userId: string): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 FROM community_members m
+     JOIN community_channels c ON c.server_id=m.server_id
+     WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='voice'`,
+    [serverId, userId, channelId]
+  );
+  return Boolean(result.rowCount);
+}
+
+function transportOptions() {
+  const announcedAddress = config.MEDIASOUP_ANNOUNCED_IP.trim();
+  const listenInfo = {
+    protocol: 'udp' as const,
+    ip: config.MEDIASOUP_LISTEN_IP,
+    ...(announcedAddress ? { announcedAddress } : {})
+  };
+  const tcpInfo = {
+    protocol: 'tcp' as const,
+    ip: config.MEDIASOUP_LISTEN_IP,
+    ...(announcedAddress ? { announcedAddress } : {})
+  };
+  return [listenInfo, tcpInfo];
+}
+
+function findPeer(room: VoiceRoom, socket: Socket): Peer | undefined {
+  return room.peers.get(socket.id);
+}
+
+async function leaveVoice(io: Server, socket: Socket, userId: string, channelId?: string) {
+  const targets = channelId ? [[channelId, rooms.get(channelId)] as const] : [...rooms.entries()];
+  for (const [id, room] of targets) {
+    if (!room) continue;
+    const peer = room.peers.get(socket.id);
+    if (!peer) continue;
+    room.peers.delete(socket.id);
+    for (const consumer of peer.consumers.values()) consumer.close();
+    for (const producer of peer.producers.values()) producer.close();
+    for (const transport of peer.transports.values()) transport.close();
+    socket.leave(`voice:${id}`);
+    socket.to(`voice:${id}`).emit('averon:voice:peer-left', { userId });
+    if (room.peers.size === 0) {
+      room.router.close();
+      rooms.delete(id);
+    }
+    io.emit('averon:voice:room-count', { channelId: id, count: room.peers.size });
+  }
+}
+
+export function attachVoice(io: Server) {
+  io.on('connection', (socket) => {
+    const userId = (socket.data as { user: { id: string } }).user.id;
+
+    socket.on('averon:voice:join', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ serverId: z.string().uuid(), channelId: z.string().uuid() }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      try {
+        if (!await canJoinVoice(parsed.data.serverId, parsed.data.channelId, userId)) {
+          ack?.({ ok: false, error: 'voice_channel_access_denied' }); return;
+        }
+        await leaveVoice(io, socket, userId);
+        const room = await getRoom(parsed.data.channelId);
+        const peer: Peer = { socket, userId, transports: new Map(), producers: new Map(), consumers: new Map() };
+        room.peers.set(socket.id, peer);
+        await socket.join(`voice:${parsed.data.channelId}`);
+        const existingProducers = [...room.peers.values()]
+          .filter((item) => item.socket.id !== socket.id)
+          .flatMap((item) => [...item.producers.values()].map((producer) => ({
+            producerId: producer.id, userId: item.userId, kind: producer.kind
+          })));
+        ack?.({ ok: true, routerRtpCapabilities: room.router.rtpCapabilities, peers: existingProducers });
+        io.to(`voice:${parsed.data.channelId}`).emit('averon:voice:peer-joined', {
+          userId, socketId: socket.id, count: room.peers.size
+        });
+        io.emit('averon:voice:room-count', { channelId: parsed.data.channelId, count: room.peers.size });
+      } catch {
+        ack?.({ ok: false, error: 'voice_join_failed' });
+      }
+    });
+
+    socket.on('averon:voice:transport:create', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ channelId: z.string().uuid(), direction: z.enum(['send', 'recv']) }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      try {
+        const room = rooms.get(parsed.data.channelId);
+        const peer = room && findPeer(room, socket);
+        if (!room || !peer) { ack?.({ ok: false, error: 'not_in_voice_channel' }); return; }
+        const transport = await room.router.createWebRtcTransport({
+          listenInfos: transportOptions(),
+          enableUdp: true,
+          enableTcp: true,
+          preferUdp: true,
+          initialAvailableOutgoingBitrate: 1_000_000,
+          appData: { userId, direction: parsed.data.direction }
+        });
+        peer.transports.set(transport.id, transport);
+        transport.on('dtlsstatechange', (state) => { if (state === 'closed') transport.close(); });
+        ack?.({
+          ok: true,
+          transport: {
+            id: transport.id,
+            iceParameters: transport.iceParameters,
+            iceCandidates: transport.iceCandidates,
+            dtlsParameters: transport.dtlsParameters,
+            sctpParameters: transport.sctpParameters
+          }
+        });
+      } catch {
+        ack?.({ ok: false, error: 'transport_create_failed' });
+      }
+    });
+
+    socket.on('averon:voice:transport:connect', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ channelId: z.string().uuid(), transportId: z.string().min(1), dtlsParameters: z.unknown() }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      const room = rooms.get(parsed.data.channelId);
+      const peer = room && findPeer(room, socket);
+      const transport = peer?.transports.get(parsed.data.transportId);
+      if (!transport) { ack?.({ ok: false, error: 'transport_not_found' }); return; }
+      try {
+        await transport.connect({ dtlsParameters: parsed.data.dtlsParameters as DtlsParameters });
+        ack?.({ ok: true });
+      } catch { ack?.({ ok: false, error: 'transport_connect_failed' }); }
+    });
+
+    socket.on('averon:voice:produce', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({
+        channelId: z.string().uuid(), transportId: z.string().min(1),
+        kind: z.enum(['audio', 'video']), rtpParameters: z.unknown()
+      }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      const room = rooms.get(parsed.data.channelId);
+      const peer = room && findPeer(room, socket);
+      const transport = peer?.transports.get(parsed.data.transportId);
+      if (!room || !peer || !transport) { ack?.({ ok: false, error: 'transport_not_found' }); return; }
+      try {
+        const producer = await transport.produce({
+          kind: parsed.data.kind as MediaKind,
+          rtpParameters: parsed.data.rtpParameters as RtpParameters
+        });
+        peer.producers.set(producer.id, producer);
+        producer.on('transportclose', () => peer.producers.delete(producer.id));
+        socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:new-producer', {
+          producerId: producer.id, userId, kind: producer.kind
+        });
+        ack?.({ ok: true, producerId: producer.id });
+      } catch { ack?.({ ok: false, error: 'produce_failed' }); }
+    });
+
+    socket.on('averon:voice:consume', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({
+        channelId: z.string().uuid(), transportId: z.string().min(1),
+        producerId: z.string().min(1), rtpCapabilities: z.unknown()
+      }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      const room = rooms.get(parsed.data.channelId);
+      const peer = room && findPeer(room, socket);
+      const transport = peer?.transports.get(parsed.data.transportId);
+      const producerPeer = room && [...room.peers.values()].find((item) => item.producers.has(parsed.data.producerId));
+      const producer = producerPeer?.producers.get(parsed.data.producerId);
+      if (!room || !peer || !transport || !producer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
+      try {
+        const rtpCapabilities = parsed.data.rtpCapabilities as RtpCapabilities;
+        if (!room.router.canConsume({ producerId: producer.id, rtpCapabilities })) {
+          ack?.({ ok: false, error: 'cannot_consume' }); return;
+        }
+        const consumer = await transport.consume({ producerId: producer.id, rtpCapabilities, paused: true });
+        peer.consumers.set(consumer.id, consumer);
+        consumer.on('transportclose', () => peer.consumers.delete(consumer.id));
+        consumer.on('producerclose', () => {
+          peer.consumers.delete(consumer.id);
+          socket.emit('averon:voice:producer-closed', { consumerId: consumer.id, producerId: producer.id });
+        });
+        ack?.({
+          ok: true,
+          consumer: {
+            id: consumer.id, producerId: producer.id, kind: consumer.kind,
+            rtpParameters: consumer.rtpParameters, type: consumer.type,
+            producerPaused: consumer.producerPaused
+          }
+        });
+      } catch { ack?.({ ok: false, error: 'consume_failed' }); }
+    });
+
+    socket.on('averon:voice:consumer:resume', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ channelId: z.string().uuid(), consumerId: z.string().min(1) }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      const peer = rooms.get(parsed.data.channelId) && findPeer(rooms.get(parsed.data.channelId)!, socket);
+      const consumer = peer?.consumers.get(parsed.data.consumerId);
+      if (!consumer) { ack?.({ ok: false, error: 'consumer_not_found' }); return; }
+      try { await consumer.resume(); ack?.({ ok: true }); }
+      catch { ack?.({ ok: false, error: 'consumer_resume_failed' }); }
+    });
+
+    socket.on('averon:voice:leave', async (payload: unknown, ack?: Ack) => {
+      const parsed = z.object({ channelId: z.string().uuid() }).safeParse(payload);
+      if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
+      await leaveVoice(io, socket, userId, parsed.data.channelId);
+      ack?.({ ok: true });
+    });
+
+    socket.on('disconnect', () => { void leaveVoice(io, socket, userId); });
+  });
+}
+
+export async function closeVoiceWorker() {
+  for (const room of rooms.values()) room.router.close();
+  rooms.clear();
+  worker?.close();
+  worker = null;
+}
