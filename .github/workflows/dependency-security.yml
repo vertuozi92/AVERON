@@ -33,7 +33,7 @@ jobs:
           yarn audit --groups dependencies --json > audit-report.json || true
           node -e '
             const fs = require("node:fs");
-            const events = fs.readFileSync("audit-report.json", "utf8").split(/\\r?\\n/).filter(Boolean).map((line) => JSON.parse(line));
+            const events = fs.readFileSync("audit-report.json", "utf8").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
             const advisories = events.filter((event) => event.type === "auditAdvisory").map((event) => event.data.advisory);
             for (const advisory of advisories) console.log(`${advisory.severity.toUpperCase()}: ${advisory.module_name} - ${advisory.title} (patched: ${advisory.patched_versions})`);
             const blocking = advisories.filter((advisory) => ["high", "critical"].includes(advisory.severity));
