@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { checkApiActionLimit } from '../api-abuse-guard.js';
+import { scanUploadedFile, isSafePlainText } from '../file-safety.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -42,7 +43,7 @@ function validSignature(type: string, bytes: Buffer) {
   if (type === 'audio/webm') return bytes.length >= 4 && bytes.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]));
   if (type === 'audio/ogg') return bytes.length >= 4 && bytes.toString('ascii',0,4) === 'OggS';
   if (type === 'audio/mp4') return bytes.length >= 12 && bytes.toString('ascii',4,8) === 'ftyp';
-  return type === 'text/plain' && !bytes.subarray(0, Math.min(bytes.length,8192)).includes(0);
+  return type === 'text/plain' && isSafePlainText(bytes);
 }
 
 export async function registerAttachmentRoutes(app: FastifyInstance) {
@@ -58,6 +59,12 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255);
     if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({ error: 'invalid_attachment', message: 'Разрешены изображения, PDF и TXT размером до 10 МБ.' });
+    }
+    const scan = await scanUploadedFile(bytes);
+    if (!scan.clean) {
+      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Файл не прошёл антивирусную проверку.' });
+      reply.header('Retry-After', '10');
+      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
     }
     const recipientId = params.data.userId, uploaderId = request.authUser!.id;
     const limit = await checkApiActionLimit(uploaderId, request.ip, 'dm_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
@@ -94,6 +101,12 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); } catch { return reply.code(400).send({error:'invalid_filename'}); }
     if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({error:'invalid_attachment',message:'Разрешены изображения, PDF и TXT размером до 10 МБ.'});
+    }
+    const scan = await scanUploadedFile(bytes);
+    if (!scan.clean) {
+      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Файл не прошёл антивирусную проверку.' });
+      reply.header('Retry-After', '10');
+      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
     }
     const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
