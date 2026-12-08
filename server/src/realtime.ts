@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './db.js';
 import { withMessageRateLimit } from './message-rate-limit.js';
+import { rejectRestrictedMessaging } from './account-restrictions.js';
 import { attachVoice } from './voice.js';
 
 type AuthenticatedUser = { id: string; email: string; sessionId: string };
@@ -100,6 +101,7 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=channelJoinSchema.safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
+        if(await rejectRestrictedMessaging(user.id)){ack?.({ok:false,error:'messaging_restricted'});return;}
         const membership=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
         if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
@@ -160,6 +162,7 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=directMessageSchema.safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
+        if(await rejectRestrictedMessaging(user.id)){ack?.({ok:false,error:'messaging_restricted'});return;}
         const access=await db.query(`SELECT u.dm_privacy AS privacy,
           EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
           EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
