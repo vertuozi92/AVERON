@@ -39,3 +39,8 @@ pnpm-lock.yaml
 .cursor
 .claude
 next-env.d.ts
+
+# Database backup archives must never enter source control
+/backups/
+/server/backups/
+*.avbak
