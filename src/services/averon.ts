@@ -3,6 +3,16 @@ import { io, type Socket } from 'socket.io-client';
 import Env from '@/utils/env';
 
 type ApiError = { error?: string; message?: string; details?: unknown };
+type PasskeyDescriptorJson = Pick<PublicKeyCredentialDescriptor, 'type' | 'transports'> & { id: string };
+type PasskeyRegistrationOptions = Omit<PublicKeyCredentialCreationOptions, 'challenge' | 'user' | 'excludeCredentials'> & {
+  challenge: string;
+  user: Omit<PublicKeyCredentialUserEntity, 'id'> & { id: string };
+  excludeCredentials?: PasskeyDescriptorJson[];
+};
+type PasskeyLoginOptions = Omit<PublicKeyCredentialRequestOptions, 'challenge' | 'allowCredentials'> & {
+  challenge: string;
+  allowCredentials?: PasskeyDescriptorJson[];
+};
 type User = { id: string; username: string; email?: string; bio?: string; avatarUrl?: string | null; status: 'online' | 'away' | 'busy' | 'offline'; lastSeenAt?: string };
 type Message = {
   id: string;
@@ -146,7 +156,7 @@ export const averon = {
     return await request<{passkeys:Array<{id:string;label:string;deviceType:string;backedUp:boolean;createdAt:string;lastUsedAt:string|null}>}>('/auth/passkeys');
   },
   async passkeyRegistrationOptions(password:string, code:string|undefined, label:string) {
-    return await request<any>('/auth/passkeys/register/options',{method:'POST',body:JSON.stringify({password,code,label})});
+    return await request<PasskeyRegistrationOptions>('/auth/passkeys/register/options',{method:'POST',body:JSON.stringify({password,code,label})});
   },
   async verifyPasskeyRegistration(response:Record<string,unknown>,label:string) {
     return await request<{verified:boolean}>('/auth/passkeys/register/verify',{method:'POST',body:JSON.stringify({response,label})});
@@ -155,7 +165,7 @@ export const averon = {
     return await request<{removed:boolean}>(`/auth/passkeys/${encodeURIComponent(id)}`,{method:'DELETE'});
   },
   async passkeyLoginOptions() {
-    return await request<any>('/auth/passkeys/login/options',{method:'POST',body:JSON.stringify({})});
+    return await request<PasskeyLoginOptions>('/auth/passkeys/login/options',{method:'POST',body:JSON.stringify({})});
   },
   async verifyPasskeyLogin(response:Record<string,unknown>) {
     return await request<{user?:User;accessToken?:string;refreshToken?:string;tokenType?:string;requiresTwoFactor?:boolean;challengeToken?:string}>('/auth/passkeys/login/verify',{method:'POST',body:JSON.stringify({response})});
