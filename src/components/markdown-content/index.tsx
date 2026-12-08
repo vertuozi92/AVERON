@@ -9,7 +9,7 @@ import DOMPurify from 'dompurify';
 import { useImageViewer } from '@/providers/ImageViewer';
 
 import ActionLink from '@/components/action-link';
-import { SafeExternalLink } from '@/components/averon/safe-external-link';
+import { SafeExternalLink } from '@/components/averon/SafeExternalLink';
 
 import { fromTags } from '@/utils/tag-converter';
 
