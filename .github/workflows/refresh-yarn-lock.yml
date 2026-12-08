@@ -30,6 +30,7 @@ jobs:
           npm install --global corepack
           corepack enable
           yarn install
+          yarn install --frozen-lockfile
       - name: Commit lockfile only
         run: |
           if git diff --quiet -- yarn.lock; then
