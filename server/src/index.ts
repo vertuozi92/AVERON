@@ -26,7 +26,19 @@ import { recordApiRequestAnomaly } from './api-request-anomaly.js';
 import { checkCsrfRequest } from './csrf-protection.js';
 
 const app = Fastify({
-  logger: true,
+  logger: {
+    redact: {
+      paths: [
+        'req.headers.authorization', 'req.headers.cookie', 'req.headers["set-cookie"]',
+        'req.headers["x-api-key"]', 'req.headers["x-auth-token"]', 'res.headers["set-cookie"]',
+        'req.body.password', 'req.body.currentPassword', 'req.body.newPassword',
+        'req.body.code', 'req.body.token', 'req.body.refreshToken', 'req.body.accessToken',
+        'req.body.recoveryCode', 'req.body.recoveryCodes', 'req.body.twoFactorCode',
+        'req.body.secret', 'req.query.token'
+      ],
+      censor: '[REDACTED]'
+    }
+  },
   trustProxy: config.NODE_ENV === 'production',
   bodyLimit: 1_048_576
 });
