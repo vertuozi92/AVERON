@@ -545,11 +545,27 @@ export const averon = {
 
   async notifications(limit = 30) {
     return await request<{ notifications: Array<{
-      id: string; kind: 'direct_message' | 'friend_request' | 'friend_accepted';
+      id: string; kind: 'direct_message' | 'friend_request' | 'friend_accepted' | 'security_alert';
       title: string; body: string; resourceId?: string | null; createdAt: string;
       readAt?: string | null; actorId?: string | null; actorUsername?: string | null;
       actorAvatarUrl?: string | null;
     }>; unreadCount: number }>(`/api/notifications?limit=${limit}`);
+  },
+
+  async adminSecurityAlerts(limit = 50, includeReviewed = false) {
+    return await request<{ events: Array<{
+      id: string; signalType: string; riskPoints: number; details: Record<string, unknown>;
+      createdAt: string; reviewedAt: string | null; actorUsername: string | null;
+      subjectUsername: string | null; communityName: string | null;
+    }>; scoreMeaning: string }>(
+      `/api/admin/security-alerts?limit=${limit}&includeReviewed=${includeReviewed}`
+    );
+  },
+
+  async reviewSecurityAlert(eventId: string) {
+    return await request<{ reviewed: boolean; event: { id: string; signalType: string } }>(
+      `/api/admin/suspicious-activity/${encodeURIComponent(eventId)}/review`, { method: 'PATCH' }
+    );
   },
 
   async markNotificationRead(notificationId: string) {
