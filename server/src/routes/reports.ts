@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { hasPermission } from '../permissions.js';
+import { recordRiskSignal, recordCoordinatedReportSignal } from '../account-risk.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -82,6 +83,22 @@ export async function registerReportRoutes(app:FastifyInstance) {
        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
        RETURNING id,status,created_at AS "createdAt"`,
       [me,value.targetUserId,value.serverId??null,value.channelId??null,value.communityMessageId??null,value.directMessageId??null,value.category,value.description]);
+    try {
+      const reporterBurst = await db.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM user_reports WHERE reporter_id=$1 AND created_at>now()-interval '1 hour'",
+        [me]
+      );
+      if ((reporterBurst.rows[0]?.count ?? 0) >= 5) {
+        await recordRiskSignal(me, 'report_submission_burst', 10, {
+          reportsInLastHour: reporterBurst.rows[0].count
+        });
+      }
+      const coordinated = await db.query<{ count: number }>(
+        "SELECT count(DISTINCT reporter_id)::int AS count FROM user_reports WHERE target_user_id=$1 AND created_at>now()-interval '15 minutes'",
+        [value.targetUserId]
+      );
+      await recordCoordinatedReportSignal(value.targetUserId, coordinated.rows[0]?.count ?? 0);
+    } catch { /* Report submission remains available if risk telemetry is unavailable. */ }
     return reply.code(201).send({report:inserted.rows[0]});
   });
 
