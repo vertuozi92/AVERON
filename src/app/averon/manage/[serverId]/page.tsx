@@ -111,7 +111,7 @@ export default function CommunityManagePage(): React.JSX.Element {
       'community',
       async () => {
         const updated = await averon.updateServer(serverId, { name: serverName, description: serverDescription, visibility });
-        setServer((current) => (current ? { ...current, ...updated } : current));
+        setServer((current) => (current ? { ...current, ...updated, visibility: updated.visibility === 'private' ? 'private' : 'public' } : current));
       },
       'Настройки сообщества сохранены.',
     );
