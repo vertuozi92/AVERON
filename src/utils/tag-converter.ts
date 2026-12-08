@@ -38,7 +38,7 @@ export function fromTags(raw: string): string {
       const name = String(rawName).slice(0, 64);
       const level = /^[0-9]{1,2}$/.test(rawLevel) ? rawLevel : '2';
       const gender = rawGender === 'female' ? 'female' : 'male';
-      const safeName = escapeHtml(name);
+      const safeName = escapeHtml(name).replace(/'/g, '&#39;').replace(/\"/g, '&quot;');
       return `<span data-name='${safeName}'><span class='markdown-user-icon permission-${gender} permission-lv-${level}'></span><span class='markdown-user-name'>${safeName}</span></span>`;
     })
     .replace(ytRegex, (_, rawVideoId) => {
