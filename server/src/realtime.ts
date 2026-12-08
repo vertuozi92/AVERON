@@ -22,7 +22,8 @@ export function attachRealtime(httpServer: HttpServer) {
     transports: ['websocket'],
     pingInterval: 25_000,
     pingTimeout: 20_000,
-    maxHttpBufferSize: 1_000_000
+    connectTimeout: 10_000,
+    maxHttpBufferSize: 256_000
   });
 
   attachVoice(io);
@@ -38,16 +39,15 @@ export function attachRealtime(httpServer: HttpServer) {
 
   io.use(async (socket, next) => {
     try {
-      const token = typeof socket.handshake.auth?.token === 'string'
-        ? socket.handshake.auth.token
-        : typeof socket.handshake.query.token === 'string'
-          ? socket.handshake.query.token
-          : '';
+      // Never accept bearer tokens in the URL: query strings commonly leak into proxy logs.
+      const token = typeof socket.handshake.auth?.token === 'string' ? socket.handshake.auth.token : '';
       if (!token) return next(new Error('unauthorized'));
       const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
       if (typeof payload.sub !== 'string' || typeof payload.email !== 'string' || typeof payload.sid !== 'string') return next(new Error('unauthorized'));
       const activeSession = await db.query(
-        'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+        `SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id
+         WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+           AND u.security_hold_at IS NULL`,
         [payload.sid, payload.sub]
       );
       if (!activeSession.rowCount) return next(new Error('session_revoked'));
@@ -62,11 +62,40 @@ export function attachRealtime(httpServer: HttpServer) {
 
   io.on('connection', async (socket) => {
     const { user } = socket.data as SocketData;
+    const currentCount = onlineCounts.get(user.id) ?? 0;
+    if (currentCount >= 5) {
+      socket.emit('averon:connection:limit', { maxConnections: 5 });
+      socket.disconnect(true);
+      return;
+    }
+
+    // Per-socket packet flood guard. Message content has an additional shared PostgreSQL limiter.
+    const packetWindows = new Map<string, { startedAt: number; count: number }>();
+    socket.use(([event], next) => {
+      if (typeof event !== 'string') return next(new Error('invalid_event'));
+      const group = event.startsWith('averon:voice:') ? 'voice' : event === 'heartbeat' || event === 'averon:ping' ? 'heartbeat' : 'general';
+      const limit = group === 'voice' ? 50 : group === 'heartbeat' ? 30 : 120;
+      const now = Date.now();
+      const window = packetWindows.get(group);
+      if (!window || now - window.startedAt >= 10_000) {
+        packetWindows.set(group, { startedAt: now, count: 1 });
+        return next();
+      }
+      window.count += 1;
+      if (window.count > limit) {
+        socket.emit('averon:rate-limited', { event, retryAfterSeconds: Math.max(1, Math.ceil((window.startedAt + 10_000 - now) / 1000)) });
+        return next(new Error('rate_limited'));
+      }
+      return next();
+    });
+
     const userRoom = `user:${user.id}`;
     const sessionCheck = setInterval(async () => {
       try {
         const active = await db.query(
-          'SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+          `SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id
+           WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+             AND u.security_hold_at IS NULL`,
           [user.sessionId, user.id]
         );
         if (!active.rowCount) {
