@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { SignJWT, jwtVerify } from 'jose';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { checkRegistrationAttempt } from '../registration-guard.js';
 import { recordAuthLoginAttempt } from '../login-risk.js';
 import { checkPasswordSafety } from '../password-policy.js';
+import { decryptSecret, encryptSecret, isLegacyEncryptedSecret } from '../secret-crypto.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -24,7 +25,6 @@ const loginSchema = z.object({ email: z.string().trim().email().max(254), passwo
 const refreshSchema = z.object({ refreshToken: z.string().min(32).max(256) });
 const sessionParams = z.object({ sessionId: z.string().uuid() });
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const encryptionKey = createHash('sha256').update(config.jwtSecret).digest();
 const base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 function base32Encode(bytes: Buffer) {
   let bits = 0, value = 0, output = '';
@@ -44,19 +44,6 @@ function base32Decode(input: string) {
     if (bits >= 8) { output.push((value >>> (bits - 8)) & 255); bits -= 8; }
   }
   return Buffer.from(output);
-}
-function encryptSecret(secret: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', encryptionKey, iv);
-  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-  return [iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
-}
-function decryptSecret(value: string) {
-  const [iv, tag, data] = value.split('.');
-  if (!iv || !tag || !data) throw new Error('Invalid encrypted TOTP secret');
-  const decipher = createDecipheriv('aes-256-gcm', encryptionKey, Buffer.from(iv, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-  return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
 }
 function totp(secret: string, timestamp = Date.now()) {
   const counter = Math.floor(timestamp / 30000);
