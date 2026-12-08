@@ -49,7 +49,7 @@ export async function recordAuthLoginAttempt(
     const ipAttempts=network.rows[0]?.attempts ?? 0;
     const ipDistinctEmails=network.rows[0]?.distinct_emails ?? 0;
     const accountAttack=!succeeded && accountFailures>=5 && accountSourceIps>=3;
-    const ipSpray=!succeeded && ipAttempts>=30 && ipDistinctEmails>=8;
+    const ipSpray=!succeeded && ipAttempts>=10 && ipDistinctEmails>=5;
     let accountAttackNewEvent=false;
     if(accountAttack && userId){
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',['login-target-event:'+userId]);
