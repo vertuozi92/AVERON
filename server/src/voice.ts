@@ -105,7 +105,48 @@ async function leaveVoice(io: Server, socket: Socket, userId: string, channelId?
   }
 }
 
+let accessCheckTimer: NodeJS.Timeout | null = null;
+let accessCheckRunning = false;
+
+async function enforceVoiceRoomAccess(io: Server): Promise<void> {
+  if (accessCheckRunning) return;
+  accessCheckRunning = true;
+  try {
+    for (const [channelId, room] of rooms) {
+      const samplePeer = room.peers.values().next().value as Peer | undefined;
+      if (!samplePeer) continue;
+      try {
+        const allowed = await db.query<{ user_id: string }>(
+          `SELECT m.user_id FROM community_members m
+           JOIN community_channels c ON c.server_id=m.server_id
+           WHERE c.id=$1 AND c.server_id=$2 AND c.kind='voice'
+             AND NOT EXISTS (
+               SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+                 AND (b.expires_at IS NULL OR b.expires_at>now())
+             )`,
+          [channelId, samplePeer.serverId]
+        );
+        const allowedUsers = new Set(allowed.rows.map((row) => row.user_id));
+        for (const peer of [...room.peers.values()]) {
+          if (!allowedUsers.has(peer.userId)) {
+            peer.socket.emit('averon:voice:kicked', { channelId, reason: 'access_revoked' });
+            await leaveVoice(io, peer.socket, peer.userId, channelId);
+          }
+        }
+      } catch {
+        // A temporary database error must not eject active voice participants.
+      }
+    }
+  } finally {
+    accessCheckRunning = false;
+  }
+}
+
 export function attachVoice(io: Server) {
+  if (!accessCheckTimer) {
+    accessCheckTimer = setInterval(() => { void enforceVoiceRoomAccess(io); }, 15_000);
+    accessCheckTimer.unref?.();
+  }
   io.on('connection', (socket) => {
     const userId = (socket.data as { user: { id: string } }).user.id;
 
@@ -355,6 +396,8 @@ export function attachVoice(io: Server) {
 }
 
 export async function closeVoiceWorker() {
+  if (accessCheckTimer) clearInterval(accessCheckTimer);
+  accessCheckTimer = null;
   for (const room of rooms.values()) room.router.close();
   rooms.clear();
   worker?.close();
