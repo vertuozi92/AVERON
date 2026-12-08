@@ -36,11 +36,6 @@ export default function AdminSecurityPage() {
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
 
-  async function load() {
-    const result = await averon.adminSecurityAlerts(100, includeReviewed);
-    setEvents(result.events);
-  }
-
   useEffect(() => {
     let active = true;
     averonSession.restore().then(async (restored) => {
