@@ -164,8 +164,8 @@ export async function registerReportRoutes(app:FastifyInstance) {
 
   app.patch('/admin/reports/:reportId',{preHandler:requireAuth},async(request,reply)=>{
     const p=z.object({reportId:z.string().uuid()}).safeParse(request.params);
-    const b=z.object({status:z.enum(['reviewing','resolved','dismissed']),resolutionNote:z.string().trim().max(1000).default('')}).strict().safeParse(request.body);
-    if(!p.success||!b.success)return reply.code(400).send({error:'invalid_report_update'});
+    const b=z.object({status:z.enum(['reviewing','resolved','dismissed']),resolutionNote:z.string().trim().max(1000).default(''),finding:findingSchema.optional()}).strict().safeParse(request.body);
+    if(!p.success||!b.success||(b.success&&b.data.finding&&b.data.status!=='resolved'))return reply.code(400).send({error:'invalid_report_update'});
     const admin=await db.query('SELECT is_platform_admin FROM users WHERE id=$1',[request.authUser!.id]);
     if(!admin.rows[0]?.is_platform_admin)return reply.code(403).send({error:'platform_admin_required'});
     const updated=await db.query(
@@ -173,6 +173,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
        WHERE id=$1 AND server_id IS NULL RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
       [p.data.reportId,b.data.status,request.authUser!.id,b.data.resolutionNote]);
     if(!updated.rowCount)return reply.code(404).send({error:'report_not_found'});
+    if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,updated.rows[0].targetUserId,b.data.finding);
     await db.query(
       `INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details)
        VALUES($1,$2,'dm_report_reviewed',$3::jsonb)`,
