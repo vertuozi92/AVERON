@@ -24,9 +24,8 @@ export async function checkRegistrationAttempt(ipAddress: string, normalizedEmai
 
   try {
     await client.query('BEGIN');
-    for (const key of lockKeys) {
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['registration:' + key]);
-    }
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['registration:ip:' + ipHash]);
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['registration:email:' + emailHash]);
 
     await client.query(
       'DELETE FROM registration_attempts WHERE created_at < now() - interval \'31 days\''
