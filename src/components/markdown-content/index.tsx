@@ -97,7 +97,11 @@ const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(({ markdownTe
       const isInvitelink = INVITE_LINK_REGEX.test(href);
       if (isInvitelink) return <ActionLink href={href} />;
       if (/^https?:\/\//i.test(href)) {
-        return <SafeExternalLink href={href} className={props.className} title={props.title}>{children}</SafeExternalLink>;
+        return (
+          <SafeExternalLink href={href} className={props.className} title={props.title}>
+            {children}
+          </SafeExternalLink>
+        );
       }
       return <a {...props} href={href} rel="noopener noreferrer nofollow">{children}</a>;
     },
