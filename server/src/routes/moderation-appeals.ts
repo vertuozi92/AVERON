@@ -24,7 +24,7 @@ async function isPlatformAdmin(userId:string) {
 
 export async function registerModerationAppealRoutes(app:FastifyInstance) {
   app.get('/me/restrictions',{preHandler:requireAuth},async(request)=>{
-    const result=await db.query(`SELECT id,restriction_type AS "type",reason,starts_at AS "startsAt",expires_at AS "expiresAt",revoked_at AS "revokedAt" FROM account_moderation_restrictions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50`,[request.authUser!.id]);
+    const result=await db.query(`SELECT r.id,r.restriction_type AS "type",r.reason,r.starts_at AS "startsAt",r.expires_at AS "expiresAt",r.revoked_at AS "revokedAt",a.id AS "appealId",a.status AS "appealStatus",a.reason AS "appealReason",a.decision_note AS "appealDecisionNote" FROM account_moderation_restrictions r LEFT JOIN moderation_appeals a ON a.restriction_id=r.id WHERE r.user_id=$1 ORDER BY r.created_at DESC LIMIT 50`,[request.authUser!.id]);
     return {restrictions:result.rows};
   });
 
