@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { checkApiActionLimit } from '../api-abuse-guard.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -59,6 +60,8 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'invalid_attachment', message: 'Разрешены изображения, PDF и TXT размером до 10 МБ.' });
     }
     const recipientId = params.data.userId, uploaderId = request.authUser!.id;
+    const limit = await checkApiActionLimit(uploaderId, request.ip, 'dm_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const access = await db.query(`SELECT u.dm_privacy AS privacy,
       EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
       EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
@@ -92,6 +95,8 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({error:'invalid_attachment',message:'Разрешены изображения, PDF и TXT размером до 10 МБ.'});
     }
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const membership = await db.query(
       `SELECT 1 FROM community_members m JOIN community_channels c ON c.server_id=m.server_id
        WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'`,
