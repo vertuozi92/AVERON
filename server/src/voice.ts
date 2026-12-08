@@ -182,7 +182,8 @@ export function attachVoice(io: Server) {
       const room = rooms.get(parsed.data.channelId);
       const peer = room && findPeer(room, socket);
       const transport = peer?.transports.get(parsed.data.transportId);
-      if (!transport || transport.appData.direction !== 'send' && transport.appData.direction !== 'recv') { ack?.({ ok: false, error: 'transport_not_found' }); return; }
+      if (!peer || peer.channelId !== parsed.data.channelId || !transport || (transport.appData.direction !== 'send' && transport.appData.direction !== 'recv')) { ack?.({ ok: false, error: 'transport_not_found' }); return; }
+      if (!await canJoinVoice(peer.serverId, peer.channelId, userId)) { await leaveVoice(io, socket, userId, peer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
       try {
         await transport.connect({ dtlsParameters: parsed.data.dtlsParameters as DtlsParameters });
         ack?.({ ok: true });
@@ -241,7 +242,8 @@ export function attachVoice(io: Server) {
         const room = rooms.get(parsed.data.channelId);
         const actorPeer = room && findPeer(room, socket);
         const targetPeer = room && [...room.peers.values()].find((item) => item.userId === parsed.data.targetUserId);
-        if (!room || !actorPeer || !targetPeer) { ack?.({ ok: false, error: 'participant_not_found' }); return; }
+        if (!room || !actorPeer || !targetPeer || actorPeer.channelId !== parsed.data.channelId || targetPeer.channelId !== parsed.data.channelId) { ack?.({ ok: false, error: 'participant_not_found' }); return; }
+        if (!await canJoinVoice(actorPeer.serverId, actorPeer.channelId, userId)) { await leaveVoice(io, socket, userId, actorPeer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
         if (actorPeer.userId === targetPeer.userId) { ack?.({ ok: false, error: 'cannot_moderate_self' }); return; }
         const roles = await db.query<{ actorRole: string | null; targetRole: string | null; serverId: string }>(
           `SELECT c.server_id AS "serverId", actor.role AS "actorRole", target.role AS "targetRole"
@@ -295,7 +297,8 @@ export function attachVoice(io: Server) {
       const transport = peer?.transports.get(parsed.data.transportId);
       const producerPeer = room && [...room.peers.values()].find((item) => item.producers.has(parsed.data.producerId));
       const producer = producerPeer?.producers.get(parsed.data.producerId);
-      if (!room || !peer || !transport || transport.appData.direction !== 'recv' || !producer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
+      if (!room || !peer || peer.channelId !== parsed.data.channelId || !transport || transport.appData.direction !== 'recv' || !producer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
+      if (!await canJoinVoice(peer.serverId, peer.channelId, userId)) { await leaveVoice(io, socket, userId, peer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
       if (peer.consumers.size >= 32) { ack?.({ ok: false, error: 'consumer_limit_reached' }); return; }
       try {
         const rtpCapabilities = parsed.data.rtpCapabilities as RtpCapabilities;
@@ -326,6 +329,7 @@ export function attachVoice(io: Server) {
       const peer = rooms.get(parsed.data.channelId) && findPeer(rooms.get(parsed.data.channelId)!, socket);
       const consumer = peer?.consumers.get(parsed.data.consumerId);
       if (!peer || peer.channelId !== parsed.data.channelId || !consumer) { ack?.({ ok: false, error: 'consumer_not_found' }); return; }
+      if (!await canJoinVoice(peer.serverId, peer.channelId, userId)) { await leaveVoice(io, socket, userId, peer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
       try { await consumer.resume(); ack?.({ ok: true }); }
       catch { ack?.({ ok: false, error: 'consumer_resume_failed' }); }
     });
