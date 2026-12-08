@@ -15,7 +15,7 @@ const permissionLabels: Record<PermissionName,string> = {
  create_invite:'Создавать приглашения',kick_members:'Исключать участников',ban_members:'Блокировать и разблокировать участников',moderate_voice:'Отключать микрофоны в голосовых каналах',manage_reports:'Просматривать жалобы и журнал действий'
 };
 
-export default function CommunityManagePage() {
+export default function CommunityManagePage(): React.JSX.Element {
   const params = useParams<{ serverId: string }>();
   const serverId = params.serverId;
   const [server, setServer] = useState<Community | null>(null);
