@@ -259,7 +259,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         ['login_failed', ipAddress, userAgent, JSON.stringify({ reason: 'unknown_account' })]
       );
       if (loginRisk?.ipSpray) {
-        await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES(NULL,'login_ip_rate_limited',$1,$2,$3::jsonb)",[ipAddress,userAgent,JSON.stringify({attempts:loginRisk.ipAttempts,distinctAccountIdentifiers:loginRisk.ipDistinctEmails})]);
+        if (loginRisk.ipSprayNewEvent) await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES(NULL,'login_ip_rate_limited',$1,$2,$3::jsonb)",[ipAddress,userAgent,JSON.stringify({attempts:loginRisk.ipAttempts,distinctAccountIdentifiers:loginRisk.ipDistinctEmails})]);
         reply.header('Retry-After','900');
         return reply.code(429).send({error:'login_rate_limited',retryAfterSeconds:900});
       }
@@ -290,7 +290,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         void notifySessionSecurity(app,user,'AVERON: серия подозрительных попыток входа','Обнаружена атака на вход в аккаунт AVERON','За последние 15 минут было несколько неверных попыток входа с разных сетей. Пароль не был принят. Если это не вы, проверьте настройки безопасности и включите двухфакторную защиту.');
       }
       if (loginRisk?.ipSpray) {
-        await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'login_ip_rate_limited',$2,$3,$4::jsonb)",[user.id,ipAddress,userAgent,JSON.stringify({attempts:loginRisk.ipAttempts,distinctAccountIdentifiers:loginRisk.ipDistinctEmails})]);
+        if (loginRisk.ipSprayNewEvent) await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'login_ip_rate_limited',$2,$3,$4::jsonb)",[user.id,ipAddress,userAgent,JSON.stringify({attempts:loginRisk.ipAttempts,distinctAccountIdentifiers:loginRisk.ipDistinctEmails})]);
         reply.header('Retry-After','900');
         return reply.code(429).send({error:'login_rate_limited',retryAfterSeconds:900});
       }
