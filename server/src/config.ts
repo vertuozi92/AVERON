@@ -39,6 +39,9 @@ if (parsed.data.NODE_ENV === 'production' && !parsed.data.ENCRYPTION_KEY) {
 if (Boolean(parsed.data.ENCRYPTION_KEY_PREVIOUS) !== Boolean(parsed.data.ENCRYPTION_KEY_PREVIOUS_ID)) {
   throw new Error('ENCRYPTION_KEY_PREVIOUS and ENCRYPTION_KEY_PREVIOUS_ID must be configured together');
 }
+if (parsed.data.ENCRYPTION_KEY_PREVIOUS_ID && parsed.data.ENCRYPTION_KEY_PREVIOUS_ID === parsed.data.ENCRYPTION_KEY_ID) {
+  throw new Error('Current and previous encryption key IDs must be different');
+}
 
 export const config = {
   ...parsed.data,
