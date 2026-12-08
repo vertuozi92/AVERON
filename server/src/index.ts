@@ -20,6 +20,7 @@ import { registerReportRoutes } from './routes/reports.js';
 import { registerModerationAppealRoutes } from './routes/moderation-appeals.js';
 import { registerLinkSafetyRoutes } from './routes/link-safety.js';
 import { registerSuspiciousActivityRoutes } from './routes/suspicious-activity.js';
+import { registerPlatformAdminAccessRoutes } from './routes/platform-admin-access.js';
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
 import { recordApiRequestAnomaly } from './api-request-anomaly.js';
@@ -128,6 +129,7 @@ await app.register(registerReportRoutes, { prefix: '/api' });
 await app.register(registerModerationAppealRoutes, { prefix: '/api' });
 await app.register(registerLinkSafetyRoutes, { prefix: '/api' });
 await app.register(registerSuspiciousActivityRoutes, { prefix: '/api' });
+await app.register(registerPlatformAdminAccessRoutes, { prefix: '/api' });
 
 app.get('/health', async () => ({
   service: 'AVERON API',
