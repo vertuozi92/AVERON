@@ -1,4 +1,13 @@
-import { createWorker, type Worker, type Router, type WebRtcTransport, type Producer, type Consumer, type DtlsParameters, type RtpParameters, type RtpCapabilities, type MediaKind } from 'mediasoup';
+import { createWorker, types as mediasoupTypes } from 'mediasoup';
+type Worker = mediasoupTypes.Worker;
+type Router = mediasoupTypes.Router;
+type WebRtcTransport = mediasoupTypes.WebRtcTransport;
+type Producer = mediasoupTypes.Producer;
+type Consumer = mediasoupTypes.Consumer;
+type DtlsParameters = mediasoupTypes.DtlsParameters;
+type RtpParameters = mediasoupTypes.RtpParameters;
+type RtpCapabilities = mediasoupTypes.RtpCapabilities;
+type MediaKind = mediasoupTypes.MediaKind;
 import type { Server, Socket } from 'socket.io';
 import { z } from 'zod';
 import { config } from './config.js';
