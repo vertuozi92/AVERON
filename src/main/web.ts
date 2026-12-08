@@ -93,6 +93,7 @@ export const store = new Store({
     pendingUpdateVersion: null,
     env: 'prod',
     token: '',
+    averonRefreshToken: '',
   },
 });
 
