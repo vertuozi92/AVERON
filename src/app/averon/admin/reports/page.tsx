@@ -8,7 +8,7 @@ type Report={id:string;reporterUsername:string;targetUsername:string;directMessa
 const categories:Record<string,string>={harassment:'Травля',spam:'Спам',impersonation:'Выдаёт себя за другого',inappropriate_content:'Недопустимый контент',threats:'Угрозы',other:'Другое'};
 const statuses:Record<string,string>={open:'Новая',reviewing:'На проверке',resolved:'Решена',dismissed:'Отклонена'};
 
-export default function PlatformReportsPage(){
+export default function PlatformReportsPage(): React.JSX.Element {
  const [reports,setReports]=useState<Report[]>([]);
  const [filter,setFilter]=useState<'all'|'open'|'reviewing'|'resolved'|'dismissed'>('open');
  const [loading,setLoading]=useState(true);
