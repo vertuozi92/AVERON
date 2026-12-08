@@ -1,0 +1,43 @@
+name: Refresh Yarn lockfile
+
+on:
+  push:
+    branches:
+      - averon/dark-theme
+    paths:
+      - package.json
+      - yarn.lock
+      - .github/workflows/refresh-yarn-lock.yml
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: "!contains(github.event.head_commit.message, '[lockfile-refresh]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+          cache: yarn
+      - name: Resolve dependencies and refresh lockfile
+        run: |
+          npm install --global corepack
+          corepack enable
+          yarn install
+      - name: Commit lockfile only
+        run: |
+          if git diff --quiet -- yarn.lock; then
+            echo "yarn.lock is already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add yarn.lock
+          git commit -m "chore(deps): refresh yarn.lock [lockfile-refresh]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
