@@ -5,6 +5,7 @@ const { escapeHtml, fromTags, toTags } = await import('@/utils/tag-converter');
 
 test('escapeHtml escapes markup but keeps quote markers at line starts', () => {
   assert.equal(escapeHtml('<b>&</b>'), '&lt;b&gt;&amp;&lt;/b&gt;');
+  assert.equal(escapeHtml("\"'"), '&quot;&#39;');
   assert.equal(escapeHtml('> quoted\n> again'), '> quoted\n> again');
 });
 
