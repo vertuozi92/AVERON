@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { averonSession } from '@/services/averon-session';
 import { averon } from '@/services/averon';
 
-export default function InvitePage() {
+export default function InvitePage(): React.JSX.Element {
   const params = useParams<{ token: string }>();
   const token = params.token;
   const [message, setMessage] = useState('Проверяем приглашение…');
