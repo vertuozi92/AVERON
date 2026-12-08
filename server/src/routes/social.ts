@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { db } from '../db.js';
 import { withMessageRateLimit } from '../message-rate-limit.js';
 import { rejectRestrictedMessaging } from '../account-restrictions.js';
+import { recordRiskSignal } from '../account-risk.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -132,6 +133,17 @@ export async function registerSocialRoutes(app: FastifyInstance) {
        RETURNING id, sender_id AS "senderId", receiver_id AS "receiverId", created_at AS "createdAt"`,
       [request.authUser!.id, targetId]
     );
+    try {
+      const burst = await db.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM friend_requests WHERE sender_id=$1 AND created_at>now()-interval '1 hour'",
+        [request.authUser!.id]
+      );
+      if ((burst.rows[0]?.count ?? 0) >= 8) {
+        await recordRiskSignal(request.authUser!.id, 'friend_request_burst', 8, {
+          requestsInLastHour: burst.rows[0].count
+        });
+      }
+    } catch { /* Risk telemetry must never prevent a valid friend request. */ }
     const actor = await db.query('SELECT username FROM users WHERE id = $1', [request.authUser!.id]);
     await db.query(
       `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
