@@ -9,6 +9,7 @@ import DOMPurify from 'dompurify';
 import { useImageViewer } from '@/providers/ImageViewer';
 
 import ActionLink from '@/components/action-link';
+import { SafeExternalLink } from '@/components/averon/safe-external-link';
 
 import { fromTags } from '@/utils/tag-converter';
 
@@ -89,11 +90,14 @@ const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(({ markdownTe
     ol: ({ ...props }: React.HTMLAttributes<HTMLOListElement>) => <ol {...props} />,
     li: ({ ...props }: React.HTMLAttributes<HTMLLIElement>) => <li {...props} />,
     blockquote: ({ ...props }: React.BlockquoteHTMLAttributes<HTMLQuoteElement>) => <blockquote {...props} />,
-    a: ({ ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
-      if (!props.href) return <a {...props} target="_blank" rel="noreferrer" />;
-      const isInvitelink = INVITE_LINK_REGEX.test(props.href);
-      if (!isInvitelink) return <a {...props} target="_blank" rel="noreferrer" />;
-      return <ActionLink href={props.href} />;
+    a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+      if (!href) return <a {...props} rel="noopener noreferrer" />;
+      const isInvitelink = INVITE_LINK_REGEX.test(href);
+      if (isInvitelink) return <ActionLink href={href} />;
+      if (/^https?:\/\//i.test(href)) {
+        return <SafeExternalLink href={href} className={props.className} title={props.title}>{children}</SafeExternalLink>;
+      }
+      return <a {...props} href={href} rel="noopener noreferrer nofollow">{children}</a>;
     },
     table: ({ ...props }: React.TableHTMLAttributes<HTMLTableElement>) => <table className="markdown-table-wrapper" {...props} />,
     th: ({ ...props }: React.ThHTMLAttributes<HTMLTableHeaderCellElement>) => <th {...props} />,
