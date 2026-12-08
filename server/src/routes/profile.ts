@@ -77,8 +77,8 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
     }
         const filename = randomUUID() + extension;
-    await mkdir(avatarDirectory, { recursive: true });
-    await writeFile(join(avatarDirectory, filename), bytes, { flag: 'wx' });
+    await mkdir(avatarDirectory, { recursive: true, mode: 0o700 });
+    await writeFile(join(avatarDirectory, filename), bytes, { flag: 'wx', mode: 0o600 });
     try {
       const avatarUrl = (config.PUBLIC_API_URL.endsWith('/') ? config.PUBLIC_API_URL.slice(0, -1) : config.PUBLIC_API_URL) + '/api/avatars/' + filename;
       const result = await db.query(
