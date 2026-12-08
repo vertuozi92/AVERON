@@ -7,7 +7,7 @@ import { averon } from '@/services/averon';
 
 type Notification = {
   id: string;
-  kind: 'direct_message' | 'friend_request' | 'friend_accepted';
+  kind: 'direct_message' | 'friend_request' | 'friend_accepted' | 'security_alert';
   title: string;
   body: string;
   resourceId?: string | null;
@@ -82,7 +82,7 @@ export default function NotificationsPage() {
 
   function openNotification(item: Notification) {
     void markOne(item);
-    router.push('/averon/friends');
+    router.push(item.kind === 'security_alert' ? '/averon/admin/security' : '/averon/friends');
   }
 
   return (
@@ -104,7 +104,7 @@ export default function NotificationsPage() {
             {items.map((item) => (
               <button key={item.id} onClick={() => openNotification(item)} className={`flex w-full items-start gap-3 border-b border-white/[0.06] p-4 text-left last:border-0 hover:bg-white/[0.04] ${item.readAt ? 'opacity-65' : 'bg-[#7186ff]/[0.06]'}`}>
                 {item.actorAvatarUrl ? <img src={item.actorAvatarUrl} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4058a8] to-[#7544a1] font-bold">{(item.actorUsername || 'A').slice(0,1).toUpperCase()}</span>}
-                <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><strong className="text-sm">{item.title}</strong>{!item.readAt && <span className="h-2 w-2 rounded-full bg-[#8194ff]" />}</span><span className="mt-1 block text-sm text-white/60">{item.body}{item.kind === 'direct_message' ? ' отправил(а) тебе сообщение' : item.kind === 'friend_request' ? ' хочет добавить тебя в друзья' : ' теперь у тебя в друзьях'}</span><span className="mt-2 block text-[11px] text-white/30">{new Date(item.createdAt).toLocaleString()}</span></span>
+                <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><strong className="text-sm">{item.title}</strong>{!item.readAt && <span className="h-2 w-2 rounded-full bg-[#8194ff]" />}</span><span className="mt-1 block text-sm text-white/60">{item.kind === 'security_alert' ? item.body : item.body + (item.kind === 'direct_message' ? ' отправил(а) тебе сообщение' : item.kind === 'friend_request' ? ' хочет добавить тебя в друзья' : ' теперь у тебя в друзьях')}</span><span className="mt-2 block text-[11px] text-white/30">{new Date(item.createdAt).toLocaleString()}</span></span>
               </button>
             ))}
           </div>
