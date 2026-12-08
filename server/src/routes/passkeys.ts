@@ -11,7 +11,7 @@ import { db } from '../db.js';
 import { decryptSecret } from '../secret-crypto.js';
 import { config } from '../config.js';
 
-type AuthUser = { id: string; email: string };
+type AuthUser = { id: string; email: string; sessionId: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const rpID = new URL(config.PUBLIC_APP_URL).hostname;
