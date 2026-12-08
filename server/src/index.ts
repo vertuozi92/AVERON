@@ -30,7 +30,7 @@ const app = Fastify({
     redact: {
       paths: [
         'req.url', 'req.query', 'req.body',
-        'req.headers.authorization', 'req.headers.cookie', 'req.headers["set-cookie"],
+        'req.headers.authorization', 'req.headers.cookie', 'req.headers["set-cookie"]',
         'req.headers["x-api-key"]', 'req.headers["x-auth-token"]', 'res.headers["set-cookie"]',
         'req.body.password', 'req.body.currentPassword', 'req.body.newPassword',
         'req.body.code', 'req.body.token', 'req.body.refreshToken', 'req.body.accessToken',
