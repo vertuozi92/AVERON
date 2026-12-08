@@ -5,6 +5,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { config } from '../config.js';
+import { checkRegistrationAttempt } from '../registration-guard.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -14,7 +15,8 @@ declare module 'fastify' {
 const registerSchema = z.object({
   username: z.string().trim().min(3).max(32).regex(/^[\\p{L}\\p{N}_-]+$/u),
   email: z.string().trim().email().max(254),
-  password: z.string().min(12).max(128)
+  password: z.string().min(12).max(128),
+  website: z.string().max(200).optional().default('')
 });
 const loginSchema = z.object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(128) });
 const refreshSchema = z.object({ refreshToken: z.string().min(32).max(256) });
@@ -170,11 +172,17 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
 }
 
 export async function registerAuthRoutes(app: FastifyInstance) {
-  app.post('/register', { config: { rateLimit: { max: 5, timeWindow: '1 hour' } } }, async (request, reply) => {
+  app.post('/register', async (request, reply) => {
     const parsed = registerSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', details: parsed.error.flatten() });
+    if (parsed.data.website) return reply.code(400).send({ error: 'invalid_input' });
     const username = parsed.data.username;
     const email = parsed.data.email.toLowerCase();
+    const guard = await checkRegistrationAttempt(request.ip, email);
+    if (!guard.allowed) {
+      reply.header('Retry-After', String(guard.retryAfterSeconds));
+      return reply.code(429).send({ error: guard.reason, retryAfterSeconds: guard.retryAfterSeconds });
+    }
     const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id });
     try {
       const result = await db.query<{ id: string; email: string }>(
