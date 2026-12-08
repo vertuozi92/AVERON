@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { checkApiActionLimit } from '../api-abuse-guard.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -54,6 +55,8 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   }, (_request, body, done) => done(null, body));
 
   app.post('/me/avatar', { preHandler: requireAuth, bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'avatar_upload', { userLimit: 5, userWindowSeconds: 3600, ipLimit: 25, ipWindowSeconds: 3600 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const contentType = (request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     const extension = avatarTypes.get(contentType);
     if (!extension || !Buffer.isBuffer(request.body) || request.body.length === 0) {
