@@ -23,6 +23,7 @@ import { registerSuspiciousActivityRoutes } from './routes/suspicious-activity.j
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
 import { recordApiRequestAnomaly } from './api-request-anomaly.js';
+import { checkCsrfRequest } from './csrf-protection.js';
 
 const app = Fastify({
   logger: true,
@@ -52,6 +53,11 @@ function releaseRequest(request: object) {
 app.addHook('onRequest', async (request, reply) => {
   const path = request.url.split('?')[0];
   if (path === '/health') return;
+
+  const csrf = checkCsrfRequest(request);
+  if (!csrf.allowed) {
+    return reply.code(403).send({ error: 'csrf_rejected', reason: csrf.reason });
+  }
 
   if (activeRequests >= MAX_IN_FLIGHT_REQUESTS || db.waitingCount >= MAX_DB_WAITING_CLIENTS) {
     reply.header('Retry-After', '3');
