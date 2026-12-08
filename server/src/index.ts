@@ -153,10 +153,11 @@ app.get('/health/ready', async (_request, reply) => {
 
 app.setErrorHandler((error, _request, reply) => {
   app.log.error(error);
-  const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+  const statusCode = typeof error === 'object' && error !== null && 'statusCode' in error
+    && typeof error.statusCode === 'number' && error.statusCode >= 400 ? error.statusCode : 500;
   return reply.code(statusCode).send({
     error: statusCode >= 500 ? 'internal_error' : 'request_error',
-    message: statusCode >= 500 ? 'Внутренняя ошибка сервера' : error.message
+    message: statusCode >= 500 ? 'Внутренняя ошибка сервера' : error instanceof Error ? error.message : 'Ошибка запроса'
   });
 });
 
