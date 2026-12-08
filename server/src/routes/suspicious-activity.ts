@@ -72,11 +72,18 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
        WHERE e.signal_type='login_ip_spray' AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
+    const apiRequestAnomalies=await db.query(
+      `SELECT e.id,e.signal_type AS "signalType",e.details,e.created_at AS "createdAt"
+       FROM suspicious_activity_events e
+       WHERE e.signal_type IN ('api_error_burst','api_route_probe') AND e.reviewed_at IS NULL
+       ORDER BY e.created_at DESC LIMIT 100`
+    );
     return {
       accounts:result.rows,
       protectiveReviews:protective.rows,
       communityReviews:communityReviews.rows,
       loginIpSprays:loginIpSprays.rows,
+      apiRequestAnomalies:apiRequestAnomalies.rows,
       scoreMeaning:'Review priority only. Signals are not proof of wrongdoing and do not trigger automatic penalties.'
     };
   });
