@@ -14,6 +14,7 @@ export type LoginAttemptResult = {
   accountAttack: boolean;
   accountAttackNewEvent: boolean;
   ipSpray: boolean;
+  ipSprayNewEvent: boolean;
 };
 
 /** Shared login telemetry. Raw email and IP are never stored. */
@@ -51,6 +52,7 @@ export async function recordAuthLoginAttempt(
     const accountAttack=!succeeded && accountFailures>=5 && accountSourceIps>=3;
     const ipSpray=!succeeded && ipAttempts>=10 && ipDistinctEmails>=5;
     let accountAttackNewEvent=false;
+    let ipSprayNewEvent=false;
     if(accountAttack && userId){
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',['login-target-event:'+userId]);
       const exists=await client.query(
@@ -75,13 +77,16 @@ export async function recordAuthLoginAttempt(
         "SELECT 1 FROM suspicious_activity_events WHERE source_ip_hash=$1 AND signal_type='login_ip_spray' AND created_at>now()-interval '1 hour' LIMIT 1",
         [ipHash]
       );
-      if(!exists.rowCount) await client.query(
-        "INSERT INTO suspicious_activity_events(source_ip_hash,signal_type,risk_points,details) VALUES($1,'login_ip_spray',0,$2::jsonb)",
-        [ipHash,JSON.stringify({attempts:ipAttempts,distinctAccountIdentifiers:ipDistinctEmails,windowMinutes:15,purpose:'network_abuse_review'})]
-      );
+      if(!exists.rowCount) {
+        await client.query(
+          "INSERT INTO suspicious_activity_events(source_ip_hash,signal_type,risk_points,details) VALUES($1,'login_ip_spray',0,$2::jsonb)",
+          [ipHash,JSON.stringify({attempts:ipAttempts,distinctAccountIdentifiers:ipDistinctEmails,windowMinutes:15,purpose:'network_abuse_review'})]
+        );
+        ipSprayNewEvent=true;
+      }
     }
     await client.query('COMMIT');
-    return {accountFailures,accountSourceIps,ipAttempts,ipDistinctEmails,accountAttack,accountAttackNewEvent,ipSpray};
+    return {accountFailures,accountSourceIps,ipAttempts,ipDistinctEmails,accountAttack,accountAttackNewEvent,ipSpray,ipSprayNewEvent};
   } catch(error) {
     await client.query('ROLLBACK');
     throw error;
