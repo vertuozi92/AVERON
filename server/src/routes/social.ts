@@ -145,7 +145,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
       );
       if ((burst.rows[0]?.count ?? 0) >= 8) {
         await recordRiskSignal(request.authUser!.id, 'friend_request_burst', 8, {
-          requestsInLastHour: burst.rows[0].count
+          requestsInLastHour: burst.rows[0]?.count ?? 0
         });
       }
     } catch { /* Risk telemetry must never prevent a valid friend request. */ }
