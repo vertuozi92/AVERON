@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS auth_login_attempts (
 CREATE INDEX IF NOT EXISTS auth_login_attempts_email_created_idx ON auth_login_attempts(email_hash,created_at DESC);
 CREATE INDEX IF NOT EXISTS auth_login_attempts_ip_created_idx ON auth_login_attempts(ip_hash,created_at DESC);
 CREATE INDEX IF NOT EXISTS auth_login_attempts_user_created_idx ON auth_login_attempts(user_id,created_at DESC) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS auth_login_attempts_created_idx ON auth_login_attempts(created_at);
 
 ALTER TABLE account_security_events DROP CONSTRAINT IF EXISTS account_security_events_event_type_check;
 ALTER TABLE account_security_events ADD CONSTRAINT account_security_events_event_type_check CHECK (event_type IN (
