@@ -41,7 +41,7 @@ export async function recordAuthLoginAttempt(
       [emailHash]
     );
     const network = await client.query<{ attempts:number; distinct_emails:number }>(
-      "SELECT count(*)::int AS attempts,count(DISTINCT email_hash)::int AS distinct_emails FROM auth_login_attempts WHERE ip_hash=$1 AND created_at>now()-interval '15 minutes'",
+      "SELECT count(*) FILTER (WHERE NOT succeeded)::int AS attempts,count(DISTINCT email_hash) FILTER (WHERE NOT succeeded)::int AS distinct_emails FROM auth_login_attempts WHERE ip_hash=$1 AND created_at>now()-interval '15 minutes'",
       [ipHash]
     );
     const accountFailures=account.rows[0]?.failures ?? 0;
