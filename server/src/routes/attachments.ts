@@ -56,15 +56,11 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const bytes = request.body;
     const type = String(request.headers['x-file-type'] || '').toLowerCase();
     const extension = allowed.get(type);
-    const rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255);
+    let rawName = 'file';
+    try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); }
+    catch { return reply.code(400).send({ error: 'invalid_filename' }); }
     if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({ error: 'invalid_attachment', message: 'Разрешены изображения, PDF и TXT размером до 10 МБ.' });
-    }
-    const scan = await scanUploadedFile(bytes);
-    if (!scan.clean) {
-      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Файл не прошёл антивирусную проверку.' });
-      reply.header('Retry-After', '10');
-      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
     }
     const recipientId = params.data.userId, uploaderId = request.authUser!.id;
     const limit = await checkApiActionLimit(uploaderId, request.ip, 'dm_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
@@ -75,6 +71,12 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
       FROM users u WHERE u.id=$2`, [uploaderId,recipientId]);
     const policy = access.rows[0];
     if (!policy || policy.blocked || !(policy.privacy === 'everyone' || (policy.privacy === 'friends' && policy.friends))) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
+    const scan = await scanUploadedFile(bytes);
+    if (!scan.clean) {
+      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Файл не прошёл антивирусную проверку.' });
+      reply.header('Retry-After', '10');
+      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
+    }
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
     await mkdir(directory,{recursive:true});
@@ -115,6 +117,12 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
        WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'`,
       [params.data.serverId,request.authUser!.id,params.data.channelId]);
     if (!membership.rowCount) return reply.code(403).send({error:'membership_or_channel_required'});
+    const scan = await scanUploadedFile(bytes);
+    if (!scan.clean) {
+      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Файл не прошёл антивирусную проверку.' });
+      reply.header('Retry-After', '10');
+      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
+    }
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
     await mkdir(directory,{recursive:true});
