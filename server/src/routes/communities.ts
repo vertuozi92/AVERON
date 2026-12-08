@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { withMessageRateLimit } from '../message-rate-limit.js';
+import { rejectRestrictedMessaging } from '../account-restrictions.js';
 import { hasPermission } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
@@ -223,6 +224,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_message' });
     if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
+    const restriction = await rejectRestrictedMessaging(request.authUser!.id);
+    if (restriction) return reply.code(403).send(restriction);
     const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[params.data.channelId,params.data.serverId]);
     if (!channel.rowCount) return reply.code(404).send({ error: 'text_channel_not_found' });
     const limited = await withMessageRateLimit(request.authUser!.id, 'community', body.data.content, async (client) => {
