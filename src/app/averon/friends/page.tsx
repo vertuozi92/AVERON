@@ -112,7 +112,7 @@ function AttachmentImage({ attachment }: { attachment: Attachment }) {
   return <img src={url} alt={attachment.originalName} className="mt-2 max-h-64 max-w-full rounded-md object-contain" />;
 }
 
-export default function FriendsPage() {
+export default function FriendsPage(): React.JSX.Element {
   const [user, setUser] = useState<AveronSessionUser | null>(null);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -152,7 +152,7 @@ export default function FriendsPage() {
       if (active) setUser(profile);
     }).catch((e) => active && setError(e instanceof Error ? e.message : 'Ошибка загрузки'))
       .finally(() => active && setLoading(false));
-    return () => { active = false; recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop(); recordingStreamRef.current?.getTracks().forEach((track) => track.stop()); };
+    return () => { active = false; if (recorderRef.current?.state !== 'inactive') recorderRef.current?.stop(); recordingStreamRef.current?.getTracks().forEach((track) => track.stop()); };
   }, []);
 
   useEffect(() => {
