@@ -35,7 +35,7 @@ function date(value: string | null) {
   return value ? new Date(value).toLocaleString('ru-RU') : 'Нет данных';
 }
 
-export default function SecurityPage() {
+export default function SecurityPage(): React.JSX.Element {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -141,7 +141,7 @@ export default function SecurityPage() {
         ...options,
         challenge: decodeCredentialData(options.challenge),
         user: {...options.user, id: decodeCredentialData(options.user.id)},
-        excludeCredentials: options.excludeCredentials?.map((item:any)=>({...item,id:decodeCredentialData(item.id)}))
+        excludeCredentials: options.excludeCredentials?.map((item: { id: string; type?: PublicKeyCredentialType; transports?: AuthenticatorTransport[] }) => ({ ...item, id: decodeCredentialData(item.id) }))
       };
       const credential = await navigator.credentials.create({publicKey}) as PublicKeyCredential | null;
       if (!credential) throw new Error('Регистрация Passkey отменена.');
