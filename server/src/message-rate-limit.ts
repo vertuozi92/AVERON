@@ -24,7 +24,7 @@ export async function withMessageRateLimit<T>(
   work: (client: PoolClient) => Promise<T>
 ): Promise<LimitResult<T>> {
   const client = await db.connect();
-  const normalized = content.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  const normalized = content.trim().replace(/\s+/g, ' ').toLowerCase();
   const contentHash = normalized
     ? createHash('sha256').update(normalized, 'utf8').digest('hex')
     : null;
@@ -52,7 +52,7 @@ export async function withMessageRateLimit<T>(
       `SELECT
          count(*) FILTER (WHERE created_at > now() - interval '10 seconds')::int AS burst_count,
          count(*) FILTER (WHERE created_at > now() - interval '60 seconds')::int AS minute_count,
-         count(*) FILTER (WHERE $3::text IS NOT NULL AND content_hash=$3 AND created_at > now() - interval '60 seconds')::int AS duplicate_count,
+         count(*) FILTER (WHERE $3::text IS NOT NULL AND content_hash::text=$3 AND created_at > now() - interval '60 seconds')::int AS duplicate_count,
          min(created_at) FILTER (WHERE created_at > now() - interval '10 seconds') AS burst_oldest,
          min(created_at) FILTER (WHERE created_at > now() - interval '60 seconds') AS minute_oldest,
          min(created_at) FILTER (WHERE $3::text IS NOT NULL AND content_hash=$3 AND created_at > now() - interval '60 seconds') AS duplicate_oldest
