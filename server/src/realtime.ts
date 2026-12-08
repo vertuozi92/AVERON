@@ -29,6 +29,7 @@ export function attachRealtime(httpServer: HttpServer) {
   attachVoice(io);
 
   const onlineCounts = new Map<string, number>();
+  const handshakeWindows = new Map<string, { startedAt: number; count: number }>();
   const broadcastPresence = async (userId: string, online: boolean) => {
     const friends = await db.query<{ friend_id: string }>(
       'SELECT friend_id FROM friendships WHERE user_id = $1', [userId]
@@ -38,6 +39,17 @@ export function attachRealtime(httpServer: HttpServer) {
   };
 
   io.use(async (socket, next) => {
+    const address = socket.handshake.address || 'unknown';
+    const now = Date.now();
+    const window = handshakeWindows.get(address);
+    if (!window || now - window.startedAt >= 60_000) handshakeWindows.set(address, { startedAt: now, count: 1 });
+    else {
+      window.count += 1;
+      if (window.count > 60) return next(new Error('connection_rate_limited'));
+    }
+    if (handshakeWindows.size > 10_000) {
+      for (const [key, value] of handshakeWindows) if (now - value.startedAt >= 60_000) handshakeWindows.delete(key);
+    }
     try {
       // Never accept bearer tokens in the URL: query strings commonly leak into proxy logs.
       const token = typeof socket.handshake.auth?.token === 'string' ? socket.handshake.auth.token : '';
