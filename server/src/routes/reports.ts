@@ -90,7 +90,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
       );
       if ((reporterBurst.rows[0]?.count ?? 0) >= 5) {
         await recordRiskSignal(me, 'report_submission_burst', 10, {
-          reportsInLastHour: reporterBurst.rows[0].count
+          reportsInLastHour: reporterBurst.rows[0]?.count ?? 0
         });
       }
       const coordinated = await db.query<{ count: number }>(
