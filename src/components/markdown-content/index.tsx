@@ -116,8 +116,19 @@ const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(({ markdownTe
   };
 
   const parsed = markdownText.replace(/<@([^>]+)-([^>]+)-([^>]+)>/g, '<tag data-tag="$1-$2-$3"></tag>').replace(/<t:(\d+):(.*?)>/g, '<time data-timestamp="$1"></time>');
+  // First pass removes user-supplied raw HTML, including iframe/script markup.
   const sanitized = useMemo(() => DOMPurify.sanitize(parsed, { ALLOWED_TAGS, ALLOWED_ATTR }), [parsed]);
-  const converted = useMemo(() => fromTags(sanitized), [sanitized]);
+  // Custom tags are converted to embed markup after the first pass, so sanitize
+  // again. Only the known embed iframe tag is allowed in this second pass.
+  const converted = useMemo(() => {
+    const expanded = fromTags(sanitized);
+    return DOMPurify.sanitize(expanded, {
+      ALLOWED_TAGS: [...ALLOWED_TAGS, 'iframe'],
+      ALLOWED_ATTR: [...ALLOWED_ATTR, 'allow', 'data-emoji', 'data-name'],
+      FORBID_TAGS: ['script', 'style', 'svg', 'math', 'object', 'embed', 'form', 'input', 'textarea', 'button', 'meta', 'link'],
+      FORBID_ATTR: ['srcdoc', 'formaction']
+    });
+  }, [sanitized]);
 
   return (
     <div className={`markdown-content image-size-${imageSize}`} style={{ userSelect: isSelectable ? 'text' : 'none' }}>
