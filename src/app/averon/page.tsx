@@ -682,7 +682,7 @@ export default function AveronHomePage(): React.JSX.Element {
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="truncate text-sm font-semibold">{selectedServer?.name ?? 'Каналы'}</div>
             {selectedServer && ['owner', 'admin'].includes(selectedServer.role) && (
-              <a href={'/averon/manage/' + selectedServer.id} className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/60 hover:bg-white/5">
+              <a href={'/averon/manage?serverId=' + encodeURIComponent(selectedServer.id)} className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/60 hover:bg-white/5">
                 Управление
               </a>
             )}
