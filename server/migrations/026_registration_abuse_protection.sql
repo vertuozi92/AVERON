@@ -10,3 +10,6 @@ CREATE INDEX IF NOT EXISTS registration_attempts_ip_time_idx
 
 CREATE INDEX IF NOT EXISTS registration_attempts_email_time_idx
   ON registration_attempts(email_hash, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS registration_attempts_created_at_idx
+  ON registration_attempts(created_at);
