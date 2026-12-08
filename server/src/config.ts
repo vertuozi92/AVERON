@@ -42,13 +42,16 @@ const schema = z.object({
     if (!value.RESEND_API_KEY) reject('RESEND_API_KEY', 'RESEND_API_KEY is required in production for account recovery and security email');
     if (/\\.local(?:>|$)/i.test(value.EMAIL_FROM)) reject('EMAIL_FROM', 'Production sender must use a real verified domain');
     for (const field of ['PUBLIC_API_URL', 'PUBLIC_APP_URL'] as const) if (new URL(value[field]).protocol !== 'https:') reject(field, 'Production public URLs must use HTTPS');
-    for (const origin of value.CORS_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean)) {
+    const configuredOrigins = value.CORS_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean);
+    if (configuredOrigins.length === 0) reject('CORS_ORIGINS', 'At least one exact production HTTPS origin is required');
+    for (const origin of configuredOrigins) {
       try { const parsedOrigin = new URL(origin); if (parsedOrigin.protocol !== 'https:' || parsedOrigin.origin !== origin) reject('CORS_ORIGINS', 'Production CORS origins must be exact HTTPS origins without paths or wildcards'); }
       catch { reject('CORS_ORIGINS', 'Every CORS origin must be a valid exact origin'); }
     }
     try {
       const database = new URL(value.DATABASE_URL);
       if (!['postgres:', 'postgresql:'].includes(database.protocol)) reject('DATABASE_URL', 'Production database URL must use PostgreSQL');
+      if (!database.username || !database.password) reject('DATABASE_URL', 'Production database URL must include a dedicated username and password');
       if (/^(change_me|password|postgres)$/i.test(decodeURIComponent(database.password))) reject('DATABASE_URL', 'A default database password is not allowed in production');
     } catch { reject('DATABASE_URL', 'DATABASE_URL must be a valid PostgreSQL URL'); }
   }
