@@ -1,0 +1,50 @@
+name: Dependency Security Audit
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - averon/dark-theme
+  pull_request:
+  schedule:
+    - cron: '41 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  root-dependencies:
+    name: Audit desktop and web dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+      - name: Enable Yarn
+        run: |
+          npm install --global corepack
+          corepack enable
+      - name: Install locked dependencies
+        run: yarn install --frozen-lockfile
+      - name: Audit production dependencies
+        run: yarn audit --groups dependencies --level high
+
+  server-dependencies:
+    name: Audit API server dependencies
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package.json
+      - name: Resolve dependency lock for audit
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
