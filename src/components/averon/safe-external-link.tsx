@@ -10,7 +10,7 @@ type Props = {
   title?: string;
 };
 
-export function SafeExternalLink({ href, children, className, title }: Props) {
+export function SafeExternalLink({ href, children, className, title }: Props): React.JSX.Element {
   const [warning, setWarning] = useState<{ hostname: string | null; reasons: string[]; url: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const pendingWindow = useRef<Window | null>(null);
