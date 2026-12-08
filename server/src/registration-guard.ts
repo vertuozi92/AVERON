@@ -1,12 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { db } from './db.js';
+import { config } from './config.js';
 
 export type RegistrationGuardResult =
   | { allowed: true }
   | { allowed: false; retryAfterSeconds: number; reason: 'ip_rate_limited' | 'email_rate_limited' };
 
 function keyedDigest(value: string) {
-  return createHmac('sha256', process.env.JWT_SECRET || 'averon-registration-guard')
+  return createHmac('sha256', config.jwtSecret)
     .update(value, 'utf8')
     .digest('hex');
 }
@@ -55,7 +56,7 @@ export async function checkRegistrationAttempt(ipAddress: string, normalizedEmai
     );
     const row = result.rows[0];
     const waits: number[] = [];
-    let reason: RegistrationGuardResult extends { allowed: false; reason: infer R } ? R : never = 'ip_rate_limited';
+    let reason: 'ip_rate_limited' | 'email_rate_limited' = 'ip_rate_limited';
 
     if (row && row.ip_hour_count > 10 && row.ip_hour_oldest) {
       waits.push(Math.ceil((row.ip_hour_oldest.getTime() + 3_600_000 - Date.now()) / 1000));
