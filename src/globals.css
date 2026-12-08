@@ -1074,17 +1074,17 @@
 
 
 /* AVERON dark identity: graphite surfaces with restrained blue-violet accents. */
-:root {
+html {
   color-scheme: dark;
   --main-color: #8b5cf6;
-  --secondary-color: #ffffff;
+  --secondary-color: #fff;
   --header-image: linear-gradient(110deg, #111326 0%, #17152d 58%, #101a35 100%);
   --background: #11131d;
   --background-secondary: #171a27;
   --sidebar: #0d101a;
   --border: #292d40;
   --border-secondary: #454b68;
-  --box-shadow: 0 8px 28px #00000066;
+  --box-shadow: 0 8px 28px #0006;
   --hover: #8b5cf61c;
   --selected: #713de044;
   --footer-background: #10131f;
@@ -1111,8 +1111,8 @@
 }
 
 html, body {
-  background: var(--background) !important;
   color: var(--text-color);
+  background: var(--background) !important;
 }
 
 body {
@@ -1135,8 +1135,8 @@ input, select, textarea,
 .search-box,
 .search-input,
 .editable-markdown-container {
-  background-color: #111522 !important;
   color: var(--text-color) !important;
+  background-color: #111522 !important;
   border-color: var(--border) !important;
   box-shadow: none;
 }
@@ -1173,8 +1173,8 @@ input:focus, textarea:focus, select:focus,
 .popup-wrapper, .popup-content, .popup-body,
 .popup-footer, .popup-tabs, .popup-sidebar,
 .dialog-content {
-  background-color: var(--popup-background) !important;
   color: var(--text-color);
+  background-color: var(--popup-background) !important;
 }
 
 .popup-tabs, .popup-footer {
@@ -1194,8 +1194,8 @@ input:focus, textarea:focus, select:focus,
 .input-box table, .markdown-content table,
 .input-box table thead tr, .input-box table th,
 .markdown-content table thead, .markdown-content table tr th {
-  background-color: var(--background-secondary) !important;
   color: var(--text-color);
+  background-color: var(--background-secondary) !important;
   border-color: var(--border) !important;
 }
 
@@ -1205,8 +1205,8 @@ input:focus, textarea:focus, select:focus,
 
 .markdown-code-wrapper, .markdown-content pre,
 .markdown-content code {
-  background-color: #0c101b !important;
   color: #dfe4ff;
+  background-color: #0c101b !important;
   border-color: var(--border) !important;
 }
 
