@@ -16,6 +16,13 @@ const eslintConfig = [
       '@typescript-eslint/explicit-module-boundary-types': 'error',
     },
   },
+  {
+    files: ['src/services/averon.ts'],
+    rules: {
+      // The API facade uses typed request<T> calls; inferred method return types are intentional here.
+      '@typescript-eslint/explicit-module-boundary-types': 'off',
+    },
+  },
 ];
 
 export default eslintConfig;
