@@ -29,7 +29,25 @@ const reportBody=z.object({
   directMessageId:z.string().uuid().optional()
 }).strict().refine(v=>!(v.communityMessageId&&v.directMessageId),{message:'Only one message reference is allowed'});
 
+const findingSchema=z.enum(['substantiated','unsubstantiated','inconclusive']);
+async function recordReputationFinding(reportId:string,actorId:string,targetUserId:string,finding:'substantiated'|'unsubstantiated'|'inconclusive'){
+  const delta=finding==='substantiated'?-12:0;
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[targetUserId]);
+    const previous=await client.query<{delta:number}>('SELECT delta FROM account_reputation_events WHERE source_report_id=$1 FOR UPDATE',[reportId]);
+    const previousDelta=previous.rows[0]?.delta??0;
+    await client.query('INSERT INTO account_reputation_events(user_id,source_report_id,actor_id,finding,delta) VALUES($1,$2,$3,$4,$5) ON CONFLICT(source_report_id) DO UPDATE SET finding=EXCLUDED.finding,delta=EXCLUDED.delta,actor_id=EXCLUDED.actor_id',[targetUserId,reportId,actorId,finding,delta]);
+    await client.query('UPDATE users SET reputation_score=GREATEST(0,LEAST(100,reputation_score+$2)) WHERE id=$1',[targetUserId,delta-previousDelta]);
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+}
 export async function registerReportRoutes(app:FastifyInstance) {
+  app.get('/me/reputation',{preHandler:requireAuth},async(request)=>{
+    const result=await db.query('SELECT u.reputation_score AS "score",u.email_verified_at AS "emailVerifiedAt",u.created_at AS "createdAt",(SELECT COUNT(*)::int FROM account_reputation_events e WHERE e.user_id=u.id AND e.finding=\'substantiated\') AS "confirmedFindings" FROM users u WHERE u.id=$1',[request.authUser!.id]);
+    return {reputation:result.rows[0]};
+  });
   app.post('/reports',{preHandler:requireAuth},async(request,reply)=>{
     const body=reportBody.safeParse(request.body);
     if(!body.success)return reply.code(400).send({error:'invalid_report',details:body.error.flatten()});
@@ -90,7 +108,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
 
   app.patch('/servers/:serverId/reports/:reportId',{preHandler:requireAuth},async(request,reply)=>{
     const p=z.object({serverId:z.string().uuid(),reportId:z.string().uuid()}).safeParse(request.params);
-    const b=z.object({status:z.enum(['reviewing','resolved','dismissed']),resolutionNote:z.string().trim().max(1000).default('')}).strict().safeParse(request.body);
+    const b=z.object({status:z.enum(['reviewing','resolved','dismissed']),resolutionNote:z.string().trim().max(1000).default(''),finding:findingSchema.optional()}).strict().safeParse(request.body);
     if(!p.success||!b.success)return reply.code(400).send({error:'invalid_report_update'});
     if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_reports'))return reply.code(403).send({error:'manage_reports_permission_required'});
     const updated=await db.query(
@@ -98,6 +116,7 @@ export async function registerReportRoutes(app:FastifyInstance) {
        WHERE id=$1 AND server_id=$2 RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
       [p.data.reportId,p.data.serverId,b.data.status,request.authUser!.id,b.data.resolutionNote]);
     if(!updated.rowCount)return reply.code(404).send({error:'report_not_found'});
+    if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,updated.rows[0].targetUserId,b.data.finding);
     await db.query(
       `INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details)
        VALUES($1,$2,$3,'report_reviewed',$4::jsonb)`,
