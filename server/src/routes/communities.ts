@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { db } from '../db.js';
 import { withMessageRateLimit } from '../message-rate-limit.js';
 import { rejectRestrictedMessaging } from '../account-restrictions.js';
+import { recordCommunityJoinSignal } from '../account-risk.js';
 import { hasPermission } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
@@ -132,7 +133,16 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!server.rowCount) return reply.code(404).send({ error: 'public_server_not_found' });
     const banned=await db.query("SELECT 1 FROM community_bans WHERE server_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>now())",[params.data.serverId,request.authUser!.id]);
     if (banned.rowCount) return reply.code(403).send({ error: 'banned_from_server' });
-    await db.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'member') ON CONFLICT DO NOTHING",[params.data.serverId,request.authUser!.id]);
+    const joined = await db.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'member') ON CONFLICT DO NOTHING RETURNING user_id",[params.data.serverId,request.authUser!.id]);
+    if (joined.rowCount) {
+      try {
+        const burst = await db.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM community_members WHERE server_id=$1 AND joined_at>now()-interval '10 minutes'",
+          [params.data.serverId]
+        );
+        await recordCommunityJoinSignal(params.data.serverId, burst.rows[0]?.count ?? 0);
+      } catch { /* Community joining must not fail if risk telemetry is unavailable. */ }
+    }
     return { joined: true };
   });
 
