@@ -79,8 +79,8 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     }
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
-    await mkdir(directory,{recursive:true});
-    await writeFile(join(directory,storageKey),bytes,{flag:'wx'});
+    await mkdir(directory,{recursive:true,mode:0o700});
+    await writeFile(join(directory,storageKey),bytes,{flag:'wx',mode:0o600});
     try {
       const result = await db.query(
         `INSERT INTO direct_message_attachments(uploader_id,recipient_id,storage_key,original_name,mime_type,size_bytes)
