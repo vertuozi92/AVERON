@@ -1,0 +1,135 @@
+import 'dotenv/config';
+import { randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+
+const MAGIC = Buffer.from('AVERONBK1');
+const HEADER_SIZE = MAGIC.length + 12;
+const TAG_SIZE = 16;
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+}
+function keyBytes() {
+  const value = required('BACKUP_ENCRYPTION_KEY');
+  const key = Buffer.from(value, 'base64');
+  if (key.length !== 32 || key.toString('base64') !== value) {
+    throw new Error('BACKUP_ENCRYPTION_KEY must be canonical base64 for exactly 32 random bytes');
+  }
+  return key;
+}
+function connectionEnv(connectionString) {
+  const url = new URL(connectionString);
+  if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Only PostgreSQL connection URLs are supported');
+  const env = { ...process.env, PGHOST: decodeURIComponent(url.hostname), PGDATABASE: decodeURIComponent(url.pathname.slice(1)), PGUSER: decodeURIComponent(url.username) };
+  if (url.port) env.PGPORT = url.port;
+  if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
+  const sslmode = url.searchParams.get('sslmode');
+  if (sslmode) env.PGSSLMODE = sslmode;
+  return env;
+}
+function run(command, args, env, stdio = 'inherit') {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env, stdio });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => code === 0 ? resolve() : reject(new Error(`${command} failed (${signal ?? code})`)));
+  });
+}
+async function backupDir() {
+  const dir = path.resolve(process.env.BACKUP_DIR || './backups');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const info = await lstat(dir);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('BACKUP_DIR must be a real directory, not a symlink');
+  await chmod(dir, 0o700);
+  return dir;
+}
+async function encryptDump(dumpPath, outputPath, key) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
+  output.write(Buffer.concat([MAGIC, nonce]));
+  await pipeline(createReadStream(dumpPath), cipher, output);
+  await appendFile(outputPath, cipher.getAuthTag(), { mode: 0o600 });
+  await chmod(outputPath, 0o600);
+}
+async function decryptArchive(archivePath, outputPath, key) {
+  const info = await stat(archivePath);
+  if (!info.isFile() || info.size <= HEADER_SIZE + TAG_SIZE) throw new Error('Backup archive is invalid or too small');
+  const handle = await readFile(archivePath);
+  if (!handle.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Unknown backup format');
+  const nonce = handle.subarray(MAGIC.length, HEADER_SIZE);
+  const tag = handle.subarray(handle.length - TAG_SIZE);
+  const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+  decipher.setAuthTag(tag);
+  const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
+  await pipeline(createReadStream(archivePath, { start: HEADER_SIZE, end: info.size - TAG_SIZE - 1 }), decipher, output);
+  await chmod(outputPath, 0o600);
+}
+async function main() {
+  const [command, archiveArg] = process.argv.slice(2);
+  const key = keyBytes();
+  const sourceUrl = required('DATABASE_URL');
+  const source = new URL(sourceUrl);
+  const dbEnv = connectionEnv(sourceUrl);
+
+  if (command === 'backup') {
+    const dir = await backupDir();
+    const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+    const finalPath = path.join(dir, `averon-${stamp}.avbak`);
+    const work = await mkdtemp(path.join(tmpdir(), 'averon-backup-'));
+    const dumpPath = path.join(work, 'database.dump');
+    const encryptedTemp = path.join(dir, `.pending-${randomBytes(8).toString('hex')}.avbak`);
+    try {
+      await run(process.env.PG_DUMP_PATH || 'pg_dump', ['--format=custom', '--no-owner', '--no-acl', '--file', dumpPath], dbEnv);
+      await encryptDump(dumpPath, encryptedTemp, key);
+      await rename(encryptedTemp, finalPath);
+      const keep = Math.max(1, Math.min(90, Number(process.env.BACKUP_RETENTION_DAYS || 14)));
+      const cutoff = Date.now() - keep * 86400000;
+      const archives = (await readdir(dir)).filter(name => /^averon-.*\\.avbak$/.test(name)).sort();
+      for (const name of archives) {
+        const file = path.join(dir, name);
+        const info = await lstat(file);
+        if (info.isFile() && info.mtimeMs < cutoff && archives.length > 1) await rm(file);
+      }
+      console.log(`Encrypted backup created: ${finalPath}`);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+      await rm(encryptedTemp, { force: true });
+    }
+    return;
+  }
+
+  if (!archiveArg) throw new Error('Usage: backup | verify <archive.avbak> | restore <archive.avbak>');
+  const archivePath = path.resolve(archiveArg);
+  const work = await mkdtemp(path.join(tmpdir(), 'averon-restore-'));
+  const dumpPath = path.join(work, 'database.dump');
+  try {
+    await decryptArchive(archivePath, dumpPath, key);
+    if (command === 'verify') {
+      await run(process.env.PG_RESTORE_PATH || 'pg_restore', ['--list', dumpPath], process.env);
+      console.log('Backup authentication and PostgreSQL archive index are valid.');
+      return;
+    }
+    if (command !== 'restore') throw new Error('Unknown command');
+    if (process.env.NODE_ENV === 'production') throw new Error('Restore is disabled when NODE_ENV=production. Restore into an isolated recovery environment.');
+    if (process.env.CONFIRM_RESTORE !== 'RESTORE-AVERON-DATABASE') throw new Error('Set CONFIRM_RESTORE=RESTORE-AVERON-DATABASE to confirm the destructive operation.');
+    const targetUrl = required('RESTORE_DATABASE_URL');
+    const target = new URL(targetUrl);
+    if (target.host === source.host && target.pathname === source.pathname) throw new Error('Refusing to restore over DATABASE_URL');
+    const targetEnv = connectionEnv(targetUrl);
+    await run(process.env.PG_RESTORE_PATH || 'pg_restore', ['--exit-on-error', '--no-owner', '--no-acl', '--dbname', targetEnv.PGDATABASE], targetEnv);
+    console.log('Restore completed. Review the target database before switching application traffic.');
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+main().catch(error => {
+  console.error(error instanceof Error ? error.message : 'Backup operation failed');
+  process.exitCode = 1;
+});
