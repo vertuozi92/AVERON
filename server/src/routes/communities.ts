@@ -7,6 +7,7 @@ import { withMessageRateLimit } from '../message-rate-limit.js';
 import { rejectRestrictedMessaging } from '../account-restrictions.js';
 import { recordCommunityJoinSignal } from '../account-risk.js';
 import { hasPermission } from '../permissions.js';
+import { checkApiActionLimit } from '../api-abuse-guard.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -60,6 +61,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.post('/servers', { preHandler: requireAuth }, async (request, reply) => {
     const body = createServerSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_server', details: body.error.flatten() });
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_create', { userLimit: 3, userWindowSeconds: 3600, ipLimit: 15, ipWindowSeconds: 3600 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const client = await db.connect();
     try {
       await client.query('BEGIN');
@@ -114,6 +117,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.get('/servers/discover', { preHandler: requireAuth }, async (request, reply) => {
     const query = z.object({ q: z.string().trim().max(64).optional() }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_query' });
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_discover', { userLimit: 30, userWindowSeconds: 60, ipLimit: 120, ipWindowSeconds: 60 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const result = await db.query(
       `SELECT s.id, s.name, s.description, s.owner_id AS "ownerId",
               (SELECT count(*)::int FROM community_members m WHERE m.server_id=s.id) AS "memberCount"
@@ -129,6 +134,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.post('/servers/:serverId/join', { preHandler: requireAuth }, async (request, reply) => {
     const params=idParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_join', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const server=await db.query("SELECT id FROM community_servers WHERE id=$1 AND visibility='public'",[params.data.serverId]);
     if (!server.rowCount) return reply.code(404).send({ error: 'public_server_not_found' });
     const banned=await db.query("SELECT 1 FROM community_bans WHERE server_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>now())",[params.data.serverId,request.authUser!.id]);
