@@ -119,6 +119,7 @@
     "nanoid": "^3.3.18",
     "prosemirror-view": "^1.42.3",
     "source-map-js": "^1.2.2",
-    "**/ws": "8.23.0"
+    "**/ws": "8.23.0",
+    "discord-rpc/ws": "7.5.14"
   }
 }
