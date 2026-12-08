@@ -52,3 +52,35 @@ export async function recordCoordinatedReportSignal(targetUserId: string, distin
     [targetUserId, JSON.stringify({ distinctReporters, windowMinutes: 15, purpose: 'protective_review' })]
   );
 }
+
+/** Detects a join raid against a community without penalizing members or the community. */
+export async function recordCommunityJoinSignal(serverId: string, recentJoins: number): Promise<void> {
+  if (recentJoins < 10) return;
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`community-risk:${serverId}:join-burst`]
+    );
+    const recent = await client.query(
+      `SELECT 1 FROM suspicious_activity_events
+       WHERE community_id=$1 AND signal_type='community_join_burst'
+         AND created_at>now()-interval '30 minutes' LIMIT 1`,
+      [serverId]
+    );
+    if (!recent.rowCount) {
+      await client.query(
+        `INSERT INTO suspicious_activity_events(community_id,signal_type,risk_points,details)
+         VALUES($1,'community_join_burst',0,$2::jsonb)`,
+        [serverId, JSON.stringify({ joinsInLastTenMinutes: recentJoins, purpose: 'protective_review' })]
+      );
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
