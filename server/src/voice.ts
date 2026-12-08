@@ -9,6 +9,8 @@ type Ack = (result: Record<string, unknown> & { ok: boolean; error?: string }) =
 type Peer = {
   socket: Socket;
   userId: string;
+  serverId: string;
+  channelId: string;
   username: string;
   transports: Map<string, WebRtcTransport>;
   producers: Map<string, Producer>;
@@ -55,7 +57,11 @@ async function canJoinVoice(serverId: string, channelId: string, userId: string)
   const result = await db.query(
     `SELECT 1 FROM community_members m
      JOIN community_channels c ON c.server_id=m.server_id
-     WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='voice'`,
+     WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='voice'
+       AND NOT EXISTS (
+         SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())
+       )`,
     [serverId, userId, channelId]
   );
   return Boolean(result.rowCount);
@@ -112,9 +118,13 @@ export function attachVoice(io: Server) {
         }
         await leaveVoice(io, socket, userId);
         const room = await getRoom(parsed.data.channelId);
+        if (room.peers.size >= 50) { ack?.({ ok: false, error: 'voice_room_full' }); return; }
+        for (const existing of room.peers.values()) {
+          if (existing.userId === userId) await leaveVoice(io, existing.socket, userId, parsed.data.channelId);
+        }
         const profile = await db.query<{ username: string }>('SELECT username FROM users WHERE id=$1', [userId]);
         const username = profile.rows[0]?.username ?? 'Участник';
-        const peer: Peer = { socket, userId, username, transports: new Map(), producers: new Map(), consumers: new Map(), moderatedMuted: false };
+        const peer: Peer = { socket, userId, serverId: parsed.data.serverId, channelId: parsed.data.channelId, username, transports: new Map(), producers: new Map(), consumers: new Map(), moderatedMuted: false };
         room.peers.set(socket.id, peer);
         await socket.join(`voice:${parsed.data.channelId}`);
         const existingProducers = [...room.peers.values()]
@@ -137,7 +147,9 @@ export function attachVoice(io: Server) {
       try {
         const room = rooms.get(parsed.data.channelId);
         const peer = room && findPeer(room, socket);
-        if (!room || !peer) { ack?.({ ok: false, error: 'not_in_voice_channel' }); return; }
+        if (!room || !peer || peer.channelId !== parsed.data.channelId) { ack?.({ ok: false, error: 'not_in_voice_channel' }); return; }
+        if (!await canJoinVoice(peer.serverId, peer.channelId, userId)) { await leaveVoice(io, socket, userId, peer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
+        if (peer.transports.size >= 2 || [...peer.transports.values()].some((item) => item.appData.direction === parsed.data.direction)) { ack?.({ ok: false, error: 'transport_limit_reached' }); return; }
         const transport = await room.router.createWebRtcTransport({
           listenInfos: transportOptions(),
           enableUdp: true,
@@ -147,6 +159,7 @@ export function attachVoice(io: Server) {
           appData: { userId, direction: parsed.data.direction }
         });
         peer.transports.set(transport.id, transport);
+        transport.on('close', () => peer.transports.delete(transport.id));
         transport.on('dtlsstatechange', (state) => { if (state === 'closed') transport.close(); });
         ack?.({
           ok: true,
@@ -169,7 +182,7 @@ export function attachVoice(io: Server) {
       const room = rooms.get(parsed.data.channelId);
       const peer = room && findPeer(room, socket);
       const transport = peer?.transports.get(parsed.data.transportId);
-      if (!transport) { ack?.({ ok: false, error: 'transport_not_found' }); return; }
+      if (!transport || transport.appData.direction !== 'send' && transport.appData.direction !== 'recv') { ack?.({ ok: false, error: 'transport_not_found' }); return; }
       try {
         await transport.connect({ dtlsParameters: parsed.data.dtlsParameters as DtlsParameters });
         ack?.({ ok: true });
@@ -185,7 +198,9 @@ export function attachVoice(io: Server) {
       const room = rooms.get(parsed.data.channelId);
       const peer = room && findPeer(room, socket);
       const transport = peer?.transports.get(parsed.data.transportId);
-      if (!room || !peer || !transport) { ack?.({ ok: false, error: 'transport_not_found' }); return; }
+      if (!room || !peer || !transport || transport.appData.direction !== 'send') { ack?.({ ok: false, error: 'send_transport_required' }); return; }
+      if (!await canJoinVoice(peer.serverId, peer.channelId, userId)) { await leaveVoice(io, socket, userId, peer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
+      if (peer.producers.size >= 3 || (parsed.data.kind === 'video' && [...peer.producers.values()].some((item) => item.kind === 'video')) || (parsed.data.kind === 'audio' && [...peer.producers.values()].filter((item) => item.kind === 'audio').length >= 2)) { ack?.({ ok: false, error: 'producer_limit_reached' }); return; }
       try {
         const producer = await transport.produce({
           kind: parsed.data.kind as MediaKind,
@@ -194,6 +209,7 @@ export function attachVoice(io: Server) {
         peer.producers.set(producer.id, producer);
         if (producer.kind === 'audio' && peer.moderatedMuted) await producer.pause();
         producer.on('transportclose', () => peer.producers.delete(producer.id));
+        producer.on('close', () => peer.producers.delete(producer.id));
         socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:new-producer', {
           producerId: producer.id, userId, username: peer.username, kind: producer.kind
         });
@@ -279,7 +295,8 @@ export function attachVoice(io: Server) {
       const transport = peer?.transports.get(parsed.data.transportId);
       const producerPeer = room && [...room.peers.values()].find((item) => item.producers.has(parsed.data.producerId));
       const producer = producerPeer?.producers.get(parsed.data.producerId);
-      if (!room || !peer || !transport || !producer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
+      if (!room || !peer || !transport || transport.appData.direction !== 'recv' || !producer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
+      if (peer.consumers.size >= 32) { ack?.({ ok: false, error: 'consumer_limit_reached' }); return; }
       try {
         const rtpCapabilities = parsed.data.rtpCapabilities as RtpCapabilities;
         if (!room.router.canConsume({ producerId: producer.id, rtpCapabilities })) {
@@ -308,7 +325,7 @@ export function attachVoice(io: Server) {
       if (!parsed.success) { ack?.({ ok: false, error: 'invalid_payload' }); return; }
       const peer = rooms.get(parsed.data.channelId) && findPeer(rooms.get(parsed.data.channelId)!, socket);
       const consumer = peer?.consumers.get(parsed.data.consumerId);
-      if (!consumer) { ack?.({ ok: false, error: 'consumer_not_found' }); return; }
+      if (!peer || peer.channelId !== parsed.data.channelId || !consumer) { ack?.({ ok: false, error: 'consumer_not_found' }); return; }
       try { await consumer.resume(); ack?.({ ok: true }); }
       catch { ack?.({ ok: false, error: 'consumer_resume_failed' }); }
     });
@@ -318,7 +335,7 @@ export function attachVoice(io: Server) {
       if (!parsed.success) return;
       const room = rooms.get(parsed.data.channelId);
       const peer = room && findPeer(room, socket);
-      if (!peer) return;
+      if (!peer || peer.channelId !== parsed.data.channelId) return;
       socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:speaking', {
         userId, speaking: parsed.data.speaking
       });
