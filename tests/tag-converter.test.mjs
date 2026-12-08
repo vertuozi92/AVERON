@@ -42,5 +42,5 @@ test('unsafe embed identifiers are not converted into iframes', () => {
 test('user tags escape quotes and markup before creating HTML', () => {
   const html = fromTags("<tag data-tag='x\" onmouseover=alert(1)-2-male'></tag>");
   assert.doesNotMatch(html, /data-name='[^']*\"/i);
-  assert.match(html, /&amp;#39;/);
+  assert.match(html, /&quot;/);
 });
