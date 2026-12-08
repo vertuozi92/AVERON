@@ -23,12 +23,12 @@ async function main() {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      await client.query(
+      const updateResult = await client.query(
         'UPDATE users SET two_factor_secret=$2,two_factor_pending_secret=$3 WHERE id=$1 AND two_factor_secret IS NOT DISTINCT FROM $4 AND two_factor_pending_secret IS NOT DISTINCT FROM $5',
         [row.id, currentSecret, pendingSecret, row.two_factor_secret, row.two_factor_pending_secret]
       );
       await client.query('COMMIT');
-      if (result.rowCount) updated += 1;
+      if (updateResult.rowCount) updated += 1;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
