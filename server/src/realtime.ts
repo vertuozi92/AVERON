@@ -4,11 +4,12 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './db.js';
+import { withMessageRateLimit } from './message-rate-limit.js';
 import { attachVoice } from './voice.js';
 
 type AuthenticatedUser = { id: string; email: string; sessionId: string };
 type SocketData = { user: AuthenticatedUser };
-type Ack = (result: { ok: boolean; error?: string; message?: unknown; seq?: number; t?: number }) => void;
+type Ack = (result: { ok: boolean; error?: string; message?: unknown; retryAfterSeconds?: number; seq?: number; t?: number }) => void;
 
 const channelJoinSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid()});
 const channelMessageSchema=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().max(4000).default(''),attachmentId:z.string().uuid().optional()}).refine((value)=>value.content.length>0 || Boolean(value.attachmentId));
@@ -129,24 +130,29 @@ export function attachRealtime(httpServer: HttpServer) {
             [parsed.data.attachmentId,parsed.data.serverId,parsed.data.channelId,user.id]);
           if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
         }
-        const inserted=await db.query(
-          `INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4)
-           RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
-          [parsed.data.channelId,parsed.data.serverId,user.id,parsed.data.content]);
-        const message=inserted.rows[0];
-        let attachment=null;
-        if(parsed.data.attachmentId){
-          const linked=await db.query(
-            `UPDATE community_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL
-             RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
-            [message.id,parsed.data.attachmentId,user.id]);
-          attachment=linked.rows[0] ?? null;
-          if(!attachment){await db.query('DELETE FROM community_messages WHERE id=$1',[message.id]);ack?.({ok:false,error:'attachment_not_found'});return;}
-        }
-        const fullMessage={...message,attachment};
-        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message:fullMessage});
-        ack?.({ok:true,message:fullMessage});
-      }catch{ack?.({ok:false,error:'internal_error'});}
+        const limited=await withMessageRateLimit(user.id,'community',parsed.data.content,async(client)=>{
+          const inserted=await client.query(
+            `INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4)
+             RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
+            [parsed.data.channelId,parsed.data.serverId,user.id,parsed.data.content]);
+          const message=inserted.rows[0];
+          let attachment=null;
+          if(parsed.data.attachmentId){
+            const linked=await client.query(
+              `UPDATE community_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL
+               RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
+              [message.id,parsed.data.attachmentId,user.id]);
+            attachment=linked.rows[0] ?? null;
+            if(!attachment) throw new Error('attachment_not_found');
+          }
+          return {...message,attachment};
+        });
+        if(!limited.ok){ack?.({ok:false,error:limited.reason,retryAfterSeconds:limited.retryAfterSeconds});return;}
+        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message:limited.value});
+        ack?.({ok:true,message:limited.value});
+      }catch(error){
+        ack?.({ok:false,error:error instanceof Error && error.message==='attachment_not_found'?'attachment_not_found':'internal_error'});
+      }
     });
 
 
@@ -166,31 +172,37 @@ export function attachRealtime(httpServer: HttpServer) {
           const pending=await db.query('SELECT 1 FROM direct_message_attachments WHERE id=$1 AND uploader_id=$2 AND recipient_id=$3 AND message_id IS NULL',[parsed.data.attachmentId,user.id,parsed.data.recipientId]);
           if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
         }
-        const inserted=await db.query(
-          `INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3)
-           RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,created_at AS "createdAt",read_at AS "readAt"`,
-          [user.id,parsed.data.recipientId,parsed.data.content]);
-        const message=inserted.rows[0];
-        let attachment=null;
-        if(parsed.data.attachmentId){
-          const linked=await db.query(
-            `UPDATE direct_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND recipient_id=$4 AND message_id IS NULL
-             RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
-            [message.id,parsed.data.attachmentId,user.id,parsed.data.recipientId]);
-          attachment=linked.rows[0] ?? null;
-          if(!attachment){await db.query('DELETE FROM direct_messages WHERE id=$1',[message.id]);ack?.({ok:false,error:'attachment_not_found'});return;}
-        }
+        const limited=await withMessageRateLimit(user.id,'dm',parsed.data.content,async(client)=>{
+          const inserted=await client.query(
+            `INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3)
+             RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,created_at AS "createdAt",read_at AS "readAt"`,
+            [user.id,parsed.data.recipientId,parsed.data.content]);
+          const message=inserted.rows[0];
+          let attachment=null;
+          if(parsed.data.attachmentId){
+            const linked=await client.query(
+              `UPDATE direct_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND recipient_id=$4 AND message_id IS NULL
+               RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
+              [message.id,parsed.data.attachmentId,user.id,parsed.data.recipientId]);
+            attachment=linked.rows[0] ?? null;
+            if(!attachment) throw new Error('attachment_not_found');
+          }
+          return {...message,attachment};
+        });
+        if(!limited.ok){ack?.({ok:false,error:limited.reason,retryAfterSeconds:limited.retryAfterSeconds});return;}
+        const message=limited.value;
         const actor=await db.query('SELECT username FROM users WHERE id=$1',[user.id]);
         const notification=await db.query(
           `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
            VALUES($1,$2,'direct_message','Новое сообщение',$3,$4)
            RETURNING id,kind,title,body,resource_id AS "resourceId",created_at AS "createdAt",read_at AS "readAt",actor_id AS "actorId"`,
           [parsed.data.recipientId,user.id,actor.rows[0]?.username || 'Пользователь',message.id]);
-        const fullMessage={...message,attachment};
         io.to(`user:${parsed.data.recipientId}`).emit('averon:notification:new',{notification:notification.rows[0]});
-        io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message:fullMessage});
-        ack?.({ok:true,message:fullMessage});
-      }catch{ack?.({ok:false,error:'internal_error'});}
+        io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message});
+        ack?.({ok:true,message});
+      }catch(error){
+        ack?.({ok:false,error:error instanceof Error && error.message==='attachment_not_found'?'attachment_not_found':'internal_error'});
+      }
     });
 
 
