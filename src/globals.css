@@ -1072,7 +1072,6 @@
   border-radius: 4px;
 }
 
-
 /* AVERON dark identity: graphite surfaces with restrained blue-violet accents. */
 html {
   color-scheme: dark;
@@ -1111,7 +1110,8 @@ html {
   --popup-background: #151827;
 }
 
-html, body {
+html,
+body {
   color: var(--text-color);
   background: var(--background) !important;
 }
@@ -1120,15 +1120,21 @@ body {
   color-scheme: dark;
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   color: var(--text-color);
 }
 
-input::placeholder, textarea::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: var(--text-color-quinary);
 }
 
-input, select, textarea,
+input,
+select,
+textarea,
 .input-box input[type='text'],
 .input-box input[type='number'],
 .input-box textarea,
@@ -1142,8 +1148,11 @@ input, select, textarea,
   box-shadow: none;
 }
 
-input:focus, textarea:focus, select:focus,
-.input-box input:focus, .input-box textarea:focus,
+input:focus,
+textarea:focus,
+select:focus,
+.input-box input:focus,
+.input-box textarea:focus,
 .search-box:focus-within {
   border-color: #7952df !important;
   box-shadow: 0 0 0 2px #7952df2b;
@@ -1161,28 +1170,36 @@ input:focus, textarea:focus, select:focus,
   border-color: #6650a8 !important;
 }
 
-.button-primary, .button-success {
+.button-primary,
+.button-success {
   color: #fff !important;
   background: linear-gradient(110deg, #6740d5, #2879d8) !important;
   border-color: #8060eb !important;
 }
 
-.button-primary:hover, .button-success:hover {
+.button-primary:hover,
+.button-success:hover {
   filter: brightness(1.12);
 }
 
-.popup-wrapper, .popup-content, .popup-body,
-.popup-footer, .popup-tabs, .popup-sidebar,
+.popup-wrapper,
+.popup-content,
+.popup-body,
+.popup-footer,
+.popup-tabs,
+.popup-sidebar,
 .dialog-content {
   color: var(--text-color);
   background-color: var(--popup-background) !important;
 }
 
-.popup-tabs, .popup-footer {
+.popup-tabs,
+.popup-footer {
   border-color: var(--border) !important;
 }
 
-.popup-tab.active, .popup-sidebar-tab.active {
+.popup-tab.active,
+.popup-sidebar-tab.active {
   color: #fff !important;
   background: #35265e !important;
   border-color: #6848b2 !important;
@@ -1192,19 +1209,24 @@ input:focus, textarea:focus, select:focus,
   background: linear-gradient(90deg, #8055e8, #287ed8) !important;
 }
 
-.input-box table, .markdown-content table,
-.input-box table thead tr, .input-box table th,
-.markdown-content table thead, .markdown-content table tr th {
+.input-box table,
+.markdown-content table,
+.input-box table thead tr,
+.input-box table th,
+.markdown-content table thead,
+.markdown-content table tr th {
   color: var(--text-color);
   background-color: var(--background-secondary) !important;
   border-color: var(--border) !important;
 }
 
-.input-box table td, .markdown-content table tr td {
+.input-box table td,
+.markdown-content table tr td {
   border-color: var(--border) !important;
 }
 
-.markdown-code-wrapper, .markdown-content pre,
+.markdown-code-wrapper,
+.markdown-content pre,
 .markdown-content code {
   color: #dfe4ff;
   background-color: #0c101b !important;

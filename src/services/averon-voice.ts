@@ -6,16 +6,29 @@ export type VoiceParticipant = { userId: string; username: string; speaking: boo
 export type VoiceScreenShare = { userId: string; username: string; stream: MediaStream };
 export type VoiceAudioDevice = { deviceId: string; label: string };
 type VoiceAck = { ok: boolean; error?: string; routerRtpCapabilities?: MediasoupTypes.RtpCapabilities; peers?: VoicePeer[] };
-type TransportAck = { ok: boolean; error?: string; transport?: {
-  id: string; iceParameters: MediasoupTypes.IceParameters;
-  iceCandidates: MediasoupTypes.IceCandidate[]; dtlsParameters: MediasoupTypes.DtlsParameters;
-  sctpParameters?: MediasoupTypes.SctpParameters;
-} };
-type ConsumerAck = { ok: boolean; error?: string; consumer?: {
-  id: string; producerId: string; kind: 'audio' | 'video';
-  rtpParameters: MediasoupTypes.RtpParameters; type: MediasoupTypes.ConsumerType;
-  producerPaused: boolean;
-} };
+type TransportAck = {
+  ok: boolean;
+  error?: string;
+  transport?: {
+    id: string;
+    iceParameters: MediasoupTypes.IceParameters;
+    iceCandidates: MediasoupTypes.IceCandidate[];
+    dtlsParameters: MediasoupTypes.DtlsParameters;
+    sctpParameters?: MediasoupTypes.SctpParameters;
+  };
+};
+type ConsumerAck = {
+  ok: boolean;
+  error?: string;
+  consumer?: {
+    id: string;
+    producerId: string;
+    kind: 'audio' | 'video';
+    rtpParameters: MediasoupTypes.RtpParameters;
+    type: MediasoupTypes.ConsumerType;
+    producerPaused: boolean;
+  };
+};
 
 function emitAck<T>(event: string, payload: unknown): Promise<T> {
   const socket = averon.socket();
@@ -83,14 +96,20 @@ export class AveronVoiceSession {
       this.autoGainControl = options.autoGainControl;
       return;
     }
-    const nextStream = await navigator.mediaDevices.getUserMedia({ audio: {
-      ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
-      echoCancellation: true,
-      noiseSuppression: options.noiseSuppression,
-      autoGainControl: options.autoGainControl
-    }, video: false });
+    const nextStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
+        echoCancellation: true,
+        noiseSuppression: options.noiseSuppression,
+        autoGainControl: options.autoGainControl,
+      },
+      video: false,
+    });
     const nextTrack = nextStream.getAudioTracks()[0];
-    if (!nextTrack) { nextStream.getTracks().forEach((track) => track.stop()); throw new Error('Микрофон не предоставил аудиопоток'); }
+    if (!nextTrack) {
+      nextStream.getTracks().forEach((track) => track.stop());
+      throw new Error('Микрофон не предоставил аудиопоток');
+    }
     try {
       await this.microphoneProducer.replaceTrack({ track: nextTrack });
       const previous = this.stream;
@@ -111,19 +130,33 @@ export class AveronVoiceSession {
   private async applyOutputDevice(element: HTMLAudioElement): Promise<void> {
     if (!this.outputDeviceId) return;
     const media = element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> };
-    if (media.setSinkId) { try { await media.setSinkId(this.outputDeviceId); } catch { /* Device may have disappeared. */ } }
+    if (media.setSinkId) {
+      try {
+        await media.setSinkId(this.outputDeviceId);
+      } catch {
+        /* Device may have disappeared. */
+      }
+    }
   }
   async setInputDevice(deviceId: string): Promise<void> {
     if (!this.channelId || !this.sendTransport || !this.microphoneProducer) {
       this.inputDeviceId = deviceId;
       return;
     }
-    const nextStream = await navigator.mediaDevices.getUserMedia({ audio: {
-      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-      echoCancellation: true, noiseSuppression: this.noiseSuppression, autoGainControl: this.autoGainControl
-    }, video: false });
+    const nextStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        echoCancellation: true,
+        noiseSuppression: this.noiseSuppression,
+        autoGainControl: this.autoGainControl,
+      },
+      video: false,
+    });
     const nextTrack = nextStream.getAudioTracks()[0];
-    if (!nextTrack) { nextStream.getTracks().forEach((track) => track.stop()); throw new Error('Выбранный микрофон не предоставил аудиопоток'); }
+    if (!nextTrack) {
+      nextStream.getTracks().forEach((track) => track.stop());
+      throw new Error('Выбранный микрофон не предоставил аудиопоток');
+    }
     try {
       await this.microphoneProducer.replaceTrack({ track: nextTrack });
       this.inputDeviceId = deviceId;
@@ -146,7 +179,9 @@ export class AveronVoiceSession {
     }
   }
 
-  private publishScreenShares() { this.onScreenSharesChange?.([...this.remoteScreens.values(), ...(this.screenStream ? [{ userId: '__local__', username: 'Вы', stream: this.screenStream }] : [])]); }
+  private publishScreenShares() {
+    this.onScreenSharesChange?.([...this.remoteScreens.values(), ...(this.screenStream ? [{ userId: '__local__', username: 'Вы', stream: this.screenStream }] : [])]);
+  }
   private onPeerJoined = (peer: { userId: string; username?: string }) => {
     if (!peer?.userId) return;
     this.participants.set(peer.userId, { userId: peer.userId, username: peer.username || 'Участник', speaking: false });
@@ -171,8 +206,12 @@ export class AveronVoiceSession {
     this.participants.delete(peer.userId);
     this.publishParticipants();
   };
-  private publishParticipants() { this.onParticipantsChange?.([...this.participants.values()]); }
-  private onProducerClosed = (payload: { consumerId?: string }) => { if (payload?.consumerId) this.removeMedia(payload.consumerId); };
+  private publishParticipants() {
+    this.onParticipantsChange?.([...this.participants.values()]);
+  }
+  private onProducerClosed = (payload: { consumerId?: string }) => {
+    if (payload?.consumerId) this.removeMedia(payload.consumerId);
+  };
   private onModeratedMute = (payload: { muted?: boolean }) => {
     if (typeof payload?.muted !== 'boolean') return;
     this.moderatedMuted = payload.muted;
@@ -206,10 +245,15 @@ export class AveronVoiceSession {
     socket.on('averon:voice:moderated-mute', this.onModeratedMute);
     socket.on('averon:voice:kicked', this.onKicked);
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
-        ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
-        echoCancellation: true, noiseSuppression: this.noiseSuppression, autoGainControl: this.autoGainControl
-      }, video: false });
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...(this.inputDeviceId ? { deviceId: { exact: this.inputDeviceId } } : {}),
+          echoCancellation: true,
+          noiseSuppression: this.noiseSuppression,
+          autoGainControl: this.autoGainControl,
+        },
+        video: false,
+      });
       const joined = await emitAck<VoiceAck>('averon:voice:join', { serverId, channelId });
       if (!joined.routerRtpCapabilities) throw new Error('Сервер не передал RTP-возможности');
       this.participants.clear();
@@ -219,23 +263,30 @@ export class AveronVoiceSession {
       await this.device.load({ routerRtpCapabilities: joined.routerRtpCapabilities });
       const [sendInfo, recvInfo] = await Promise.all([
         emitAck<TransportAck>('averon:voice:transport:create', { channelId, direction: 'send' }),
-        emitAck<TransportAck>('averon:voice:transport:create', { channelId, direction: 'recv' })
+        emitAck<TransportAck>('averon:voice:transport:create', { channelId, direction: 'recv' }),
       ]);
       if (!sendInfo.transport || !recvInfo.transport) throw new Error('Сервер не создал WebRTC-транспорты');
       this.sendTransport = this.device.createSendTransport(sendInfo.transport);
       this.recvTransport = this.device.createRecvTransport(recvInfo.transport);
       this.sendTransport.on('connect', ({ dtlsParameters }, callback, errback) => {
         emitAck('averon:voice:transport:connect', { channelId, transportId: this.sendTransport?.id, dtlsParameters })
-          .then(() => callback()).catch(errback);
+          .then(() => callback())
+          .catch(errback);
       });
       this.recvTransport.on('connect', ({ dtlsParameters }, callback, errback) => {
         emitAck('averon:voice:transport:connect', { channelId, transportId: this.recvTransport?.id, dtlsParameters })
-          .then(() => callback()).catch(errback);
+          .then(() => callback())
+          .catch(errback);
       });
       this.sendTransport.on('produce', ({ kind, rtpParameters }, callback, errback) => {
         emitAck<{ producerId: string }>('averon:voice:produce', {
-          channelId, transportId: this.sendTransport?.id, kind, rtpParameters
-        }).then(({ producerId }) => callback({ id: producerId })).catch(errback);
+          channelId,
+          transportId: this.sendTransport?.id,
+          kind,
+          rtpParameters,
+        })
+          .then(({ producerId }) => callback({ id: producerId }))
+          .catch(errback);
       });
       const audioTrack = this.stream.getAudioTracks()[0];
       if (!audioTrack) throw new Error('Микрофон не найден');
@@ -289,7 +340,10 @@ export class AveronVoiceSession {
         }
         this.speakingFrame = window.requestAnimationFrame(tick);
       };
-      void this.audioContext.resume().then(tick).catch(() => undefined);
+      void this.audioContext
+        .resume()
+        .then(tick)
+        .catch(() => undefined);
     } catch {
       this.audioContext?.close().catch(() => undefined);
       this.audioContext = null;
@@ -302,8 +356,10 @@ export class AveronVoiceSession {
     this.consumed.add(peer.producerId);
     try {
       const result = await emitAck<ConsumerAck>('averon:voice:consume', {
-        channelId: this.channelId, transportId: this.recvTransport.id,
-        producerId: peer.producerId, rtpCapabilities: this.device.rtpCapabilities
+        channelId: this.channelId,
+        transportId: this.recvTransport.id,
+        producerId: peer.producerId,
+        rtpCapabilities: this.device.rtpCapabilities,
       });
       if (!result.consumer) throw new Error('Сервер не создал входящий медиапоток');
       const consumer = await this.recvTransport.consume(result.consumer);
@@ -353,10 +409,15 @@ export class AveronVoiceSession {
     if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Демонстрация экрана не поддерживается этим браузером');
     const capture = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: true });
     const track = capture.getVideoTracks()[0];
-    if (!track) { capture.getTracks().forEach((item) => item.stop()); throw new Error('Не удалось получить изображение экрана'); }
+    if (!track) {
+      capture.getTracks().forEach((item) => item.stop());
+      throw new Error('Не удалось получить изображение экрана');
+    }
     this.screenStream = capture;
     this.publishScreenShares();
-    track.onended = () => { void this.stopScreenShare(); };
+    track.onended = () => {
+      void this.stopScreenShare();
+    };
     try {
       this.screenProducer = await this.sendTransport.produce({ track, appData: { source: 'screen' } });
       const systemAudioTrack = capture.getAudioTracks()[0];

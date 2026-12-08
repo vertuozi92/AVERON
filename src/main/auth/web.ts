@@ -5,7 +5,6 @@ import { login as _login, register as _register, autoLogin as _autoLogin } from 
 import { createPopup, store } from '@/main/web';
 import { connectSocket, disconnectSocket, setSocketToken } from '@/main/socket/web';
 
-
 export async function saveAveronRefreshToken(token: string): Promise<void> {
   if (!token) throw new Error('Invalid refresh token');
   sessionStorage.setItem('averon-refresh-token', token);

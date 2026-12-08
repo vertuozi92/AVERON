@@ -23,15 +23,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
   const [usernameError, setUsernameError] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  const canSubmit =
-    !!password.trim() &&
-    !!username.trim() &&
-    !!email.trim() &&
-    !!confirmPassword.trim() &&
-    !passwordError &&
-    !confirmPasswordError &&
-    !usernameError &&
-    !emailError;
+  const canSubmit = !!password.trim() && !!username.trim() && !!email.trim() && !!confirmPassword.trim() && !passwordError && !confirmPasswordError && !usernameError && !emailError;
 
   function validatePassword(value: string): string {
     value = value.trim();

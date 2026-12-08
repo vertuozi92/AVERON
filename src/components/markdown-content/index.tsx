@@ -103,7 +103,11 @@ const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(({ markdownTe
           </SafeExternalLink>
         );
       }
-      return <a {...props} href={href} rel="noopener noreferrer nofollow">{children}</a>;
+      return (
+        <a {...props} href={href} rel="noopener noreferrer nofollow">
+          {children}
+        </a>
+      );
     },
     table: ({ ...props }: React.TableHTMLAttributes<HTMLTableElement>) => <table className="markdown-table-wrapper" {...props} />,
     th: ({ ...props }: React.ThHTMLAttributes<HTMLTableHeaderCellElement>) => <th {...props} />,
@@ -136,7 +140,7 @@ const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(({ markdownTe
       ALLOWED_TAGS: [...ALLOWED_TAGS, 'iframe'],
       ALLOWED_ATTR: [...ALLOWED_ATTR, 'allow', 'data-emoji', 'data-name'],
       FORBID_TAGS: ['script', 'style', 'svg', 'math', 'object', 'embed', 'form', 'input', 'textarea', 'button', 'meta', 'link'],
-      FORBID_ATTR: ['srcdoc', 'formaction']
+      FORBID_ATTR: ['srcdoc', 'formaction'],
     });
   }, [sanitized]);
 

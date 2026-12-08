@@ -9,7 +9,6 @@ import { i18nReady } from '@/i18n';
 
 import { eventEmitter } from '@/main/event';
 
-
 export const START_TIMESTAMP = Date.now();
 export const MAIN_TITLE = 'RiceCall';
 export const VERSION_TITLE = `RiceCall v${packageJson.version}`;
