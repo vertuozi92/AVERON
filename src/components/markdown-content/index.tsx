@@ -60,6 +60,8 @@ const ALLOWED_ATTR: string[] = [
   'height',
   'allowfullscreen',
   'loading',
+  'title',
+  'referrerpolicy',
   'type',
   'style',
   'data-yt',
