@@ -34,17 +34,27 @@ export function fromTags(raw: string): string {
       const date = new Date(parseInt(timestamp) * 1000);
       return date.toLocaleString();
     })
-    .replace(userTagRegex, (_, name, _level, level = '2', _gender, gender = 'male') => {
-      return `<span data-name='${name}'><span class='markdown-user-icon permission-${gender} permission-lv-${level}'></span><span class='markdown-user-name'>${name}</span></span>`;
+    .replace(userTagRegex, (_, rawName, _level, rawLevel = '2', _gender, rawGender = 'male') => {
+      const name = String(rawName).slice(0, 64);
+      const level = /^[0-9]{1,2}$/.test(rawLevel) ? rawLevel : '2';
+      const gender = rawGender === 'female' ? 'female' : 'male';
+      const safeName = escapeHtml(name);
+      return `<span data-name='${safeName}'><span class='markdown-user-icon permission-${gender} permission-lv-${level}'></span><span class='markdown-user-name'>${safeName}</span></span>`;
     })
-    .replace(ytRegex, (_, videoId) => {
-      return `<iframe data-yt='${videoId}' class='markdown-embed-video' allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" src="https://www.youtube.com/embed/${videoId}?autoplay=1"></iframe>`;
+    .replace(ytRegex, (_, rawVideoId) => {
+      const videoId = String(rawVideoId);
+      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return escapeHtml(`<yt data-yt="${videoId}"></yt>`);
+      return `<iframe data-yt='${videoId}' class='markdown-embed-video' allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" src="https://www.youtube.com/embed/${videoId}?autoplay=1" title="YouTube video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     })
-    .replace(twitchRegex, (_, channel) => {
-      return `<iframe data-tw='${channel}' class='markdown-embed-video' allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" src="https://player.twitch.tv/?channel=${channel}&autoplay=true&parent=localhost"></iframe>`;
+    .replace(twitchRegex, (_, rawChannel) => {
+      const channel = String(rawChannel);
+      if (!/^[A-Za-z0-9_]{1,25}$/.test(channel)) return escapeHtml(`<tw data-tw="${channel}"></tw>`);
+      return `<iframe data-tw='${channel}' class='markdown-embed-video' allow="autoplay; fullscreen" src="https://player.twitch.tv/?channel=${channel}&autoplay=false&parent=localhost" title="Twitch stream" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     })
-    .replace(kickRegex, (_, username) => {
-      return `<iframe data-kick='${username}' class='markdown-embed-video' allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" src="https://player.kick.com/${username}"></iframe>`;
+    .replace(kickRegex, (_, rawUsername) => {
+      const username = String(rawUsername);
+      if (!/^[A-Za-z0-9_-]{1,25}$/.test(username)) return escapeHtml(`<kick data-kick="${username}"></kick>`);
+      return `<iframe data-kick='${username}' class='markdown-embed-video' allow="autoplay; fullscreen" src="https://player.kick.com/${username}" title="Kick stream" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     });
 }
 
