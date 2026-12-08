@@ -8,6 +8,7 @@ import {
 } from '@simplewebauthn/server';
 import { z } from 'zod';
 import { db } from '../db.js';
+import { decryptSecret } from '../secret-crypto.js';
 import { config } from '../config.js';
 
 type AuthUser = { id: string; email: string };
@@ -73,13 +74,8 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
     if (!account || !await argon2.verify(account.password_hash, parsed.data.password)) return reply.code(401).send({ error: 'invalid_credentials' });
     if (account.two_factor_enabled) {
       if (!parsed.data.code || !/^\d{6}$/.test(parsed.data.code)) return reply.code(401).send({ error: 'two_factor_required' });
-      const { createDecipheriv, createHmac, timingSafeEqual } = await import('node:crypto');
-      const key = createHash('sha256').update(config.jwtSecret).digest();
-      const [iv, tag, data] = (account.two_factor_secret || '').split('.');
-      if (!iv || !tag || !data) return reply.code(401).send({ error: 'invalid_credentials' });
-      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv,'base64url'));
-      decipher.setAuthTag(Buffer.from(tag,'base64url'));
-      const secret = Buffer.concat([decipher.update(Buffer.from(data,'base64url')),decipher.final()]).toString('utf8');
+      const { createHmac, timingSafeEqual } = await import('node:crypto');
+      const secret = decryptSecret(account.two_factor_secret || '');
       const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits=0,value=0,bytes:number[]=[];
       for (const ch of secret.replace(/=+$/g,'').toUpperCase()) { const n=alphabet.indexOf(ch); if(n<0) return reply.code(401).send({error:'invalid_credentials'}); value=(value<<5)|n;bits+=5;if(bits>=8){bytes.push((value>>>(bits-8))&255);bits-=8;} }
       let valid=false;
