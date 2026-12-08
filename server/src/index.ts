@@ -30,11 +30,62 @@ const app = Fastify({
   bodyLimit: 1_048_576
 });
 
+// Node HTTP server limits: reduce slow-header/slow-request exposure and
+// recycle excessively long-lived keep-alive connections.
+app.server.headersTimeout = 15_000;
+app.server.requestTimeout = 30_000;
+app.server.keepAliveTimeout = 5_000;
+app.server.maxRequestsPerSocket = 100;
+
+// Per-process load shedding. PostgreSQL-backed action limits remain shared
+// across API workers; these concurrency limits protect each worker locally.
+const MAX_IN_FLIGHT_REQUESTS = 150;
+const MAX_DB_WAITING_CLIENTS = 20;
+let activeRequests = 0;
+const admittedRequests = new WeakSet<object>();
+
+function releaseRequest(request: object) {
+  if (!admittedRequests.delete(request)) return;
+  activeRequests = Math.max(0, activeRequests - 1);
+}
+
+app.addHook('onRequest', (request, reply, done) => {
+  const path = request.url.split('?')[0];
+  if (path === '/health') {
+    done();
+    return;
+  }
+
+  if (activeRequests >= MAX_IN_FLIGHT_REQUESTS || db.waitingCount >= MAX_DB_WAITING_CLIENTS) {
+    reply.header('Retry-After', '3');
+    reply.code(503).send({
+      error: 'server_overloaded',
+      message: 'Сервер временно перегружен. Повторите запрос позже.',
+      retryAfterSeconds: 3
+    });
+    done();
+    return;
+  }
+
+  activeRequests += 1;
+  admittedRequests.add(request);
+  done();
+});
+
+app.addHook('onError', (request, _reply, _error, done) => {
+  releaseRequest(request);
+  done();
+});
+
 app.addHook('onResponse', (request, reply, done) => {
-  const routePath = request.routeOptions.url || request.url.split('?')[0] || 'unmatched-route';
-  void recordApiRequestAnomaly(request.ip, routePath, reply.statusCode).catch((error) => {
-    app.log.warn({ err: error }, 'API anomaly telemetry unavailable');
-  });
+  releaseRequest(request);
+  // Avoid feeding our own overload responses into DB telemetry.
+  if (reply.statusCode !== 503) {
+    const routePath = request.routeOptions.url || request.url.split('?')[0] || 'unmatched-route';
+    void recordApiRequestAnomaly(request.ip, routePath, reply.statusCode).catch((error) => {
+      app.log.warn({ err: error }, 'API anomaly telemetry unavailable');
+    });
+  }
   done();
 });
 
