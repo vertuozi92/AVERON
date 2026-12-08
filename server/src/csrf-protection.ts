@@ -7,7 +7,7 @@ function normalizeOrigin(value: string): string | null {
   try {
     const url = new URL(value);
     if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null;
-    if (url.origin === 'null' || url.origin !== value.replace(/\/$/, '')) return null;
+    if (url.origin === 'null' || url.pathname !== '/' || url.search || url.hash) return null;
     return url.origin;
   } catch {
     return null;
