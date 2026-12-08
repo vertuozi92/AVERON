@@ -41,7 +41,7 @@ export const averonSession = {
     const publicKey: PublicKeyCredentialRequestOptions = {
       ...options,
       challenge: decodeBase64Url(options.challenge),
-      allowCredentials: options.allowCredentials?.map((item: { id: string; type?: PublicKeyCredentialType; transports?: AuthenticatorTransport[] }) => ({ ...item, id: decodeBase64Url(item.id) })),
+      allowCredentials: options.allowCredentials?.map((item: { id: string; type: 'public-key'; transports?: AuthenticatorTransport[] }) => ({ ...item, id: decodeBase64Url(item.id) })),
     };
     const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null;
     if (!credential) throw new Error('Вход по Passkey отменён.');
