@@ -104,12 +104,6 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({error:'invalid_attachment',message:'Разрешены изображения, PDF и TXT размером до 10 МБ.'});
     }
-    const scan = await scanUploadedFile(bytes);
-    if (!scan.clean) {
-      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Файл не прошёл антивирусную проверку.' });
-      reply.header('Retry-After', '10');
-      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
-    }
     const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const membership = await db.query(
