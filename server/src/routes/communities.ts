@@ -3,6 +3,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { withMessageRateLimit } from '../message-rate-limit.js';
 import { hasPermission } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
@@ -224,12 +225,19 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
     const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[params.data.channelId,params.data.serverId]);
     if (!channel.rowCount) return reply.code(404).send({ error: 'text_channel_not_found' });
-    const result=await db.query(
-      `INSERT INTO community_messages (channel_id,server_id,sender_id,content) VALUES ($1,$2,$3,$4)
-       RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
-      [params.data.channelId,params.data.serverId,request.authUser!.id,body.data.content]
-    );
-    return reply.code(201).send({ message: result.rows[0] });
+    const limited = await withMessageRateLimit(request.authUser!.id, 'community', body.data.content, async (client) => {
+      const result = await client.query(
+        `INSERT INTO community_messages (channel_id,server_id,sender_id,content) VALUES ($1,$2,$3,$4)
+         RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
+        [params.data.channelId,params.data.serverId,request.authUser!.id,body.data.content]
+      );
+      return result.rows[0];
+    });
+    if (!limited.ok) {
+      reply.header('Retry-After', String(limited.retryAfterSeconds));
+      return reply.code(429).send({ error: limited.reason, retryAfterSeconds: limited.retryAfterSeconds });
+    }
+    return reply.code(201).send({ message: limited.value });
   });
 
   app.patch('/servers/:serverId/channels/:channelId/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
