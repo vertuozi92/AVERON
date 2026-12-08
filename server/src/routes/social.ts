@@ -3,6 +3,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { withMessageRateLimit } from '../message-rate-limit.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -261,13 +262,20 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const policy = access.rows[0];
     if (!policy || policy.blocked || !(policy.privacy === 'everyone' || (policy.privacy === 'friends' && policy.friends))) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
 
-    const result = await db.query(
-      `INSERT INTO direct_messages (sender_id, recipient_id, content)
-       VALUES ($1, $2, $3)
-       RETURNING id, sender_id AS "senderId", recipient_id AS "recipientId", content, created_at AS "createdAt"`,
-      [me, other, body.data.content]
-    );
-    return reply.code(201).send({ message: result.rows[0] });
+    const limited = await withMessageRateLimit(me, 'dm', body.data.content, async (client) => {
+      const result = await client.query(
+        `INSERT INTO direct_messages (sender_id, recipient_id, content)
+         VALUES ($1, $2, $3)
+         RETURNING id, sender_id AS "senderId", recipient_id AS "recipientId", content, created_at AS "createdAt"`,
+        [me, other, body.data.content]
+      );
+      return result.rows[0];
+    });
+    if (!limited.ok) {
+      reply.header('Retry-After', String(limited.retryAfterSeconds));
+      return reply.code(429).send({ error: limited.reason, retryAfterSeconds: limited.retryAfterSeconds });
+    }
+    return reply.code(201).send({ message: limited.value });
   });
  
   app.patch('/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
