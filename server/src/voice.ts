@@ -159,7 +159,6 @@ export function attachVoice(io: Server) {
           appData: { userId, direction: parsed.data.direction }
         });
         peer.transports.set(transport.id, transport);
-        transport.on('close', () => peer.transports.delete(transport.id));
         transport.on('dtlsstatechange', (state) => { if (state === 'closed') transport.close(); });
         ack?.({
           ok: true,
@@ -210,7 +209,6 @@ export function attachVoice(io: Server) {
         peer.producers.set(producer.id, producer);
         if (producer.kind === 'audio' && peer.moderatedMuted) await producer.pause();
         producer.on('transportclose', () => peer.producers.delete(producer.id));
-        producer.on('close', () => peer.producers.delete(producer.id));
         socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:new-producer', {
           producerId: producer.id, userId, username: peer.username, kind: producer.kind
         });
