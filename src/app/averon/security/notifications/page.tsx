@@ -39,7 +39,9 @@ const labels: Record<string, string> = {
   passkey_login: 'Вход с помощью Passkey',
   recovery_codes_regenerated: 'Резервные коды перевыпущены',
   login_spray_detected: 'Обнаружена распределённая атака на вход',
-  login_ip_rate_limited: 'Входы с IP временно ограничены'
+  login_ip_rate_limited: 'Входы с IP временно ограничены',
+  login_2fa_failed: 'Неверный код двухфакторной защиты',
+  login_2fa_challenge_locked: 'Попытка входа заблокирована после неверных кодов 2FA'
 };
 
 function date(value: string) {
