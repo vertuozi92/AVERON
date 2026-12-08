@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { averonSession, type AveronSessionUser } from '@/services/averon-session';
 import { averon } from '@/services/averon';
 
-export default function ProfilePage() {
+export default function ProfilePage(): React.JSX.Element {
   const [user, setUser] = useState<AveronSessionUser | null>(null);
   const [username, setUsername] = useState('');
   const [bio, setBio] = useState('');
