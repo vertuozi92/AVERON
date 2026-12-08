@@ -8,7 +8,7 @@ import { config } from '../config.js';
 import { checkRegistrationAttempt } from '../registration-guard.js';
 import { recordAuthLoginAttempt } from '../login-risk.js';
 import { checkPasswordSafety } from '../password-policy.js';
-import { decryptSecret, encryptSecret, isLegacyEncryptedSecret } from '../secret-crypto.js';
+import { decryptSecret, encryptSecret } from '../secret-crypto.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
