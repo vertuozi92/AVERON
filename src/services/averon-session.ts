@@ -72,11 +72,12 @@ export const averonSession = {
     return session.user;
   },
 
-  async signUp(input: { username: string; email: string; password: string }): Promise<AveronSessionUser> {
+  async signUp(input: { username: string; email: string; password: string; website?: string }): Promise<AveronSessionUser> {
     const session = await averon.register({
       username: input.username.trim(),
       email: input.email.trim(),
       password: input.password,
+      website: input.website,
     });
     averon.setAccessToken(session.accessToken);
     await modules.default.saveAveronRefreshToken(session.refreshToken);
