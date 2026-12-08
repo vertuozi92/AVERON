@@ -19,7 +19,6 @@ function keyedDigest(value: string) {
 export async function checkRegistrationAttempt(ipAddress: string, normalizedEmail: string): Promise<RegistrationGuardResult> {
   const ipHash = keyedDigest('ip:' + ipAddress);
   const emailHash = keyedDigest('email:' + normalizedEmail);
-  const lockKeys = [ipHash, emailHash].sort();
   const client = await db.connect();
 
   try {
