@@ -24,7 +24,7 @@ export async function withMessageRateLimit<T>(
   work: (client: PoolClient) => Promise<T>
 ): Promise<LimitResult<T>> {
   const client = await db.connect();
-  const normalized = content.trim().replace(/\\s+/g, ' ').toLocaleLowerCase();
+  const normalized = content.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
   const contentHash = normalized
     ? createHash('sha256').update(normalized, 'utf8').digest('hex')
     : null;
