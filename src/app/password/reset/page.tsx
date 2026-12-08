@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { averon } from '@/services/averon';
 
-export default function ResetPasswordPage() {
+export default function ResetPasswordPage(): React.JSX.Element {
   const [token, setToken] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
