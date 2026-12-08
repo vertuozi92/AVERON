@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { config } from '../config.js';
 import { checkRegistrationAttempt } from '../registration-guard.js';
+import { recordAuthLoginAttempt } from '../login-risk.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -240,19 +241,28 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const email = parsed.data.email.toLowerCase();
     const result = await db.query<{
       id: string; username: string; email: string; password_hash: string;
-      two_factor_enabled: boolean; failed_login_attempts: number; login_locked_until: Date | null; security_hold_at: Date | null;
+      two_factor_enabled: boolean; failed_login_attempts: number; login_locked_until: Date | null; security_hold_at: Date | null; email_verified_at: Date | null;
     }>(
-      'SELECT id, username, email, password_hash, two_factor_enabled, failed_login_attempts, login_locked_until, security_hold_at FROM users WHERE email_normalized = $1 LIMIT 1',
+      'SELECT id, username, email, password_hash, two_factor_enabled, failed_login_attempts, login_locked_until, security_hold_at, email_verified_at FROM users WHERE email_normalized = $1 LIMIT 1',
       [email]
     );
     const user = result.rows[0];
     const ipAddress = request.ip;
     const userAgent = (request.headers['user-agent'] || '').slice(0, 500);
     if (!user) {
+      let loginRisk = null;
+      try { loginRisk = await recordAuthLoginAttempt(email, ipAddress, null, false); } catch (error) {
+        app.log.warn({ err: error }, 'Failed to record privacy-preserving login telemetry');
+      }
       await db.query(
         'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES(NULL,$1,$2,$3,$4::jsonb)',
         ['login_failed', ipAddress, userAgent, JSON.stringify({ reason: 'unknown_account' })]
       );
+      if (loginRisk?.ipSpray) {
+        await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES(NULL,'login_ip_rate_limited',$1,$2,$3::jsonb)",[ipAddress,userAgent,JSON.stringify({attempts:loginRisk.ipAttempts,distinctAccountIdentifiers:loginRisk.ipDistinctEmails})]);
+        reply.header('Retry-After','900');
+        return reply.code(429).send({error:'login_rate_limited',retryAfterSeconds:900});
+      }
       return reply.code(401).send({ error: 'invalid_credentials' });
     }
     if (user.login_locked_until && new Date(user.login_locked_until).getTime() > Date.now()) {
@@ -264,6 +274,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
     const passwordValid = await argon2.verify(user.password_hash, parsed.data.password);
     if (!passwordValid) {
+      let loginRisk = null;
+      try { loginRisk = await recordAuthLoginAttempt(email, ipAddress, user.id, false); } catch (error) {
+        app.log.warn({ err: error }, 'Failed to record privacy-preserving login telemetry');
+      }
       const failed = await db.query<{ failed_login_attempts: number }>(
         'UPDATE users SET failed_login_attempts = CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END, login_locked_until = CASE WHEN (CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END) >= 8 THEN now() + interval \\'15 minutes\\' ELSE login_locked_until END WHERE id=$1 RETURNING failed_login_attempts',
         [user.id]
@@ -272,7 +286,20 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
         [user.id, 'login_failed', ipAddress, userAgent, JSON.stringify({ attempts: failed.rows[0]?.failed_login_attempts ?? 1 })]
       );
+      if (loginRisk?.accountAttack && user.email_verified_at) {
+        void notifySessionSecurity(app,user,'AVERON: серия подозрительных попыток входа','Обнаружена атака на вход в аккаунт AVERON','За последние 15 минут было несколько неверных попыток входа с разных сетей. Пароль не был принят. Если это не вы, проверьте настройки безопасности и включите двухфакторную защиту.');
+      }
+      if (loginRisk?.ipSpray) {
+        await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'login_ip_rate_limited',$2,$3,$4::jsonb)",[user.id,ipAddress,userAgent,JSON.stringify({attempts:loginRisk.ipAttempts,distinctAccountIdentifiers:loginRisk.ipDistinctEmails})]);
+        reply.header('Retry-After','900');
+        return reply.code(429).send({error:'login_rate_limited',retryAfterSeconds:900});
+      }
       return reply.code(401).send({ error: 'invalid_credentials' });
+    }
+    if (!user.two_factor_enabled) {
+      try { await recordAuthLoginAttempt(email, ipAddress, user.id, true); } catch (error) {
+        app.log.warn({ err: error }, 'Failed to record successful login telemetry');
+      }
     }
     await db.query('UPDATE users SET failed_login_attempts=0, login_locked_until=NULL WHERE id=$1', [user.id]);
     if (user.security_hold_at) {
