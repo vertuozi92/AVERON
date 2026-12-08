@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { decryptSecret } from '../secret-crypto.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -34,12 +35,7 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
 
 const base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 function decryptTotpSecret(value: string) {
-  const [iv, tag, data] = value.split('.');
-  if (!iv || !tag || !data) throw new Error('Invalid encrypted TOTP secret');
-  const key = createHash('sha256').update(config.jwtSecret).digest();
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-  return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
+  return decryptSecret(value);
 }
 function decodeBase32(input: string) {
   let bits = 0, value = 0;
