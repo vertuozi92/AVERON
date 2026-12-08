@@ -521,9 +521,22 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           [account.id, recoveryHash]
         );
         if (!consumed.rowCount) {
-          await client.query('ROLLBACK');
+          const failedChallenge = await client.query<{ attempt_count:number }>(
+            "UPDATE two_factor_login_challenges SET attempt_count=LEAST(attempt_count+1,5), consumed_at=CASE WHEN attempt_count+1>=5 THEN now() ELSE consumed_at END WHERE token_hash=$1 AND consumed_at IS NULL RETURNING attempt_count",
+            [sha256(body.data.challengeToken)]
+          );
+          const attempts = failedChallenge.rows[0]?.attempt_count ?? 5;
+          const locked = attempts >= 5;
+          await client.query(
+            'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+            [account.id,locked?'login_2fa_challenge_locked':'login_2fa_failed',request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({attempts,maximumAttempts:5})]
+          );
+          await client.query('COMMIT');
           client.release();
-          return reply.code(401).send({ error: 'invalid_two_factor_code' });
+          if (locked && account.email_verified_at) {
+            void notifySessionSecurity(app,{id:account.id,email:account.email,email_verified_at:account.email_verified_at},'AVERON: проверка 2FA заблокирована','Слишком много неверных кодов двухфакторной защиты','Одна попытка входа была завершена после пяти неверных кодов 2FA. Если это были не вы, смените пароль и завершите остальные сеансы.');
+          }
+          return reply.code(401).send({ error: locked?'two_factor_challenge_locked':'invalid_two_factor_code' });
         }
       }
       await client.query('UPDATE two_factor_login_challenges SET consumed_at=now() WHERE token_hash=$1', [sha256(body.data.challengeToken)]);
