@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { jwtVerify } from 'jose';
 import { createReadStream } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { checkApiActionLimit } from '../api-abuse-guard.js';
+import { scanUploadedFile } from '../file-safety.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -69,19 +70,33 @@ export async function registerProfileRoutes(app: FastifyInstance) {
         ? bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
         : bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
     if (!validSignature) return reply.code(400).send({ error: 'invalid_avatar', message: 'Содержимое файла не соответствует формату изображения.' });
-    const filename = randomUUID() + extension;
+    const scan = await scanUploadedFile(bytes);
+    if (!scan.clean) {
+      if (scan.reason === 'infected') return reply.code(422).send({ error: 'malware_detected', message: 'Изображение не прошло антивирусную проверку.' });
+      reply.header('Retry-After', '10');
+      return reply.code(503).send({ error: 'file_scanner_unavailable', message: 'Проверка файла временно недоступна.', retryAfterSeconds: 10 });
+    }
+        const filename = randomUUID() + extension;
     await mkdir(avatarDirectory, { recursive: true });
-    await writeFile(join(avatarDirectory, filename), request.body, { flag: 'wx' });
-    const avatarUrl = (config.PUBLIC_API_URL.endsWith('/') ? config.PUBLIC_API_URL.slice(0, -1) : config.PUBLIC_API_URL) + '/api/avatars/' + filename;
-    const result = await db.query(
-      `UPDATE users SET avatar_url = $2, updated_at = now()
-       WHERE id = $1
-       RETURNING id, username, email, bio, avatar_url AS "avatarUrl", status,
-                 created_at AS "createdAt", last_seen_at AS "lastSeenAt"`,
-      [request.authUser!.id, avatarUrl]
-    );
-    if (!result.rows[0]) return reply.code(404).send({ error: 'user_not_found' });
-    return { user: result.rows[0] };
+    await writeFile(join(avatarDirectory, filename), bytes, { flag: 'wx' });
+    try {
+      const avatarUrl = (config.PUBLIC_API_URL.endsWith('/') ? config.PUBLIC_API_URL.slice(0, -1) : config.PUBLIC_API_URL) + '/api/avatars/' + filename;
+      const result = await db.query(
+        `UPDATE users SET avatar_url = $2, updated_at = now()
+         WHERE id = $1
+         RETURNING id, username, email, bio, avatar_url AS "avatarUrl", status,
+                   created_at AS "createdAt", last_seen_at AS "lastSeenAt"`,
+        [request.authUser!.id, avatarUrl]
+      );
+      if (!result.rows[0]) {
+        await unlink(join(avatarDirectory, filename)).catch(() => undefined);
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
+      return { user: result.rows[0] };
+    } catch (error) {
+      await unlink(join(avatarDirectory, filename)).catch(() => undefined);
+      throw error;
+    }
   });
 
   app.get('/avatars/:filename', async (request, reply) => {
