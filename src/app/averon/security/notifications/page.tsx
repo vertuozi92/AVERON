@@ -37,7 +37,9 @@ const labels: Record<string, string> = {
   passkey_added: 'Добавлен Passkey',
   passkey_removed: 'Удалён Passkey',
   passkey_login: 'Вход с помощью Passkey',
-  recovery_codes_regenerated: 'Резервные коды перевыпущены'
+  recovery_codes_regenerated: 'Резервные коды перевыпущены',
+  login_spray_detected: 'Обнаружена распределённая атака на вход',
+  login_ip_rate_limited: 'Входы с IP временно ограничены'
 };
 
 function date(value: string) {
