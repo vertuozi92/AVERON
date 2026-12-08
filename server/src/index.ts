@@ -17,6 +17,7 @@ import { registerGovernanceRoutes } from './routes/governance.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerReportRoutes } from './routes/reports.js';
+import { registerModerationAppealRoutes } from './routes/moderation-appeals.js';
 import { registerLinkSafetyRoutes } from './routes/link-safety.js';
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
@@ -50,6 +51,7 @@ await app.register(registerGovernanceRoutes, { prefix: '/api' });
 await app.register(registerNotificationRoutes, { prefix: '/api' });
 await app.register(registerAttachmentRoutes, { prefix: '/api' });
 await app.register(registerReportRoutes, { prefix: '/api' });
+await app.register(registerModerationAppealRoutes, { prefix: '/api' });
 await app.register(registerLinkSafetyRoutes, { prefix: '/api' });
 
 app.get('/health', async () => ({
