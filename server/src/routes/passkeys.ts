@@ -11,7 +11,7 @@ import { db } from '../db.js';
 import { decryptSecret } from '../secret-crypto.js';
 import { config } from '../config.js';
 
-type AuthUser = { id: string; email: string; sessionId: string };
+type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const rpID = new URL(config.PUBLIC_APP_URL).hostname;
@@ -32,7 +32,7 @@ async function requireAuth(request: FastifyRequest, reply: any) {
       [payload.sid, payload.sub]
     );
     if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
-    request.authUser = { id: payload.sub, email: payload.email, sessionId: payload.sid };
+    request.authUser = { id: payload.sub, email: payload.email };
   } catch { return reply.code(401).send({ error: 'unauthorized' }); }
 }
 
