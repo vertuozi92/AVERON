@@ -230,7 +230,7 @@ export const averon = {
   },
 
   async myModerationRestrictions() {
-    return (await request<{restrictions:Array<{id:string;type:string;reason:string;startsAt:string;expiresAt:string;revokedAt:string|null}>}>('/api/me/restrictions')).restrictions;
+    return (await request<{restrictions:Array<{id:string;type:string;reason:string;startsAt:string;expiresAt:string;revokedAt:string|null;appealId:string|null;appealStatus:string|null;appealReason:string|null;appealDecisionNote:string|null}>}>('/api/me/restrictions')).restrictions;
   },
 
   async appealRestriction(restrictionId:string,reason:string) {
