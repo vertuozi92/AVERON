@@ -56,7 +56,7 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
       `SELECT e.id,e.subject_user_id AS "subjectUserId",u.username AS "subjectUsername",
               e.signal_type AS "signalType",e.details,e.created_at AS "createdAt"
        FROM suspicious_activity_events e JOIN users u ON u.id=e.subject_user_id
-       WHERE e.signal_type='coordinated_reports_target' AND e.reviewed_at IS NULL
+       WHERE e.signal_type IN ('coordinated_reports_target','login_attack_target') AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
     const communityReviews=await db.query(
@@ -66,10 +66,17 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
        WHERE e.signal_type='community_join_burst' AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
+    const loginIpSprays=await db.query(
+      `SELECT e.id,e.details,e.created_at AS "createdAt"
+       FROM suspicious_activity_events e
+       WHERE e.signal_type='login_ip_spray' AND e.reviewed_at IS NULL
+       ORDER BY e.created_at DESC LIMIT 100`
+    );
     return {
       accounts:result.rows,
       protectiveReviews:protective.rows,
       communityReviews:communityReviews.rows,
+      loginIpSprays:loginIpSprays.rows,
       scoreMeaning:'Review priority only. Signals are not proof of wrongdoing and do not trigger automatic penalties.'
     };
   });
