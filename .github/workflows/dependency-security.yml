@@ -44,5 +44,11 @@ jobs:
           node-version: 22
       - name: Resolve dependency lock for audit
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+      - name: Type-check API server
+        run: npm run typecheck
+      - name: Build API server
+        run: npm run build
