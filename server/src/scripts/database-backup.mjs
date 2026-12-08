@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -61,10 +61,17 @@ async function encryptDump(dumpPath, outputPath, key) {
 async function decryptArchive(archivePath, outputPath, key) {
   const info = await stat(archivePath);
   if (!info.isFile() || info.size <= HEADER_SIZE + TAG_SIZE) throw new Error('Backup archive is invalid or too small');
-  const handle = await readFile(archivePath);
-  if (!handle.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Unknown backup format');
-  const nonce = handle.subarray(MAGIC.length, HEADER_SIZE);
-  const tag = handle.subarray(handle.length - TAG_SIZE);
+  const handle = await open(archivePath, 'r');
+  const header = Buffer.alloc(HEADER_SIZE);
+  const tag = Buffer.alloc(TAG_SIZE);
+  try {
+    await handle.read(header, 0, HEADER_SIZE, 0);
+    await handle.read(tag, 0, TAG_SIZE, info.size - TAG_SIZE);
+  } finally {
+    await handle.close();
+  }
+  if (!header.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Unknown backup format');
+  const nonce = header.subarray(MAGIC.length, HEADER_SIZE);
   const decipher = createDecipheriv('aes-256-gcm', key, nonce);
   decipher.setAuthTag(tag);
   const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
@@ -123,7 +130,7 @@ async function main() {
     const target = new URL(targetUrl);
     if (target.host === source.host && target.pathname === source.pathname) throw new Error('Refusing to restore over DATABASE_URL');
     const targetEnv = connectionEnv(targetUrl);
-    await run(process.env.PG_RESTORE_PATH || 'pg_restore', ['--exit-on-error', '--no-owner', '--no-acl', '--dbname', targetEnv.PGDATABASE], targetEnv);
+    await run(process.env.PG_RESTORE_PATH || 'pg_restore', ['--exit-on-error', '--no-owner', '--no-acl', '--dbname', targetEnv.PGDATABASE, dumpPath], targetEnv);
     console.log('Restore completed. Review the target database before switching application traffic.');
   } finally {
     await rm(work, { recursive: true, force: true });
