@@ -13,7 +13,7 @@ const choices: Array<{ value: Privacy; title: string; description: string }> = [
   { value: 'nobody', title: 'Никто', description: 'Новые личные сообщения запрещены, даже от друзей.' }
 ];
 
-export default function PrivacyPage() {
+export default function PrivacyPage(): React.JSX.Element {
   const [privacy, setPrivacy] = useState<Privacy>('friends');
   const [blocked, setBlocked] = useState<BlockedUser[]>([]);
   const [loading, setLoading] = useState(true);
