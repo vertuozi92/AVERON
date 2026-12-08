@@ -51,7 +51,7 @@ export const averon = {
     accessToken = token;
   },
 
-  async register(input: { username: string; email: string; password: string }) {
+  async register(input: { username: string; email: string; password: string; website?: string }) {
     return await request<{ user: Pick<User, 'id' | 'username'>; accessToken: string; refreshToken: string; tokenType: string }>(
       '/auth/register', { method: 'POST', body: JSON.stringify(input) }
     );
