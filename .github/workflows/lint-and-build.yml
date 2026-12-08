@@ -7,6 +7,7 @@ on:
       - dev
       - averon/dark-theme
   pull_request:
+  workflow_dispatch:
 
 jobs:
   verify:
