@@ -25,7 +25,6 @@ type ConsumerAck = {
     producerId: string;
     kind: 'audio' | 'video';
     rtpParameters: MediasoupTypes.RtpParameters;
-    type: MediasoupTypes.Consumer['type'];
     producerPaused: boolean;
   };
 };
