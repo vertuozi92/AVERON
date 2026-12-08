@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { averon } from '@/services/averon';
 
-export default function ForgotPasswordPage() {
+export default function ForgotPasswordPage(): React.JSX.Element {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
