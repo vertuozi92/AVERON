@@ -22,11 +22,20 @@ import { registerLinkSafetyRoutes } from './routes/link-safety.js';
 import { registerSuspiciousActivityRoutes } from './routes/suspicious-activity.js';
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
+import { recordApiRequestAnomaly } from './api-request-anomaly.js';
 
 const app = Fastify({
   logger: true,
   trustProxy: config.NODE_ENV === 'production',
   bodyLimit: 1_048_576
+});
+
+app.addHook('onResponse', (request, reply, done) => {
+  const routePath = request.routeOptions.url || request.url.split('?')[0] || 'unmatched-route';
+  void recordApiRequestAnomaly(request.ip, routePath, reply.statusCode).catch((error) => {
+    app.log.warn({ err: error }, 'API anomaly telemetry unavailable');
+  });
+  done();
 });
 
 await app.register(helmet);
