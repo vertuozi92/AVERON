@@ -25,7 +25,7 @@ type ConsumerAck = {
     producerId: string;
     kind: 'audio' | 'video';
     rtpParameters: MediasoupTypes.RtpParameters;
-    type: MediasoupTypes.ConsumerType;
+    type: MediasoupTypes.Consumer['type'];
     producerPaused: boolean;
   };
 };
@@ -212,13 +212,13 @@ export class AveronVoiceSession {
   private onProducerClosed = (payload: { consumerId?: string }) => {
     if (payload?.consumerId) this.removeMedia(payload.consumerId);
   };
-  private onModeratedMute = (payload: { muted?: boolean }) => {
+  private handleModeratedMute = (payload: { muted?: boolean }) => {
     if (typeof payload?.muted !== 'boolean') return;
     this.moderatedMuted = payload.muted;
     if (payload.muted) this.setMuted(true);
     this.onModeratedMute?.(payload.muted);
   };
-  private onKicked = () => {
+  private handleKicked = () => {
     this.onKicked?.();
     void this.leave();
   };
@@ -242,8 +242,8 @@ export class AveronVoiceSession {
     socket.on('averon:voice:speaking', this.onPeerSpeaking);
     socket.on('averon:voice:participant-muted', this.onParticipantMuted);
     socket.on('averon:voice:producer-closed', this.onProducerClosed);
-    socket.on('averon:voice:moderated-mute', this.onModeratedMute);
-    socket.on('averon:voice:kicked', this.onKicked);
+    socket.on('averon:voice:moderated-mute', this.handleModeratedMute);
+    socket.on('averon:voice:kicked', this.handleKicked);
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -486,8 +486,8 @@ export class AveronVoiceSession {
       socket.off('averon:voice:speaking', this.onPeerSpeaking);
       socket.off('averon:voice:participant-muted', this.onParticipantMuted);
       socket.off('averon:voice:producer-closed', this.onProducerClosed);
-      socket.off('averon:voice:moderated-mute', this.onModeratedMute);
-      socket.off('averon:voice:kicked', this.onKicked);
+      socket.off('averon:voice:moderated-mute', this.handleModeratedMute);
+      socket.off('averon:voice:kicked', this.handleKicked);
       if (this.localSpeaking) socket.emit('averon:voice:speaking', { channelId: this.channelId, speaking: false });
       socket.emit('averon:voice:leave', { channelId: this.channelId });
     }
