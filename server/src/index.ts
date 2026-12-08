@@ -49,27 +49,21 @@ function releaseRequest(request: object) {
   activeRequests = Math.max(0, activeRequests - 1);
 }
 
-app.addHook('onRequest', (request, reply, done) => {
+app.addHook('onRequest', async (request, reply) => {
   const path = request.url.split('?')[0];
-  if (path === '/health') {
-    done();
-    return;
-  }
+  if (path === '/health') return;
 
   if (activeRequests >= MAX_IN_FLIGHT_REQUESTS || db.waitingCount >= MAX_DB_WAITING_CLIENTS) {
     reply.header('Retry-After', '3');
-    reply.code(503).send({
+    return reply.code(503).send({
       error: 'server_overloaded',
       message: 'Сервер временно перегружен. Повторите запрос позже.',
       retryAfterSeconds: 3
     });
-    done();
-    return;
   }
 
   activeRequests += 1;
   admittedRequests.add(request);
-  done();
 });
 
 app.addHook('onError', (request, _reply, _error, done) => {
