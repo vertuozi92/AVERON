@@ -48,7 +48,7 @@ function date(value: string) {
   return new Date(value).toLocaleString('ru-RU');
 }
 
-export default function SecurityNotificationsPage() {
+export default function SecurityNotificationsPage(): React.JSX.Element {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [unread, setUnread] = useState(0);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
