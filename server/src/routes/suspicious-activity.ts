@@ -23,6 +23,27 @@ async function isPlatformAdmin(userId:string) {
 }
 
 export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
+  app.get('/admin/security-alerts',{preHandler:requireAuth},async(request,reply)=>{
+    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
+    const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.coerce.boolean().default(false)}).safeParse(request.query);
+    if(!q.success)return reply.code(400).send({error:'invalid_security_alert_query'});
+    const result=await db.query(
+      `SELECT e.id,e.signal_type AS "signalType",e.risk_points AS "riskPoints",
+              e.details,e.created_at AS "createdAt",e.reviewed_at AS "reviewedAt",
+              actor.username AS "actorUsername",subject.username AS "subjectUsername",
+              community.name AS "communityName"
+       FROM suspicious_activity_events e
+       LEFT JOIN users actor ON actor.id=e.actor_id
+       LEFT JOIN users subject ON subject.id=e.subject_user_id
+       LEFT JOIN community_servers community ON community.id=e.community_id
+       WHERE ($1::boolean OR e.reviewed_at IS NULL)
+       ORDER BY e.created_at DESC LIMIT $2`,
+      [q.data.includeReviewed,q.data.limit]
+    );
+    return {events:result.rows,scoreMeaning:'Сигналы требуют проверки и не являются доказательством нарушения.'};
+  });
+
+
   app.get('/admin/suspicious-accounts',{preHandler:requireAuth},async(request,reply)=>{
     if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
     const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.coerce.boolean().default(false)}).safeParse(request.query);
