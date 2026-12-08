@@ -11,7 +11,7 @@ const statusLabel:Record<string,string>={open:'Новая',reviewing:'На пр�
 const categoryLabel:Record<string,string>={harassment:'Домогательства / травля',spam:'Спам',impersonation:'Выдаёт себя за другого',inappropriate_content:'Недопустимый контент',threats:'Угрозы',other:'Другое'};
 const actionLabel:Record<string,string>={report_reviewed:'Рассмотрена жалоба',member_role_changed:'Изменена роль',member_kicked:'Участник исключён',member_banned:'Участник заблокирован',member_unbanned:'Блокировка снята',ownership_transferred:'Передано владение',role_permissions_changed:'Изменены разрешения',server_settings_changed:'Изменены настройки сообщества',channel_created:'Создан канал',channel_updated:'Изменён канал',channel_deleted:'Удалён канал',invite_created:'Создано приглашение'};
 
-export default function ModerationPage() {
+export default function ModerationPage(): React.JSX.Element {
   const params=useParams<{serverId:string}>();
   const serverId=params.serverId;
   const [reports,setReports]=useState<Report[]>([]);
