@@ -274,7 +274,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
     const passwordValid = await argon2.verify(user.password_hash, parsed.data.password);
     if (!passwordValid) {
-      let loginRisk = null;
+      let loginRisk: Awaited<ReturnType<typeof recordAuthLoginAttempt>> | null = null;
       try { loginRisk = await recordAuthLoginAttempt(email, ipAddress, user.id, false); } catch (error) {
         app.log.warn({ err: error }, 'Failed to record privacy-preserving login telemetry');
       }
@@ -286,7 +286,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
         [user.id, 'login_failed', ipAddress, userAgent, JSON.stringify({ attempts: failed.rows[0]?.failed_login_attempts ?? 1 })]
       );
-      if (loginRisk?.accountAttack && user.email_verified_at) {
+      if (loginRisk?.accountAttackNewEvent && user.email_verified_at) {
         void notifySessionSecurity(app,user,'AVERON: серия подозрительных попыток входа','Обнаружена атака на вход в аккаунт AVERON','За последние 15 минут было несколько неверных попыток входа с разных сетей. Пароль не был принят. Если это не вы, проверьте настройки безопасности и включите двухфакторную защиту.');
       }
       if (loginRisk?.ipSpray) {
