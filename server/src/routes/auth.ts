@@ -7,6 +7,7 @@ import { db } from '../db.js';
 import { config } from '../config.js';
 import { checkRegistrationAttempt } from '../registration-guard.js';
 import { recordAuthLoginAttempt } from '../login-risk.js';
+import { checkPasswordSafety } from '../password-policy.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' {
@@ -184,6 +185,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       reply.header('Retry-After', String(guard.retryAfterSeconds));
       return reply.code(429).send({ error: guard.reason, retryAfterSeconds: guard.retryAfterSeconds });
     }
+    const passwordSafety = await checkPasswordSafety(parsed.data.password);
+    if (!passwordSafety.allowed) return reply.code(400).send({ error: 'password_compromised', message: 'Этот пароль найден в известных утечках или входит в список слишком простых паролей. Выбери другой.' });
     const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id });
     try {
       const result = await db.query<{ id: string; email: string }>(
@@ -686,6 +689,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       try { valid = !!body.data.code && !!user.two_factor_secret && verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
       if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
     }
+    const passwordSafety = await checkPasswordSafety(body.data.newPassword);
+    if (!passwordSafety.allowed) return reply.code(400).send({ error: 'password_compromised', message: 'Этот пароль найден в известных утечках или входит в список слишком простых паролей. Выбери другой.' });
     const passwordHash = await argon2.hash(body.data.newPassword, { type: argon2.argon2id });
     const client = await db.connect();
     try {
@@ -745,6 +750,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/password/reset', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ token: z.string().min(32).max(256), password: z.string().min(12).max(128), code: z.string().max(32).optional() }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
+    const passwordSafety = await checkPasswordSafety(body.data.password);
+    if (!passwordSafety.allowed) return reply.code(400).send({ error: 'password_compromised', message: 'Этот пароль найден в известных утечках или входит в список слишком простых паролей. Выбери другой.' });
     const client = await db.connect();
     try {
       await client.query('BEGIN');
@@ -780,6 +787,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [reset.user_id, 'password_reset', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       if (account.security_hold_at) await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'security_hold_released',$2,$3)", [reset.user_id, request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       await client.query('COMMIT');
+      const notificationUser = await db.query<{ id: string; email: string; email_verified_at: Date | null }>(
+        'SELECT id,email,email_verified_at FROM users WHERE id=$1', [reset.user_id]
+      );
+      if (notificationUser.rows[0]) {
+        void notifySessionSecurity(app, notificationUser.rows[0], 'AVERON: пароль восстановлен', 'Пароль аккаунта восстановлен', 'Пароль AVERON был изменён через процедуру восстановления. Все прежние сеансы завершены. Если это были не вы, немедленно активируйте режим повышенной защиты.', 'passwordChanges');
+      }
       return { reset: true };
     } catch (error) {
       await client.query('ROLLBACK');
