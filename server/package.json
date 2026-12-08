@@ -12,7 +12,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "rotate-encryption-key": "tsx src/scripts/rotate-encryption-key.ts"
+    "rotate-encryption-key": "tsx src/scripts/rotate-encryption-key.ts",
+    "backup-database": "node src/scripts/database-backup.mjs backup",
+    "verify-database-backup": "node src/scripts/database-backup.mjs verify",
+    "restore-database": "node src/scripts/database-backup.mjs restore"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
