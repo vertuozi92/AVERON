@@ -24,11 +24,23 @@ test('a user tag without level or gender falls back to the defaults', () => {
 });
 
 test('embedded videos convert to tags and back', () => {
-  for (const tag of ["<yt data-yt='abc123'></yt>", "<tw data-tw='somechannel'></tw>", "<kick data-kick='someone'></kick>"]) {
+  for (const tag of ["<yt data-yt='dQw4w9WgXcQ'></yt>", "<tw data-tw='somechannel'></tw>", "<kick data-kick='someone'></kick>"]) {
     assert.equal(toTags(fromTags(tag)), tag);
   }
 });
 
 test('empty paragraphs from the editor are dropped', () => {
   assert.equal(toTags('<p>hi</p><p></p>'), '<p>hi</p>');
+});
+
+test('unsafe embed identifiers are not converted into iframes', () => {
+  const html = fromTags("<yt data-yt='x\" onload=alert(1)'></yt><tw data-tw='bad/channel'></tw><kick data-kick='bad name'></kick>");
+  assert.doesNotMatch(html, /<iframe/i);
+  assert.match(html, /&lt;yt/);
+});
+
+test('user tags escape quotes and markup before creating HTML', () => {
+  const html = fromTags("<tag data-tag='x&#39; onmouseover=alert(1)-2-male'></tag>");
+  assert.doesNotMatch(html, /onmouseover=/i);
+  assert.match(html, /&#39;/);
 });
