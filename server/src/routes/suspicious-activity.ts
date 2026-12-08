@@ -15,20 +15,7 @@ async function requireAuth(request: FastifyRequest, reply: any) {
     const active=await db.query('SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()',[payload.sid,payload.sub]);
     if(!active.rowCount)return reply.code(401).send({error:'session_revoked'});
     request.authUser={id:payload.sub,email:payload.email};
-  } catch { return reply.code(401).send({error:'unauthorized'}); } 
-  app.patch('/admin/suspicious-activity/:eventId/review',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
-    const p=z.object({eventId:z.string().uuid()}).safeParse(request.params);
-    if(!p.success)return reply.code(400).send({error:'invalid_event_id'});
-    const updated=await db.query(
-      `UPDATE suspicious_activity_events SET reviewed_at=now(),reviewed_by=$2
-       WHERE id=$1 AND reviewed_at IS NULL RETURNING id,signal_type AS "signalType"`,
-      [p.data.eventId,request.authUser!.id]
-    );
-    if(!updated.rowCount)return reply.code(404).send({error:'unreviewed_event_not_found'});
-    return {reviewed:true,event:updated.rows[0]};
-  });
-
+  } catch { return reply.code(401).send({error:'unauthorized'}); }
 }
 async function isPlatformAdmin(userId:string) {
   const result=await db.query('SELECT is_platform_admin FROM users WHERE id=$1',[userId]);
@@ -79,7 +66,12 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
        WHERE e.signal_type='community_join_burst' AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
-    return {accounts:result.rows,protectiveReviews:protective.rows,communityReviews:communityReviews.rows,scoreMeaning:'Review priority only. Signals are not proof of wrongdoing and do not trigger automatic penalties.'};
+    return {
+      accounts:result.rows,
+      protectiveReviews:protective.rows,
+      communityReviews:communityReviews.rows,
+      scoreMeaning:'Review priority only. Signals are not proof of wrongdoing and do not trigger automatic penalties.'
+    };
   });
 
   app.patch('/admin/suspicious-accounts/:userId/review',{preHandler:requireAuth},async(request,reply)=>{
@@ -98,5 +90,18 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
       [request.authUser!.id,p.data.userId,JSON.stringify({reviewedEvents:updated.rowCount,note:b.data.note})]
     );
     return {reviewedEvents:updated.rowCount};
+  });
+
+  app.patch('/admin/suspicious-activity/:eventId/review',{preHandler:requireAuth},async(request,reply)=>{
+    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
+    const p=z.object({eventId:z.string().uuid()}).safeParse(request.params);
+    if(!p.success)return reply.code(400).send({error:'invalid_event_id'});
+    const updated=await db.query(
+      `UPDATE suspicious_activity_events SET reviewed_at=now(),reviewed_by=$2
+       WHERE id=$1 AND reviewed_at IS NULL RETURNING id,signal_type AS "signalType"`,
+      [p.data.eventId,request.authUser!.id]
+    );
+    if(!updated.rowCount)return reply.code(404).send({error:'unreviewed_event_not_found'});
+    return {reviewed:true,event:updated.rows[0]};
   });
 }
