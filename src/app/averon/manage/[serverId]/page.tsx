@@ -164,7 +164,7 @@ export default function CommunityManagePage(): React.JSX.Element {
         expiresInHours: inviteExpiry === 'never' ? null : Number(inviteExpiry),
         maxUses: inviteUses === '0' ? null : Number(inviteUses),
       });
-      const url = `${window.location.origin}/averon/invite/${invite.token}`;
+      const url = `${window.location.origin}/averon/invite?token=${encodeURIComponent(invite.token)}`;
       setInviteUrl(url);
       await navigator.clipboard?.writeText(url).catch(() => undefined);
       setNotice('Приглашение создано. Ссылка скопирована в буфер обмена.');
