@@ -229,6 +229,34 @@ export const averon = {
     );
   },
 
+  async myModerationRestrictions() {
+    return (await request<{restrictions:Array<{id:string;type:string;reason:string;startsAt:string;expiresAt:string;revokedAt:string|null}>}>('/api/me/restrictions')).restrictions;
+  },
+
+  async appealRestriction(restrictionId:string,reason:string) {
+    return await request<{appeal:{id:string;status:string;createdAt:string}}>(`/api/me/restrictions/${encodeURIComponent(restrictionId)}/appeal`,{method:'POST',body:JSON.stringify({reason})});
+  },
+
+  async adminRestrictions(status:'active'|'all'='active') {
+    return (await request<{restrictions:Array<{id:string;userId:string;username:string;type:string;reason:string;startsAt:string;expiresAt:string;revokedAt:string|null}>}>(`/api/admin/restrictions?status=${status}`)).restrictions;
+  },
+
+  async createMessagingRestriction(userId:string,reason:string,durationHours:number) {
+    return await request<{restriction:{id:string;userId:string;type:string;reason:string;startsAt:string;expiresAt:string}}>(`/api/admin/users/${encodeURIComponent(userId)}/restrictions`,{method:'POST',body:JSON.stringify({type:'messaging',reason,durationHours})});
+  },
+
+  async revokeModerationRestriction(restrictionId:string,note='') {
+    return await request<{revoked:boolean}>(`/api/admin/restrictions/${encodeURIComponent(restrictionId)}/revoke`,{method:'PATCH',body:JSON.stringify({note})});
+  },
+
+  async moderationAppeals(status?:'pending'|'reviewing'|'accepted'|'rejected') {
+    const query=status?`?status=${status}`:'';
+    return (await request<{appeals:Array<{id:string;restrictionId:string;appellantId:string;username:string;reason:string;status:string;decisionNote:string;createdAt:string;restrictionReason:string;restrictionExpiresAt:string}>}>(`/api/admin/appeals${query}`)).appeals;
+  },
+
+  async decideModerationAppeal(appealId:string,status:'reviewing'|'accepted'|'rejected',decisionNote='') {
+    return await request<{appeal:{id:string;status:string;restrictionRevoked:boolean}}>(`/api/admin/appeals/${encodeURIComponent(appealId)}`,{method:'PATCH',body:JSON.stringify({status,decisionNote})});
+  },
   async submitReport(input: { targetUserId: string; category: 'harassment'|'spam'|'impersonation'|'inappropriate_content'|'threats'|'other'; description?: string; directMessageId?: string; serverId?: string; channelId?: string; communityMessageId?: string }) {
     return await request<{ report: { id: string; status: string; createdAt: string } }>('/api/reports', {
       method: 'POST', body: JSON.stringify(input)
