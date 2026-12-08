@@ -1,5 +1,5 @@
 import dynamic from 'next/dynamic';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { averonSession } from '@/services/averon-session';
@@ -12,6 +12,7 @@ interface RegisterPageProps {
 
 const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display, onBackToLoginBtnClick }) => {
   const { t } = useTranslation();
+  const honeypotRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState<string>('');
   const [username, setUsername] = useState<string>('');
   const [email, setEmail] = useState<string>('');
@@ -116,7 +117,7 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
     setIsLoading(true);
 
     try {
-      await averonSession.signUp({ username, email, password });
+      await averonSession.signUp({ username, email, password, website: honeypotRef.current?.value || '' });
       window.location.href = '/averon';
     } catch (error) {
       openErrorDialog(error instanceof Error ? error : new Error('AVERON registration failed'), () => {});
@@ -133,6 +134,10 @@ const RegisterPageComponent: React.FC<RegisterPageProps> = React.memo(({ display
     <main className="flex flex-1 flex-col items-center justify-center bg-background-secondary" style={display ? {} : { display: 'none' }}>
       <main className="flex flex-1 flex-col items-center justify-center w-full h-[60%]">
         <form className="flex flex-col gap-[10px] items-center justify-center w-[300px]" onSubmit={handleSubmit}>
+          <div aria-hidden="true" tabIndex={-1} style={{ position: 'absolute', left: '-10000px', width: '1px', height: '1px', overflow: 'hidden' }}>
+            <label htmlFor="averon-registration-website">Website</label>
+            <input ref={honeypotRef} id="averon-registration-website" name="website" type="text" tabIndex={-1} autoComplete="off" />
+          </div>
           {isLoading ? (
             <>
               <div className="text-[0.9rem] text-text-color-secondary">{`${t('registering')}...`}</div>
