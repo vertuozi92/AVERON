@@ -250,7 +250,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const ipAddress = request.ip;
     const userAgent = (request.headers['user-agent'] || '').slice(0, 500);
     if (!user) {
-      let loginRisk = null;
+      let loginRisk: Awaited<ReturnType<typeof recordAuthLoginAttempt>> | null = null;
       try { loginRisk = await recordAuthLoginAttempt(email, ipAddress, null, false); } catch (error) {
         app.log.warn({ err: error }, 'Failed to record privacy-preserving login telemetry');
       }
@@ -502,8 +502,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
       }
-      const result = await client.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[]; security_hold_at: Date | null }>(
-        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes, security_hold_at FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
+      const result = await client.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[]; security_hold_at: Date | null; email_verified_at: Date | null }>(
+        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes, security_hold_at, email_verified_at FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
         [payload.sub]
       );
       const account = result.rows[0];
@@ -536,12 +536,26 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: 'invalid_challenge' });
     }
     client.release();
+    const previousDevice = await db.query(
+      "SELECT 1 FROM refresh_sessions WHERE user_id=$1 AND ip_address IS NOT DISTINCT FROM $2::inet AND COALESCE(user_agent,'')=$3 LIMIT 1",
+      [user!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
+    );
     const session = await issueLoginSession(user!, request);
     if (!session) return reply.code(401).send({ error: 'invalid_credentials' });
+    try { await recordAuthLoginAttempt(user!.email, request.ip, user!.id, true); } catch (error) {
+      app.log.warn({ err: error }, 'Failed to record successful two-factor login telemetry');
+    }
+    const eventType = previousDevice.rowCount ? 'login_success' : 'new_device_login';
     await db.query(
       'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
-      [user!.id, 'login_success', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
+      [user!.id, eventType, request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
     );
+    if (!previousDevice.rowCount) {
+      const verified = await db.query<{email_verified_at:Date|null}>('SELECT email_verified_at FROM users WHERE id=$1',[user!.id]);
+      if (verified.rows[0]?.email_verified_at) {
+        void notifySessionSecurity(app,{id:user!.id,email:user!.email,email_verified_at:verified.rows[0].email_verified_at},'Новый вход в AVERON','Выполнен вход с нового устройства','Вход с нового устройства завершён после успешной двухфакторной проверки. Если это были не вы, смените пароль и завершите неизвестные сеансы.','newDevice');
+      }
+    }
     return session;
   });
 
