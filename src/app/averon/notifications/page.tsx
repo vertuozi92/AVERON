@@ -18,7 +18,7 @@ type Notification = {
   actorAvatarUrl?: string | null;
 };
 
-export default function NotificationsPage() {
+export default function NotificationsPage(): React.JSX.Element {
   const router = useRouter();
   const [items, setItems] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
