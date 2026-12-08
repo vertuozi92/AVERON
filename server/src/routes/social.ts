@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { withMessageRateLimit } from '../message-rate-limit.js';
+import { rejectRestrictedMessaging } from '../account-restrictions.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -225,6 +226,8 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     }).safeParse(request.query);
     if (!limitQuery.success) return reply.code(400).send({ error: 'invalid_pagination' });
     const me = request.authUser!.id, other = params.data.userId;
+    const restriction = await rejectRestrictedMessaging(me);
+    if (restriction) return reply.code(403).send(restriction);
     const access = await db.query(`SELECT
       EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
       EXISTS(SELECT 1 FROM users participant WHERE participant.id IN ($1,$2) AND participant.dm_privacy='everyone') AS public_conversation,
