@@ -29,7 +29,7 @@ const labels: Record<string, string> = {
   report_submission_burst: 'Всплеск жалоб'
 };
 
-export default function AdminSecurityPage() {
+export default function AdminSecurityPage(): React.JSX.Element {
   const [events, setEvents] = useState<SecurityAlert[]>([]);
   const [includeReviewed, setIncludeReviewed] = useState(false);
   const [loading, setLoading] = useState(true);
