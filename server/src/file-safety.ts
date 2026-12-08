@@ -15,7 +15,7 @@ export function scanUploadedFile(bytes: Buffer): Promise<FileScanResult> {
 
   return new Promise((resolve) => {
     let settled = false;
-    let stderr = '';
+    let timer: ReturnType<typeof setTimeout>;
     const finish = (result: FileScanResult) => {
       if (settled) return;
       settled = true;
@@ -27,22 +27,22 @@ export function scanUploadedFile(bytes: Buffer): Promise<FileScanResult> {
       stdio: ['pipe', 'ignore', 'pipe'],
       windowsHide: true
     });
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       child.kill('SIGKILL');
       finish({ clean: false, reason: 'timeout' });
     }, config.AV_SCAN_TIMEOUT_MS);
 
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => {
-      if (stderr.length < 2048) stderr += chunk.slice(0, 2048 - stderr.length);
-    });
+
     child.once('error', () => finish({ clean: false, reason: 'unavailable' }));
     child.once('close', (code) => {
       if (code === 0) finish({ clean: true, scanned: true });
       else if (code === 1) finish({ clean: false, reason: 'infected' });
       else finish({ clean: false, reason: 'unavailable' });
     });
-    child.stdin.once('error', () => finish({ clean: false, reason: 'unavailable' }));
+    child.stdin.once('error', () => {
+      child.kill('SIGKILL');
+      finish({ clean: false, reason: 'unavailable' });
+    });
     child.stdin.end(bytes);
   });
 }
