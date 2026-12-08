@@ -58,7 +58,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   app.post('/me/avatar', { preHandler: requireAuth, bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
     const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'avatar_upload', { userLimit: 5, userWindowSeconds: 3600, ipLimit: 25, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
-    const contentType = (request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const contentType = (request.headers['content-type'] || '').split(';')[0]?.trim() ?? ''.toLowerCase();
     const extension = avatarTypes.get(contentType);
     if (!extension || !Buffer.isBuffer(request.body) || request.body.length === 0) {
       return reply.code(400).send({ error: 'invalid_avatar', message: 'Поддерживаются JPEG, PNG и WebP размером до 5 МБ.' });
