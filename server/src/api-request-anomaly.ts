@@ -55,7 +55,7 @@ export async function recordApiRequestAnomaly(
         : row && row.total_count >= 40 && row.route_count >= 8
           ? 'api_error_burst'
           : null;
-    if (signalType) {
+    if (signalType && row) {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         'api-anomaly:' + ipHash + ':' + signalType + ':' + Math.floor(Date.now() / 300000)
       ]);
