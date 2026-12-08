@@ -10,6 +10,32 @@ type Channel = { id: string; serverId: string; name: string; description: string
 type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
 type Message = { id: string; senderId: string; channelId?: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean; attachment?: Attachment | null };
 
+function ChannelAttachmentImage({ attachment }: { attachment: Attachment }): React.JSX.Element {
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    void averon.downloadAttachment(attachment.id).then((blob) => {
+      if (cancelled) return;
+      objectUrl = URL.createObjectURL(blob);
+      setImageUrl(objectUrl);
+    }).catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [attachment.id]);
+
+  if (!imageUrl) {
+    return <div className="mt-2 text-xs text-white/35">Загружаем изображение…</div>;
+  }
+
+  return <img src={imageUrl} alt={attachment.originalName} className="mt-2 max-h-64 max-w-full rounded-lg object-contain" />;
+}
+
 function ScreenShareTile({ share }: { share: VoiceScreenShare }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -27,7 +53,7 @@ function ScreenShareTile({ share }: { share: VoiceScreenShare }) {
   );
 }
 
-export default function AveronHomePage() {
+export default function AveronHomePage(): React.JSX.Element {
   const [user, setUser] = useState<AveronSessionUser | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [servers, setServers] = useState<Server[]>([]);
