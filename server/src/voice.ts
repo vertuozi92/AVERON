@@ -158,11 +158,14 @@ export function attachVoice(io: Server) {
           ack?.({ ok: false, error: 'voice_channel_access_denied' }); return;
         }
         await leaveVoice(io, socket, userId);
+        const existingRoom = rooms.get(parsed.data.channelId);
+        if (existingRoom) {
+          for (const existing of [...existingRoom.peers.values()]) {
+            if (existing.userId === userId) await leaveVoice(io, existing.socket, userId, parsed.data.channelId);
+          }
+        }
         const room = await getRoom(parsed.data.channelId);
         if (room.peers.size >= 50) { ack?.({ ok: false, error: 'voice_room_full' }); return; }
-        for (const existing of room.peers.values()) {
-          if (existing.userId === userId) await leaveVoice(io, existing.socket, userId, parsed.data.channelId);
-        }
         const profile = await db.query<{ username: string }>('SELECT username FROM users WHERE id=$1', [userId]);
         const username = profile.rows[0]?.username ?? 'Участник';
         const peer: Peer = { socket, userId, serverId: parsed.data.serverId, channelId: parsed.data.channelId, username, transports: new Map(), producers: new Map(), consumers: new Map(), moderatedMuted: false };
