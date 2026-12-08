@@ -269,7 +269,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         app.log.warn({ err: error }, 'Failed to record privacy-preserving login telemetry');
       }
       const failed = await db.query<{ failed_login_attempts: number }>(
-        'UPDATE users SET failed_login_attempts = CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END, login_locked_until = CASE WHEN (CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END) >= 8 THEN now() + interval \\'15 minutes\\' ELSE login_locked_until END WHERE id=$1 RETURNING failed_login_attempts',
+        `UPDATE users SET failed_login_attempts = CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END, login_locked_until = CASE WHEN (CASE WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END) >= 8 THEN now() + interval '15 minutes' ELSE login_locked_until END WHERE id=$1 RETURNING failed_login_attempts`,
         [user.id]
       );
       await db.query(
@@ -301,14 +301,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuedAt()
         .setExpirationTime('5m').sign(config.jwtSecret);
       await db.query(
-        'INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \\'5 minutes\\')',
+        `INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '5 minutes')`,
         [sha256(challengeToken), user.id]
       );
-      await db.query('DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval \\'1 day\\' OR consumed_at < now() - interval \\'1 day\\'');
+      await db.query(`DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day'`);
       return { requiresTwoFactor: true, challengeToken };
     }
     const previousDevice = await db.query(
-      'SELECT 1 FROM refresh_sessions WHERE user_id=$1 AND ip_address IS NOT DISTINCT FROM $2::inet AND COALESCE(user_agent,\\'\\')=$3 LIMIT 1',
+      `SELECT 1 FROM refresh_sessions WHERE user_id=$1 AND ip_address IS NOT DISTINCT FROM $2::inet AND COALESCE(user_agent,'')=$3 LIMIT 1`,
       [user.id, ipAddress, userAgent]
     );
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
