@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { db } from './db.js';
+import { recordRiskSignal } from './account-risk.js';
 
 type Scope = 'dm' | 'community';
 type LimitResult<T> =
@@ -74,6 +75,13 @@ export async function withMessageRateLimit<T>(
     }
     if (waits.length) {
       await client.query('ROLLBACK');
+      try {
+        await recordRiskSignal(userId, 'message_rate_limit_hit', 6, {
+          scope,
+          reason,
+          retryAfterSeconds: Math.max(1, ...waits)
+        });
+      } catch { /* Telemetry failure must not change rate-limit enforcement. */ }
       return { ok: false, retryAfterSeconds: Math.max(1, ...waits), reason };
     }
 
