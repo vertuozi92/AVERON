@@ -6,6 +6,7 @@ import { db } from '../db.js';
 import { withMessageRateLimit } from '../message-rate-limit.js';
 import { rejectRestrictedMessaging } from '../account-restrictions.js';
 import { recordRiskSignal } from '../account-risk.js';
+import { checkApiActionLimit } from '../api-abuse-guard.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -80,6 +81,8 @@ export async function registerSocialRoutes(app: FastifyInstance) {
   app.get('/users/search', { preHandler: requireAuth }, async (request, reply) => {
     const query = z.object({ q: z.string().trim().min(2).max(32) }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_search' });
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'user_search', { userLimit: 30, userWindowSeconds: 60, ipLimit: 120, ipWindowSeconds: 60 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const result = await db.query(
       `SELECT id, username, bio, avatar_url AS "avatarUrl", status
        FROM users WHERE username_normalized LIKE $1 AND id <> $2
@@ -116,6 +119,8 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const params = userIdSchema.safeParse(request.params);
     if (!params.success || params.data.userId === request.authUser!.id) return reply.code(400).send({ error: 'invalid_user_id' });
     const targetId = params.data.userId;
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'friend_request_create', { userLimit: 10, userWindowSeconds: 3600, ipLimit: 40, ipWindowSeconds: 3600 });
+    if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const exists = await db.query('SELECT 1 FROM users WHERE id = $1', [targetId]);
     if (!exists.rowCount) return reply.code(404).send({ error: 'user_not_found' });
     const blocked = await db.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [request.authUser!.id, targetId]);
