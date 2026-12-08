@@ -1076,6 +1076,7 @@
 /* AVERON dark identity: graphite surfaces with restrained blue-violet accents. */
 html {
   color-scheme: dark;
+
   --main-color: #8b5cf6;
   --secondary-color: #fff;
   --header-image: linear-gradient(110deg, #111326 0%, #17152d 58%, #101a35 100%);
