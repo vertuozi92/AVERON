@@ -6,7 +6,7 @@ const schema = z.object({
   HOST: z.string().default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4500),
   DATABASE_URL: z.string().min(1),
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET must contain at least 32 characters').max(4096).regex(/^\\S+$/, 'JWT_SECRET must not contain whitespace'),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must contain at least 32 characters').max(4096).regex(/^\S+$/, 'JWT_SECRET must not contain whitespace'),
   ENCRYPTION_KEY: z.string().default(''),
   ENCRYPTION_KEY_ID: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).default('key-2026-01'),
   ENCRYPTION_KEY_PREVIOUS: z.string().default(''),
@@ -40,7 +40,7 @@ const schema = z.object({
   if (production) {
     if (!value.ENCRYPTION_KEY) reject('ENCRYPTION_KEY', 'ENCRYPTION_KEY is required in production');
     if (!value.RESEND_API_KEY) reject('RESEND_API_KEY', 'RESEND_API_KEY is required in production for account recovery and security email');
-    if (/\\.local(?:>|$)/i.test(value.EMAIL_FROM)) reject('EMAIL_FROM', 'Production sender must use a real verified domain');
+    if (/\.local(?:>|$)/i.test(value.EMAIL_FROM)) reject('EMAIL_FROM', 'Production sender must use a real verified domain');
     for (const field of ['PUBLIC_API_URL', 'PUBLIC_APP_URL'] as const) if (new URL(value[field]).protocol !== 'https:') reject(field, 'Production public URLs must use HTTPS');
     const configuredOrigins = value.CORS_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean);
     if (configuredOrigins.length === 0) reject('CORS_ORIGINS', 'At least one exact production HTTPS origin is required');
