@@ -7,6 +7,10 @@ const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4500),
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must contain at least 32 characters'),
+  ENCRYPTION_KEY: z.string().default(''),
+  ENCRYPTION_KEY_ID: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).default('key-2026-01'),
+  ENCRYPTION_KEY_PREVIOUS: z.string().default(''),
+  ENCRYPTION_KEY_PREVIOUS_ID: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).default(''),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
@@ -27,6 +31,13 @@ const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
   console.error('Invalid server environment:', parsed.error.flatten().fieldErrors);
   throw new Error('Invalid AVERON server configuration');
+}
+
+if (parsed.data.NODE_ENV === 'production' && !parsed.data.ENCRYPTION_KEY) {
+  throw new Error('ENCRYPTION_KEY is required in production; use a separate base64-encoded 32-byte key');
+}
+if (Boolean(parsed.data.ENCRYPTION_KEY_PREVIOUS) !== Boolean(parsed.data.ENCRYPTION_KEY_PREVIOUS_ID)) {
+  throw new Error('ENCRYPTION_KEY_PREVIOUS and ENCRYPTION_KEY_PREVIOUS_ID must be configured together');
 }
 
 export const config = {
