@@ -25,7 +25,7 @@ async function isPlatformAdmin(userId:string) {
 export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
   app.get('/admin/security-alerts',{preHandler:requireAuth},async(request,reply)=>{
     if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
-    const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.enum(['true','false']).transform(value=>value==='true').default('false')}).safeParse(request.query);
+    const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.enum(['true','false']).transform(value=>value==='true').default(false)}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_security_alert_query'});
     const result=await db.query(
       `SELECT e.id,e.signal_type AS "signalType",e.risk_points AS "riskPoints",
