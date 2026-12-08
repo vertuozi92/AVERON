@@ -12,6 +12,7 @@ export type LoginAttemptResult = {
   ipAttempts: number;
   ipDistinctEmails: number;
   accountAttack: boolean;
+  accountAttackNewEvent: boolean;
   ipSpray: boolean;
 };
 
@@ -49,20 +50,24 @@ export async function recordAuthLoginAttempt(
     const ipDistinctEmails=network.rows[0]?.distinct_emails ?? 0;
     const accountAttack=!succeeded && accountFailures>=5 && accountSourceIps>=3;
     const ipSpray=!succeeded && ipAttempts>=30 && ipDistinctEmails>=8;
+    let accountAttackNewEvent=false;
     if(accountAttack && userId){
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',['login-target-event:'+userId]);
       const exists=await client.query(
         "SELECT 1 FROM suspicious_activity_events WHERE subject_user_id=$1 AND signal_type='login_attack_target' AND created_at>now()-interval '1 hour' LIMIT 1",
         [userId]
       );
-      if(!exists.rowCount) await client.query(
-        "INSERT INTO suspicious_activity_events(subject_user_id,signal_type,risk_points,details) VALUES($1,'login_attack_target',0,$2::jsonb)",
-        [userId,JSON.stringify({failedAttempts:accountFailures,distinctSourceNetworks:accountSourceIps,windowMinutes:15,purpose:'protective_review'})]
-      );
-      await client.query(
-        "INSERT INTO account_security_events(user_id,event_type,details) VALUES($1,'login_spray_detected',$2::jsonb)",
-        [userId,JSON.stringify({failedAttempts:accountFailures,distinctSourceNetworks:accountSourceIps,windowMinutes:15})]
-      );
+      if(!exists.rowCount) {
+        await client.query(
+          "INSERT INTO suspicious_activity_events(subject_user_id,signal_type,risk_points,details) VALUES($1,'login_attack_target',0,$2::jsonb)",
+          [userId,JSON.stringify({failedAttempts:accountFailures,distinctSourceNetworks:accountSourceIps,windowMinutes:15,purpose:'protective_review'})]
+        );
+        await client.query(
+          "INSERT INTO account_security_events(user_id,event_type,details) VALUES($1,'login_spray_detected',$2::jsonb)",
+          [userId,JSON.stringify({failedAttempts:accountFailures,distinctSourceNetworks:accountSourceIps,windowMinutes:15})]
+        );
+        accountAttackNewEvent=true;
+      }
     }
     if(ipSpray){
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',['login-ip-event:'+ipHash]);
@@ -76,7 +81,7 @@ export async function recordAuthLoginAttempt(
       );
     }
     await client.query('COMMIT');
-    return {accountFailures,accountSourceIps,ipAttempts,ipDistinctEmails,accountAttack,ipSpray};
+    return {accountFailures,accountSourceIps,ipAttempts,ipDistinctEmails,accountAttack,accountAttackNewEvent,ipSpray};
   } catch(error) {
     await client.query('ROLLBACK');
     throw error;
