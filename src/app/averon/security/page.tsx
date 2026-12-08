@@ -184,7 +184,7 @@ export default function SecurityPage(): React.JSX.Element {
         ...options,
         challenge: decodeCredentialData(options.challenge),
         user: { ...options.user, id: decodeCredentialData(options.user.id) },
-        excludeCredentials: options.excludeCredentials?.map((item: { id: string; type?: PublicKeyCredentialType; transports?: AuthenticatorTransport[] }) => ({
+        excludeCredentials: options.excludeCredentials?.map((item: { id: string; type: 'public-key'; transports?: AuthenticatorTransport[] }) => ({
           ...item,
           id: decodeCredentialData(item.id),
         })),
