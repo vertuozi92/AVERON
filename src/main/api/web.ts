@@ -10,12 +10,8 @@ import {
   fetchFriendGroups as _fetchFriendGroups,
   fetchFriendApplication as _fetchFriendApplication,
   fetchFriendApplications as _fetchFriendApplications,
-  fetchServer as _fetchServer,
-  fetchServers as _fetchServers,
   fetchServerMembers as _fetchServerMembers,
   fetchServerOnlineMembers as _fetchServerOnlineMembers,
-  fetchChannel as _fetchChannel,
-  fetchChannels as _fetchChannels,
   fetchChannelMembers as _fetchChannelMembers,
   fetchMember as _fetchMember,
   fetchMemberApplication as _fetchMemberApplication,
@@ -28,18 +24,11 @@ import {
   fetchDirectMessages as _fetchDirectMessages,
   fetchChannelMessages as _fetchChannelMessages,
   uploadImage as _uploadImage,
-  searchServer as _searchServer,
 } from '@/services';
 
 type AveronProfile = Awaited<ReturnType<typeof averon.currentUser>>;
 type AveronServer = Awaited<ReturnType<typeof averon.servers>>[number];
 type AveronChannel = Awaited<ReturnType<typeof averon.channels>>[number];
-
-function toTimestamp(value?: string): number {
-  if (!value) return 0;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
 
 function permissionForRole(role: string): Permission {
   switch (role) {
