@@ -10,6 +10,7 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle, FontSize, FontFamily } from '@tiptap/extension-text-style';
 
 import { Permission } from '@/types';
+import type * as Types from '@/types';
 
 import { averon } from '@/services/averon';
 
@@ -97,6 +98,7 @@ const MessageInputBox: React.FC = React.memo(() => {
 
   const messageInputRef = useRef<string>('');
   const isUploadingRef = useRef<boolean>(false);
+  const pendingAttachmentRef = useRef<Types.MessageAttachment | null>(null);
   const isSendingRef = useRef<boolean>(false);
   const isComposingRef = useRef<boolean>(false);
   const fontSizeRef = useRef<string>('13px');
@@ -139,35 +141,40 @@ const MessageInputBox: React.FC = React.memo(() => {
     showEmojiPicker(x, y, 'right-top', e.currentTarget as HTMLElement, true, fontSizeRef.current, textColorRef.current, handleEmojiSelect, handleFontSizeChange, handleTextColorChange);
   };
 
-  const handleInputPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    const items = e.clipboardData.items;
-
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        const image = item.getAsFile();
-        if (!image || isUploadingRef.current) return;
-
-        image.arrayBuffer().then((arrayBuffer) => {
-          const imageUnit8Array = new Uint8Array(arrayBuffer);
-          isUploadingRef.current = true;
-
-          if (imageUnit8Array.length > MAX_FILE_SIZE) {
-            openAlertDialog(t('image-too-large', { '0': '5MB' }), () => {});
-            isUploadingRef.current = false;
-            return;
-          }
-
-          ipc.api.uploadImage({ folder: 'message', imageName: `${Date.now()}`, imageUnit8Array }).then((response) => {
-            if (response) {
-              editor?.chain().insertImage({ src: response.imageUrl, alt: image.name }).focus().run();
-              setStyles();
-            }
-
-            isUploadingRef.current = false;
-          });
-        });
-      }
+  const uploadMessageAttachment = async (file: File) => {
+    if (isUploadingRef.current || pendingAttachmentRef.current) {
+      openAlertDialog('Сначала отправь уже добавленное вложение.', () => {});
+      return;
     }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      openAlertDialog('Размер вложения должен быть не больше 10 МБ.', () => {});
+      return;
+    }
+    isUploadingRef.current = true;
+    try {
+      const attachment = await averon.uploadChannelAttachment(currentServer.serverId, currentChannel.channelId, file);
+      pendingAttachmentRef.current = attachment;
+      editor?.chain().insertContent(`📎 ${attachment.originalName}`).focus().run();
+    } catch (error) {
+      openAlertDialog(error instanceof Error ? error.message : 'Не удалось загрузить вложение.', () => {});
+    } finally {
+      isUploadingRef.current = false;
+    }
+  };
+
+  const handleInputPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const imageItem = Array.from(e.clipboardData.items).find((item) => item.type.startsWith('image/'));
+    const image = imageItem?.getAsFile();
+    if (!image) return;
+    e.preventDefault();
+    void uploadMessageAttachment(image);
+  };
+
+  const handleInputDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    e.preventDefault();
+    void uploadMessageAttachment(file);
   };
 
   const handleInputKeyDown = async (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -178,7 +185,7 @@ const MessageInputBox: React.FC = React.memo(() => {
 
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (isSendingRef.current || messageInputRef.current.trim().length === 0) return;
+      if (isSendingRef.current || (messageInputRef.current.trim().length === 0 && !pendingAttachmentRef.current)) return;
 
       // Nothing re-renders this component as time passes, so the guest wait and gap times are measured when the message is sent.
       const now = Date.now();
@@ -193,9 +200,10 @@ const MessageInputBox: React.FC = React.memo(() => {
       editor?.setEditable(false);
 
       try {
-        await averon.sendChannelMessage(currentServer.serverId, currentChannel.channelId, content);
+        await averon.sendChannelMessage(currentServer.serverId, currentChannel.channelId, content, pendingAttachmentRef.current?.id);
         setLastMessageTime(Date.now());
         messageInputRef.current = '';
+        pendingAttachmentRef.current = null;
         editor?.chain().setContent('').setColor(textColorRef.current).setFontSize(fontSizeRef.current).focus().run();
         setStyles();
       } catch (error) {
@@ -246,6 +254,8 @@ const MessageInputBox: React.FC = React.memo(() => {
         className="flex-1 overflow-auto resize-none [&_div]:h-full markdown-content"
         style={{ wordBreak: 'break-all', border: 'none' }}
         onPaste={handleInputPaste}
+        onDrop={handleInputDrop}
+        onDragOver={(e) => e.preventDefault()}
         onKeyDown={handleInputKeyDown}
         onCompositionStart={handleInputCompositionStart}
         onCompositionEnd={handleInputCompositionEnd}
