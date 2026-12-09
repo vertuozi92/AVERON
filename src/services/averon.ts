@@ -457,7 +457,7 @@ export const averon = {
   },
 
   async servers() {
-    return (await request<{ servers: Array<{ id: string; ownerId: string; name: string; description: string; visibility: string; role: string }> }>('/api/servers')).servers;
+    return (await request<{ servers: Array<{ id: string; ownerId: string; name: string; description: string; visibility: string; createdAt: string; role: string; joinedAt: string }> }>('/api/servers')).servers;
   },
 
   async updateServer(serverId: string, input: { name?: string; description?: string; visibility?: 'public' | 'private' }) {
@@ -573,7 +573,7 @@ export const averon = {
 
   async channels(serverId: string) {
     return (
-      await request<{ channels: Array<{ id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number }> }>(
+      await request<{ channels: Array<{ id: string; serverId: string; name: string; description: string; kind: 'text' | 'voice' | 'category'; position: number; createdAt: string }> }>(
         `/api/servers/${encodeURIComponent(serverId)}/channels`,
       )
     ).channels;
