@@ -26,8 +26,10 @@ type Message = {
   readAt?: string | null;
   deleted?: boolean;
   attachment?: { id: string; originalName: string; mimeType: string; sizeBytes: number } | null;
+  senderUsername?: string;
+  senderAvatarUrl?: string | null;
 };
-type Page<T> = { messages: T[]; hasMore: boolean };
+type Page<T> = { messages: T[]; hasMore: boolean; total?: number; page?: number; pageSize?: number };
 
 let accessToken: string | null = null;
 let realtime: Socket | null = null;
@@ -595,10 +597,13 @@ export const averon = {
     return body.attachment;
   },
 
-  async channelHistory(serverId: string, channelId: string, options: { limit?: number; before?: string } = {}): Promise<Page<Message>> {
+  async channelHistory(serverId: string, channelId: string, options: { limit?: number; page?: number; before?: string; since?: string; q?: string } = {}): Promise<Page<Message>> {
     const query = new URLSearchParams();
     if (options.limit) query.set('limit', String(options.limit));
+    if (options.page) query.set('page', String(options.page));
     if (options.before) query.set('before', options.before);
+    if (options.since) query.set('since', options.since);
+    if (options.q) query.set('q', options.q);
     return await request<Page<Message>>(`/api/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/messages?${query}`);
   },
 
