@@ -34,6 +34,28 @@ type Page<T> = { messages: T[]; hasMore: boolean; total?: number; page?: number;
 let accessToken: string | null = null;
 let realtime: Socket | null = null;
 
+type RealtimeAck<T> = { ok: boolean; error?: string; message?: T; retryAfterSeconds?: number };
+
+function emitRealtime<T>(event: string, payload: Record<string, unknown>): Promise<T | undefined> {
+  if (!realtime?.connected) return Promise.reject(new Error('AVERON realtime is not connected'));
+
+  return new Promise((resolve, reject) => {
+    realtime!.timeout(10000).emit(event, payload, (timeoutError: Error | null, response: RealtimeAck<T>) => {
+      if (timeoutError) {
+        reject(new Error('AVERON realtime acknowledgement timed out'));
+        return;
+      }
+      if (!response?.ok) {
+        const error = new Error(response?.error || 'AVERON realtime request failed');
+        Object.assign(error, { retryAfterSeconds: response?.retryAfterSeconds });
+        reject(error);
+        return;
+      }
+      resolve(response.message);
+    });
+  });
+}
+
 function apiUrl(): string {
   const value = Env.get().AVERON_API_URL.trim().replace(/\/+$/, '');
   if (!value) throw new Error('AVERON_API_URL is not configured');
@@ -816,34 +838,28 @@ export const averon = {
     return realtime;
   },
 
-  joinChannel(serverId: string, channelId: string) {
-    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
-    realtime.emit('averon:channel:join', { serverId, channelId });
+  joinChannel(serverId: string, channelId: string): Promise<void> {
+    return emitRealtime<void>('averon:channel:join', { serverId, channelId }).then(() => undefined);
   },
 
-  sendChannelMessage(serverId: string, channelId: string, content: string) {
-    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
-    realtime.emit('averon:message:send', { serverId, channelId, content });
+  sendChannelMessage(serverId: string, channelId: string, content: string): Promise<Message | undefined> {
+    return emitRealtime<Message>('averon:message:send', { serverId, channelId, content });
   },
 
-  editChannelMessage(serverId: string, channelId: string, messageId: string, content: string) {
-    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
-    realtime.emit('averon:message:edit', { serverId, channelId, messageId, content });
+  editChannelMessage(serverId: string, channelId: string, messageId: string, content: string): Promise<Message | undefined> {
+    return emitRealtime<Message>('averon:message:edit', { serverId, channelId, messageId, content });
   },
 
-  deleteChannelMessage(serverId: string, channelId: string, messageId: string) {
-    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
-    realtime.emit('averon:message:delete', { serverId, channelId, messageId });
+  deleteChannelMessage(serverId: string, channelId: string, messageId: string): Promise<void> {
+    return emitRealtime<void>('averon:message:delete', { serverId, channelId, messageId }).then(() => undefined);
   },
 
-  sendRealtimeDirectMessage(recipientId: string, content: string) {
-    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
-    realtime.emit('averon:dm:send', { recipientId, content });
+  sendRealtimeDirectMessage(recipientId: string, content: string): Promise<Message | undefined> {
+    return emitRealtime<Message>('averon:dm:send', { recipientId, content });
   },
 
-  markDirectMessagesRead(senderId: string) {
-    if (!realtime?.connected) throw new Error('AVERON realtime is not connected');
-    realtime.emit('averon:dm:read', { senderId });
+  markDirectMessagesRead(senderId: string): Promise<void> {
+    return emitRealtime<void>('averon:dm:read', { senderId }).then(() => undefined);
   },
 
   disconnect(): void {
