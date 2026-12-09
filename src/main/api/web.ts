@@ -1,4 +1,5 @@
-import { getToken } from '@/api';
+import { averon } from '@/services/averon';
+import { getDefaultUser } from '@/utils/default';
 
 import type * as Types from '@/types';
 
@@ -33,13 +34,40 @@ import {
   searchUser as _searchUser,
 } from '@/services';
 
+type AveronProfile = Awaited<ReturnType<typeof averon.currentUser>>;
+
+function mapAveronUser(user: AveronProfile): Types.User {
+  const lastActiveAt = user.lastSeenAt ? Date.parse(user.lastSeenAt) : 0;
+  return getDefaultUser({
+    userId: user.id,
+    name: user.username,
+    displayId: user.id,
+    avatarUrl: user.avatarUrl || '/default/userAvatar.svg',
+    about: user.bio || '',
+    status: user.status as Types.User['status'],
+    lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
+  });
+}
+
 export async function fetchUser(params: { userId: string }): Promise<Types.User | null> {
-  return await _fetchUser(params);
+  try {
+    const user = await averon.userProfile(params.userId);
+    return mapAveronUser(user);
+  } catch (error) {
+    if (error instanceof Error && (error as Error & { status?: number }).status === 404) return null;
+    throw error;
+  }
 }
 
 export async function fetchUserHotReload(params: { userId: string }): Promise<Types.User | null> {
-  if (!getToken()) return null;
-  return await _fetchUser(params);
+  try {
+    const user = await averon.currentUser();
+    if (user.id !== params.userId) return null;
+    return mapAveronUser(user);
+  } catch (error) {
+    if (error instanceof Error && [401, 403].includes((error as Error & { status?: number }).status || 0)) return null;
+    throw error;
+  }
 }
 
 export async function fetchFriend(params: { userId: string; targetId: string }): Promise<Types.Friend | null> {
