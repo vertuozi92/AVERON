@@ -232,10 +232,16 @@ const MessageInputBox: React.FC = React.memo(() => {
 
   useEffect(() => {
     if (currentChannel.channelId) {
+      if (pendingAttachmentRef.current) {
+        pendingAttachmentRef.current = null;
+        messageInputRef.current = '';
+        editor?.commands.clearContent();
+        setTextLength(0);
+      }
       setLastJoinChannelTime(Date.now());
       setLastMessageTime(0);
     }
-  }, [currentChannel.channelId]);
+  }, [currentChannel.channelId, editor]);
 
   return (
     <div
