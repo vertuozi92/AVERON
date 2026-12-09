@@ -6,8 +6,6 @@ import type * as Types from '@/types';
 
 import {
   fetchUser as _fetchUser,
-  fetchFriend as _fetchFriend,
-  fetchFriends as _fetchFriends,
   fetchFriendActivities as _fetchFriendActivities,
   fetchFriendGroup as _fetchFriendGroup,
   fetchFriendGroups as _fetchFriendGroups,
@@ -32,7 +30,6 @@ import {
   fetchChannelMessages as _fetchChannelMessages,
   uploadImage as _uploadImage,
   searchServer as _searchServer,
-  searchUser as _searchUser,
 } from '@/services';
 
 type AveronProfile = Awaited<ReturnType<typeof averon.currentUser>>;
@@ -68,18 +65,6 @@ function mapAveronFriend(userId: string, friend: AveronFriend): Types.Friend {
     relationStatus: RelationStatus.Friend,
   });
 }
-  const lastActiveAt = user.lastSeenAt ? Date.parse(user.lastSeenAt) : 0;
-  return getDefaultUser({
-    userId: user.id,
-    name: user.username,
-    displayId: user.id,
-    avatarUrl: user.avatarUrl || '/default/userAvatar.svg',
-    about: user.bio || '',
-    status: user.status as Types.User['status'],
-    lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
-  });
-}
-
 export async function fetchUser(params: { userId: string }): Promise<Types.User | null> {
   try {
     const user = await averon.userProfile(params.userId);
