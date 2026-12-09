@@ -8,7 +8,7 @@ import { useAppSelector } from '@/hooks/useStore';
 
 import Env from '@/utils/env';
 
-type ShowMessage = { type: 'ricecall-show:gift'; channelId: string; action: 'heart' | 'flower'; requestId: string };
+type ShowMessage = { type: 'averon-show:gift'; channelId: string; action: 'heart' | 'flower'; requestId: string };
 
 const ShowFrame: React.FC = React.memo(() => {
   const { i18n } = useTranslation();
@@ -32,7 +32,7 @@ const ShowFrame: React.FC = React.memo(() => {
 
     try {
       const { viewer } = await ipc.socket.emit('showViewer', { channelId: activeChannelId });
-      if (activeChannelId === channelIdRef.current) postToShow({ type: 'ricecall-show:viewer', channelId: activeChannelId, viewer });
+      if (activeChannelId === channelIdRef.current) postToShow({ type: 'averon-show:viewer', channelId: activeChannelId, viewer });
     } catch {
       // Show can keep displaying the public channel stream while the socket reconnects.
     }
@@ -46,7 +46,7 @@ const ShowFrame: React.FC = React.memo(() => {
 
   useEffect(() => {
     const offConnect = ipc.socket.on('connect', () => void sendViewer());
-    const offDisconnect = ipc.socket.on('disconnect', () => postToShow({ type: 'ricecall-show:viewer', channelId: channelIdRef.current, viewer: null }));
+    const offDisconnect = ipc.socket.on('disconnect', () => postToShow({ type: 'averon-show:viewer', channelId: channelIdRef.current, viewer: null }));
 
     return () => {
       offConnect();
@@ -61,7 +61,7 @@ const ShowFrame: React.FC = React.memo(() => {
       if (!message || typeof message !== 'object') return;
 
       if (
-        message.type !== 'ricecall-show:gift' ||
+        message.type !== 'averon-show:gift' ||
         (message.action !== 'heart' && message.action !== 'flower') ||
         typeof message.requestId !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(message.requestId)
@@ -76,12 +76,12 @@ const ShowFrame: React.FC = React.memo(() => {
       void ipc.socket.emit('showGift', { channelId: activeChannelId, action, requestId }).then(
         ({ viewer }) => {
           if (activeChannelId !== channelIdRef.current) return;
-          postToShow({ type: 'ricecall-show:viewer', channelId: activeChannelId, viewer });
-          postToShow({ type: 'ricecall-show:gift-result', channelId: activeChannelId, requestId, ok: true });
+          postToShow({ type: 'averon-show:viewer', channelId: activeChannelId, viewer });
+          postToShow({ type: 'averon-show:gift-result', channelId: activeChannelId, requestId, ok: true });
         },
         (error: unknown) => {
           if (activeChannelId !== channelIdRef.current) return;
-          postToShow({ type: 'ricecall-show:gift-result', channelId: activeChannelId, requestId, ok: false, error: error instanceof Error ? error.message : 'SHOW_GIFT_FAILED' });
+          postToShow({ type: 'averon-show:gift-result', channelId: activeChannelId, requestId, ok: false, error: error instanceof Error ? error.message : 'SHOW_GIFT_FAILED' });
           void sendViewer();
         },
       );
