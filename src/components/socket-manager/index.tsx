@@ -484,8 +484,36 @@ const SocketManager: React.FC = React.memo(() => {
     const socket = averon.socket();
     if (!socket) return;
 
+    const loadChannelHistory = async () => {
+      try {
+        const history = await averon.channelHistory(server.serverId, channel.channelId, { limit: 50, page: 1 });
+        const historyMessages: Types.ChannelMessage[] = history.messages.map((message) => {
+          const sender = onlineMembersRef.current.find((member) => member.userId === message.senderId);
+          const createdAt = Date.parse(message.createdAt);
+          return {
+            ...getDefaultMember({
+              userId: message.senderId,
+              serverId: server.serverId,
+              name: message.senderUsername || sender?.name || (message.senderId === userRef.current.userId ? userRef.current.name : message.senderId),
+              avatarUrl: message.senderAvatarUrl || sender?.avatarUrl || (message.senderId === userRef.current.userId ? userRef.current.avatarUrl : '/default/userAvatar.svg'),
+              nickname: sender?.nickname ?? null,
+            }),
+            averonMessageId: message.id,
+            parameter: {},
+            contentMetadata: {},
+            content: message.content,
+            type: 'general',
+            timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(),
+          };
+        });
+        dispatch(Store.mergeAveronChannelMessages(historyMessages));
+      } catch (error) {
+        console.error('AVERON channel history load failed:', error);
+      }
+    };
+
     const joinCurrentChannel = () => {
-      averon.joinChannel(server.serverId, channel.channelId).catch((error) => {
+      averon.joinChannel(server.serverId, channel.channelId).then(loadChannelHistory).catch((error) => {
         console.error('AVERON channel join failed:', error);
       });
     };
