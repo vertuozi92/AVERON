@@ -201,38 +201,39 @@
 }
 
 :root {
-  --main-color: #0073c6;
+  color-scheme: dark;
+  --main-color: #0878c9;
   --secondary-color: #fff;
   --header-image: none;
-  --background: #fbfbfb;
-  --background-secondary: #f4f4f4;
-  --sidebar: #f0f2f4;
-  --border: #d6d6d6;
-  --border-secondary: #999;
-  --box-shadow: 0 0 4px 0.5px #00000080;
-  --hover: #00000010;
-  --selected: #00000020;
-  --footer-background: #eeeff1;
-  --text-color: #000;
-  --text-color-secondary: #333;
-  --text-color-tertiary: #444;
-  --text-color-quaternary: #666;
-  --text-color-quinary: #999;
-  --text-color-senary: #a8a8a8;
-  --text-color-septenary: #ccc;
-  --text-color-octonary: #eee;
-  --text-warning: #f00;
-  --text-link: #0059a1;
-  --text-link-hover: #0059a1;
-  --text-username: #2f94db;
-  --text-username-hover: #1d4ed8;
-  --text-vip-name: #e4493e;
-  --text-vip-name-hover: #9c3028;
-  --text-nickname: #6e849b;
-  --notification-toaster-border: #f9c55d;
-  --notification-toaster-background: #fefee4;
-  --button-background: #fdfdfd;
-  --popup-background: #f7f7f7;
+  --background: #15181d;
+  --background-secondary: #1d2229;
+  --sidebar: #191e25;
+  --border: #303844;
+  --border-secondary: #46515f;
+  --box-shadow: 0 2px 12px 0 #00000080;
+  --hover: #ffffff0d;
+  --selected: #0878c933;
+  --footer-background: #171c23;
+  --text-color: #f5f7fa;
+  --text-color-secondary: #e2e7ed;
+  --text-color-tertiary: #cbd3dd;
+  --text-color-quaternary: #aeb8c5;
+  --text-color-quinary: #929eac;
+  --text-color-senary: #788493;
+  --text-color-septenary: #596575;
+  --text-color-octonary: #3c4653;
+  --text-warning: #ff6262;
+  --text-link: #70b8ff;
+  --text-link-hover: #9bcfff;
+  --text-username: #65b7ff;
+  --text-username-hover: #9bcfff;
+  --text-vip-name: #ff8178;
+  --text-vip-name-hover: #ffaaa4;
+  --text-nickname: #a8c0d8;
+  --notification-toaster-border: #8a6a2c;
+  --notification-toaster-background: #292719;
+  --button-background: #252c35;
+  --popup-background: #20262f;
 }
 
 @media (prefers-color-scheme: dark) {
