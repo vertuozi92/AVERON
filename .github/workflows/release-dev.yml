@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             # Windows
-            dist/*Setup.exe
+            dist/*win-*.exe
             dist/*Setup.exe.blockmap
             # macOS
             dist/*.dmg
