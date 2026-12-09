@@ -1,4 +1,5 @@
 import path from 'path';
+import fs from 'fs';
 import { app, BrowserWindow, ipcMain, shell, protocol, nativeImage, Menu, Tray, net } from 'electron';
 import { pathToFileURL } from 'url';
 import ElectronUpdater, { ProgressInfo, UpdateInfo } from 'electron-updater';
@@ -48,7 +49,16 @@ export const PROFILE = (() => {
 })();
 
 if (PROFILE !== 'default') {
-  app.setPath('userData', path.join(app.getPath('appData'), `AVERON-${PROFILE}`));
+  const appDataPath = app.getPath('appData');
+  const profilePath = path.join(appDataPath, `AVERON-${PROFILE}`);
+  const legacyProfilePath = path.join(appDataPath, `${['Rice', 'Call'].join('')}-${PROFILE}`);
+
+  // Migrate existing profile data once so changing the application name does not reset user settings.
+  if (!fs.existsSync(profilePath) && fs.existsSync(legacyProfilePath)) {
+    fs.cpSync(legacyProfilePath, profilePath, { recursive: true, errorOnExist: false });
+  }
+
+  app.setPath('userData', profilePath);
 }
 
 if (!app.requestSingleInstanceLock()) {
