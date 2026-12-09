@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 
 import type * as Types from '@/types';
 
-import { openUserInfo } from '@/services';
+import { openUserInfo, openErrorDialog } from '@/services';
+import { averon } from '@/services/averon';
 
 import { ALLOWED_MESSAGE_KEYS } from '@/constants';
 
@@ -35,6 +36,22 @@ const DirectMessage: React.FC<DirectMessageProps> = React.memo(({ messageGroup }
     openUserInfo(messageGroup.userId);
   };
 
+  const handleAttachmentDownload = async (attachment: Types.MessageAttachment) => {
+    try {
+      const blob = await averon.downloadAttachment(attachment.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = attachment.originalName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      openErrorDialog(error instanceof Error ? error : new Error('Не удалось скачать вложение'), () => {});
+    }
+  };
+
   return (
     <div className="flex flex-col gap-[3px] items-start justify-start min-w-0 [&_.markdown-content_*]:wrap-anywhere">
       <div className="flex flex-row gap-[3px] items-center overflow-hidden">
@@ -47,7 +64,16 @@ const DirectMessage: React.FC<DirectMessageProps> = React.memo(({ messageGroup }
         <div className="min-w-fit ml-[5px] text-text-color-quinary select-text">{formattedTimestamp}</div>
       </div>
       {formattedMessageContents.map((content, index) => (
-        <MarkdownContent key={index} markdownText={content} />
+        <div key={index}>
+          <MarkdownContent markdownText={content} />
+          {index === formattedMessageContents.length - 1 && messageGroup.attachment && (
+            <button type="button" className="mt-[4px] flex items-center gap-[6px] text-text-link hover:underline" onClick={() => handleAttachmentDownload(messageGroup.attachment!)}>
+              <span aria-hidden="true">📎</span>
+              <span>{messageGroup.attachment.originalName}</span>
+              <span className="text-text-color-senary">({Math.max(1, Math.ceil(messageGroup.attachment.sizeBytes / 1024))} КБ)</span>
+            </button>
+          )}
+        </div>
       ))}
     </div>
   );
