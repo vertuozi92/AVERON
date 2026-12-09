@@ -13,6 +13,8 @@
   },
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-app-icons.mjs",
+    "prestart": "node scripts/build-app-icons.mjs",
     "dev": "concurrently \"yarn dev:web\" \"yarn dev:electron\"",
     "dev:web": "next dev --turbopack",
     "dev:electron": "electron -r tsx src/main/electron.ts --dev --no-sandbox",
