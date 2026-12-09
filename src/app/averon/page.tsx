@@ -734,16 +734,16 @@ export default function AveronHomePage(): React.JSX.Element {
   }
 
   return (
-    <main className="min-h-screen bg-[#111318] text-[#eef0f6]">
-      <header className="flex items-center justify-between border-b border-white/10 px-5 py-3">
+    <main className="h-screen min-h-[680px] overflow-hidden bg-[#090b12] text-[#eef0f6]">
+      <header className="flex h-[68px] items-center justify-between border-b border-white/[0.08] bg-[#10121a] px-5 shadow-[0_8px_30px_rgba(0,0,0,0.22)]">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#4e70ff] to-[#9b55e8] text-lg font-black italic">AV</div>
+          <img src="/averon-icon.svg" alt="AVERON" className="h-11 w-11 rounded-xl object-cover shadow-[0_0_24px_rgba(119,91,255,0.22)]" />
           <div>
             <div className="text-lg font-bold tracking-[0.18em]">AVERON</div>
-            <div className="text-[11px] text-white/40">Голос. Общение. Свои люди.</div>
+            <div className="text-[11px] tracking-wide text-white/40">Голос · Общение · Свои люди</div>
           </div>
         </div>
-        <div className="flex items-center gap-4">
+        <nav className="hidden items-center gap-1 md:flex"><a href="/averon" className="rounded-lg bg-[#7657e8]/15 px-4 py-2 text-sm font-semibold text-[#c7b9ff]">Главная</a><a href="/averon/friends" className="rounded-lg px-4 py-2 text-sm text-white/60 transition hover:bg-white/[0.06] hover:text-white">Друзья</a><a href="/averon/messages" className="rounded-lg px-4 py-2 text-sm text-white/60 transition hover:bg-white/[0.06] hover:text-white">Сообщения</a><a href="/averon" className="rounded-lg px-4 py-2 text-sm text-white/60 transition hover:bg-white/[0.06] hover:text-white">Серверы</a></nav><div className="flex items-center gap-3">
           {!isGuest && <>
           <a href="/averon/friends" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">
             Друзья
@@ -761,6 +761,7 @@ export default function AveronHomePage(): React.JSX.Element {
             Выйти
           </button>
         </div>
+        </div>
       </header>
       {isGuest && (
         <div className="border-b border-amber-300/20 bg-amber-300/10 px-5 py-3 text-sm text-amber-100/90">
@@ -768,13 +769,14 @@ export default function AveronHomePage(): React.JSX.Element {
         </div>
       )}
 
-      <div className="grid min-h-[calc(100vh-65px)] grid-cols-1 md:grid-cols-[250px_230px_minmax(0,1fr)]">
-        <aside className="border-r border-white/10 bg-[#171a21] p-4">
-          <div className="mb-4 text-xs font-semibold uppercase tracking-widest text-white/40">Аккаунт</div>
+      <div className="grid h-[calc(100vh-68px)] min-h-0 grid-cols-[58px_210px_190px_minmax(0,1fr)] xl:grid-cols-[68px_250px_230px_minmax(0,1fr)_220px]">
+        <aside className="flex min-h-0 flex-col items-center gap-3 border-r border-white/[0.07] bg-[#0e1018] py-4"><a href="/averon" title="AVERON" className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#171b29] ring-1 ring-white/10"><img src="/averon-icon.svg" alt="AV" className="h-9 w-9 rounded-xl" /></a><a href="/averon" title="Главная" className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#7657e8]/20 text-lg text-[#c9baff] ring-1 ring-[#8c70ff]/30">⌂</a><a href="/averon/friends" title="Друзья" className="flex h-10 w-10 items-center justify-center rounded-xl text-lg text-white/55 hover:bg-white/10">♧</a><a href="/averon/messages" title="Сообщения" className="flex h-10 w-10 items-center justify-center rounded-xl text-lg text-white/55 hover:bg-white/10">✉</a><div className="my-1 h-px w-8 bg-white/10" /><button title="Добавить сообщество" onClick={() => document.getElementById("averon-new-server")?.focus()} className="flex h-10 w-10 items-center justify-center rounded-xl border border-dashed border-white/20 text-xl text-white/60 hover:border-[#8c70ff] hover:text-white">+</button><div className="mt-auto flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#536cff] to-[#9b55e8] text-xs font-bold">{(user?.username || "AV").slice(0,2).toUpperCase()}</div></aside>
+        <aside className="min-h-0 overflow-y-auto border-r border-white/[0.07] bg-[#131620] p-4">
+          <div className="mb-4 text-[10px] font-bold uppercase tracking-[0.2em] text-white/35">Рабочее пространство</div>
           <div className="mb-1 font-semibold">{user?.username ?? '—'}</div>
-          <div className="mb-6 break-all text-xs text-white/40">{user?.email ?? ''}</div>
+          <div className="mb-6 break-all text-xs text-white/35">{isGuest ? "Демонстрационный режим" : user?.email ?? "На связи"}</div>
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-widest text-white/40">Сообщества</span>
+            <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">Мои серверы</span>
             <span className="text-xs text-white/35">{servers.length}</span>
           </div>
           {loading ? (
@@ -785,9 +787,9 @@ export default function AveronHomePage(): React.JSX.Element {
                 <button
                   key={server.id}
                   onClick={() => loadServer(server)}
-                  className={`w-full rounded-lg px-3 py-2 text-left text-sm transition ${selectedServer?.id === server.id ? 'bg-[#303957] text-white' : 'text-white/65 hover:bg-white/5 hover:text-white'}`}
+                  className={`w-full rounded-xl px-3 py-3 text-left text-[12px] transition ${selectedServer?.id === server.id ? 'bg-gradient-to-r from-[#7054d8]/25 to-[#3f4b83]/15 text-white ring-1 ring-[#8c70ff]/25 shadow-[inset_3px_0_0_#9b7cff]' : 'text-white/60 hover:bg-white/[0.06] hover:text-white'}`}
                 >
-                  <span className="mr-2 text-[#91a0ff]">▣</span>
+                  <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#262b3c] text-[11px] text-[#b8a5ff]">◆</span>
                   {server.name}
                 </button>
               ))}
@@ -796,6 +798,7 @@ export default function AveronHomePage(): React.JSX.Element {
           )}
           <form onSubmit={createServer} className="mt-4 space-y-2 border-t border-white/10 pt-4">
             <input
+              id="averon-new-server"
               value={serverName}
               onChange={(event) => setServerName(event.target.value)}
               placeholder="Новое сообщество"
@@ -834,9 +837,9 @@ export default function AveronHomePage(): React.JSX.Element {
           )}
         </aside>
 
-        <aside className="border-r border-white/10 bg-[#1b1e27] p-4">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <div className="truncate text-sm font-semibold">{selectedServer?.name ?? 'Каналы'}</div>
+        <aside className="min-h-0 overflow-y-auto border-r border-white/[0.07] bg-[#191b27] p-4">
+          <div className="mb-4 flex items-center justify-between gap-2 border-b border-white/[0.07] pb-4">
+            <div className="truncate text-[12px] font-bold tracking-wide">{selectedServer?.name ?? "КАНАЛЫ"}</div>
             {selectedServer && ['owner', 'admin'].includes(selectedServer.role) && (
               <a href={'/averon/manage?serverId=' + encodeURIComponent(selectedServer.id)} className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/60 hover:bg-white/5">
                 Управление
@@ -904,7 +907,7 @@ export default function AveronHomePage(): React.JSX.Element {
           )}
         </aside>
 
-        <section className="flex min-h-[calc(100vh-65px)] min-w-0 flex-col bg-[#13161c]">
+        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_55%_0%,rgba(104,77,190,0.10),transparent_42%),#10121a]">
           {voiceChannel && (
             <div className="border-b border-emerald-400/20 bg-[#17241f] px-5 py-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1243,6 +1246,7 @@ export default function AveronHomePage(): React.JSX.Element {
             </div>
           )}
         </section>
+        <aside className="hidden min-h-0 flex-col border-l border-white/[0.07] bg-[#141620] p-4 xl:flex"><div className="mb-5 flex items-center justify-between"><span className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">Участники</span><span className="rounded-full bg-white/[0.06] px-2 py-1 text-[10px] text-white/45">{voiceParticipants.length + (voiceChannel ? 1 : 0)}</span></div>{voiceChannel ? <><div className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/70">В голосовом · {voiceChannel.name}</div><div className="mb-3 flex items-center gap-3 rounded-xl bg-[#202538] p-3"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#536cff] to-[#9b55e8] text-xs font-bold">AV</span><div className="min-w-0"><div className="truncate text-xs font-semibold">{user?.username || "Вы"}</div><div className="text-[10px] text-emerald-300/70">Вы · {voiceMuted ? "микрофон выключен" : "на связи"}</div></div></div>{voiceParticipants.map((participant)=><div key={participant.userId} className="mb-2 flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/[0.04]"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#34446f] to-[#7652a6] text-xs font-bold">{participant.username.slice(0,1).toUpperCase()}</span><div className="min-w-0"><div className="truncate text-xs font-medium">{participant.username}</div><div className="text-[10px] text-white/35">{participant.speaking ? "Говорит сейчас" : participant.muted ? "Микрофон выключен" : "В сети"}</div></div><span className={`ml-auto h-2 w-2 rounded-full ${participant.speaking ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/20"}`} /></div>)}</> : <div className="rounded-xl border border-dashed border-white/10 p-4 text-xs leading-5 text-white/35">Список участников появится здесь после подключения к голосовому каналу.</div>}<div className="mt-auto border-t border-white/[0.07] pt-4"><div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-white/35">Статус</div><div className="flex items-center gap-2 text-xs text-white/55"><span className="h-2 w-2 rounded-full bg-emerald-400" />{isGuest ? "Гостевой просмотр" : "Аккаунт подключён"}</div></div></aside>
       </div>
     </main>
   );
