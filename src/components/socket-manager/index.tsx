@@ -526,6 +526,7 @@ const SocketManager: React.FC = React.memo(() => {
         channelId: string;
         content: string;
         createdAt: string;
+        attachment?: Types.MessageAttachment | null;
       };
     }) => {
       const message = payload?.message;
@@ -545,6 +546,7 @@ const SocketManager: React.FC = React.memo(() => {
         parameter: {},
         contentMetadata: {},
         content: message.content,
+        attachment: message.attachment ?? null,
         type: 'general',
         timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(),
       };
