@@ -120,6 +120,7 @@ export default function AveronHomePage(): React.JSX.Element {
   const [sending, setSending] = useState(false);
   const [serverName, setServerName] = useState('');
   const [channelName, setChannelName] = useState('');
+  const [channelKind, setChannelKind] = useState<'text' | 'voice'>('text');
   const [discoverQuery, setDiscoverQuery] = useState('');
   const [discoverResults, setDiscoverResults] = useState<Array<{ id: string; name: string; description: string; memberCount: number }>>([]);
   const [discoverOpen, setDiscoverOpen] = useState(false);
@@ -400,18 +401,20 @@ export default function AveronHomePage(): React.JSX.Element {
     try {
       if (isGuest) {
         const workspace = readGuestWorkspace();
-        const channel: Channel = { id: `guest-channel-${crypto.randomUUID()}`, serverId: selectedServer.id, name: channelName.trim(), description: 'Локальный тестовый канал', kind: 'text', position: channels.length };
+        const channel: Channel = { id: `guest-channel-${crypto.randomUUID()}`, serverId: selectedServer.id, name: channelName.trim(), description: channelKind === 'voice' ? 'Локальная голосовая комната для предпросмотра' : 'Локальный тестовый канал', kind: channelKind, position: channels.length };
         const nextWorkspace = { ...workspace, channels: [...workspace.channels, channel], messages: { ...workspace.messages, [channel.id]: [] } };
         writeGuestWorkspace(nextWorkspace);
         setChannels((current) => [...current, channel]);
         setChannelName('');
-        await openChannel(selectedServer, channel);
+        setChannelKind('text');
+        if (channel.kind === 'text') await openChannel(selectedServer, channel);
         return;
       }
-      const channel = await averon.createChannel(selectedServer.id, { name: channelName.trim(), kind: 'text', position: channels.length });
+      const channel = await averon.createChannel(selectedServer.id, { name: channelName.trim(), kind: channelKind, position: channels.length });
       setChannels((current) => [...current, channel]);
       setChannelName('');
-      await openChannel(selectedServer, channel);
+      setChannelKind('text');
+      if (channel.kind === 'text') await openChannel(selectedServer, channel);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось создать канал');
     }
@@ -471,6 +474,10 @@ export default function AveronHomePage(): React.JSX.Element {
   }
 
   async function joinVoice(channel: Channel) {
+    if (isGuest) {
+      setError('Голосовая связь требует аккаунт и подключение к серверу AVERON. В гостевом режиме можно создать и просмотреть голосовые каналы, но подключение к микрофону недоступно.');
+      return;
+    }
     if (!selectedServer) return;
     try {
       setError('');
@@ -862,10 +869,18 @@ export default function AveronHomePage(): React.JSX.Element {
                 onChange={(event) => setChannelName(event.target.value)}
                 placeholder="Название канала"
                 maxLength={64}
-                className="w-full rounded-lg border border-white/10 bg-[#11141b] px-3 py-2 text-xs outline-none focus:border-[#7186ff]"
+                className="w-full rounded-lg border border-white/10 bg-[#11141b] px-3 py-2 text-xs text-white outline-none focus:border-[#7186ff]"
               />
-              <button disabled={!channelName.trim()} className="mt-2 w-full rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70 hover:bg-white/5 disabled:opacity-40">
-                + Создать текстовый канал
+              <select
+                value={channelKind}
+                onChange={(event) => setChannelKind(event.target.value as 'text' | 'voice')}
+                className="mt-2 w-full rounded-lg border border-white/10 bg-[#11141b] px-3 py-2 text-xs text-white outline-none focus:border-[#7186ff]"
+              >
+                <option value="text">Текстовый канал</option>
+                <option value="voice">Голосовой канал</option>
+              </select>
+              <button disabled={!channelName.trim()} className="mt-2 w-full rounded-lg border border-white/10 px-3 py-2 text-xs text-white/80 hover:bg-white/5 disabled:opacity-40">
+                + Создать {channelKind === 'voice' ? 'голосовой' : 'текстовый'} канал
               </button>
             </form>
           )}
