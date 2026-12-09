@@ -52,7 +52,7 @@ function permissionForRole(role: string): Permission {
 
 function mapAveronServer(userId: string, server: AveronServer): Types.Server {
   const permissionLevel = permissionForRole(server.role);
-  const createdAt = toTimestamp(server.createdAt);
+  const createdAt = 0;
   return getDefaultServer({
     userId,
     serverId: server.id,
@@ -68,7 +68,7 @@ function mapAveronServer(userId: string, server: AveronServer): Types.Server {
 }
 
 function mapAveronChannel(channel: AveronChannel): Types.Channel {
-  const createdAt = toTimestamp(channel.createdAt);
+  const createdAt = 0;
   return {
     ...getDefaultChannel({
       channelId: channel.id,
