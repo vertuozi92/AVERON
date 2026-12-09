@@ -470,7 +470,6 @@ export type Staff = {
   contact: string;
   github: string;
   discord: string;
-  ricecall: string;
   email: string;
 };
 
