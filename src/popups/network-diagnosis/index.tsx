@@ -170,7 +170,7 @@ const NetworkDiagnosisPopup: React.FC<NetworkDiagnosisPopupProps> = React.memo((
   const handleExportReportClick = useCallback(() => {
     if (logs.length === 0) return;
     const timestamp = new Date().toLocaleString();
-    let content = `RiceCall Network Diagnosis Report\n`;
+    let content = `AVERON Network Diagnosis Report\n`;
     content += `Generated: ${timestamp}\n`;
     content += `==========================================\n\n`;
     content += `--- DIAGNOSIS LOGS ---\n`;
@@ -221,7 +221,7 @@ const NetworkDiagnosisPopup: React.FC<NetworkDiagnosisPopupProps> = React.memo((
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `RiceCall_Diagnosis_${new Date().getTime()}.txt`;
+    a.download = `AVERON_Diagnosis_${new Date().getTime()}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
