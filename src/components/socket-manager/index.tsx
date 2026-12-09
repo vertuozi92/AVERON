@@ -10,6 +10,7 @@ import * as Store from '@/store';
 
 import { openErrorDialog } from '@/services';
 import { averonSession } from '@/services/averon-session';
+import { averon } from '@/services/averon';
 
 import { REFRESH_REGION_INFO_INTERVAL } from '@/constants';
 
@@ -17,7 +18,7 @@ import { useSoundPlayer } from '@/providers/SoundPlayer';
 
 import { useAppDispatch, useAppSelector } from '@/hooks/useStore';
 
-import { getRegion, getDefaultFriendActivity } from '@/utils';
+import { getRegion, getDefaultFriendActivity, getDefaultMember } from '@/utils';
 
 // Direct messages carry the other user in initialData.targetId.
 function getTargetId(initialData: unknown): string | null {
@@ -476,6 +477,60 @@ const SocketManager: React.FC = React.memo(() => {
 
     return () => unsub();
   }, [dispatch]);
+
+  useEffect(() => {
+    if (!user.userId || !server.serverId || !channel.channelId) return;
+
+    const socket = averon.socket();
+    if (!socket) return;
+
+    const joinCurrentChannel = () => {
+      averon.joinChannel(server.serverId, channel.channelId).catch((error) => {
+        console.error('AVERON channel join failed:', error);
+      });
+    };
+
+    const handleNewMessage = (payload: { message?: {
+      id: string;
+      senderId: string;
+      serverId: string;
+      channelId: string;
+      content: string;
+      createdAt: string;
+    } }) => {
+      const message = payload?.message;
+      if (!message || message.serverId !== server.serverId || message.channelId !== channel.channelId) return;
+
+      const sender = onlineMembersRef.current.find((member) => member.userId === message.senderId);
+      const createdAt = Date.parse(message.createdAt);
+      const channelMessage: Types.ChannelMessage = {
+        ...getDefaultMember({
+          userId: message.senderId,
+          serverId: message.serverId,
+          name: sender?.name || (message.senderId === userRef.current.userId ? userRef.current.name : message.senderId),
+          avatarUrl: sender?.avatarUrl || (message.senderId === userRef.current.userId ? userRef.current.avatarUrl : '/default/userAvatar.svg'),
+          nickname: sender?.nickname ?? null,
+        }),
+        parameter: {},
+        contentMetadata: {},
+        content: message.content,
+        type: 'general',
+        timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(),
+      };
+
+      dispatch(Store.addChannelMessages([channelMessage]));
+    };
+
+    socket.on('connect', joinCurrentChannel);
+    socket.on('averon:message:new', handleNewMessage);
+    if (socket.connected) joinCurrentChannel();
+
+    return () => {
+      socket.off('connect', joinCurrentChannel);
+      socket.off('averon:message:new', handleNewMessage);
+      averon.socket()?.emit('averon:channel:leave', { serverId: server.serverId, channelId: channel.channelId });
+    };
+  }, [user.userId, server.serverId, channel.channelId, dispatch]);
 
   useEffect(() => {
     const unsub = ipc.socket.on('actionMessage', (...args) => {
