@@ -20,6 +20,14 @@ export const channelMessagesSlice = createSlice({
     addChannelMessages: (state, action: PayloadAction<(Types.ChannelMessage | Types.PromptMessage)[]>) => {
       state.data = state.data.concat(action.payload);
     },
+    mergeAveronChannelMessages: (state, action: PayloadAction<Types.ChannelMessage[]>) => {
+      const existing = state.data.filter((item): item is Types.ChannelMessage => 'averonMessageId' in item && !!item.averonMessageId);
+      const merged = new Map<string, Types.ChannelMessage>();
+      existing.forEach((message) => merged.set(message.averonMessageId!, message));
+      action.payload.forEach((message) => merged.set(message.averonMessageId!, message));
+      const legacy = state.data.filter((item) => !('averonMessageId' in item && item.averonMessageId));
+      state.data = legacy.concat(Array.from(merged.values()).sort((a, b) => a.timestamp - b.timestamp));
+    },
     updateAveronChannelMessage: (state, action: PayloadAction<{ messageId: string; content: string }>) => {
       const message = state.data.find((item): item is Types.ChannelMessage => 'averonMessageId' in item && item.averonMessageId === action.payload.messageId);
       if (message) message.content = action.payload.content;
@@ -33,6 +41,6 @@ export const channelMessagesSlice = createSlice({
   },
 });
 
-export const { setChannelMessages, addChannelMessages, updateAveronChannelMessage, removeAveronChannelMessage, clearChannelMessages } = channelMessagesSlice.actions;
+export const { setChannelMessages, addChannelMessages, mergeAveronChannelMessages, updateAveronChannelMessage, removeAveronChannelMessage, clearChannelMessages } = channelMessagesSlice.actions;
 
 export default channelMessagesSlice.reducer;
