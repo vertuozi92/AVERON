@@ -246,6 +246,7 @@ export async function fetchChannelMessages(params: {
       messageId: message.id,
       content: message.content,
       createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+      attachment: message.attachment ?? null,
       sender: {
         userId: message.senderId,
         name: message.senderUsername || message.senderId,
