@@ -16,6 +16,14 @@ function decodeBase64Url(value: string): ArrayBuffer {
   const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
   return Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer;
 }
+function rememberUserId(user: AveronSessionUser): void {
+  if (typeof window !== 'undefined') window.localStorage.setItem('user-id', user.id);
+}
+
+function clearRememberedUserId(): void {
+  if (typeof window !== 'undefined') window.localStorage.removeItem('user-id');
+}
+
 function encodeBase64Url(value: ArrayBuffer): string {
   const bytes = new Uint8Array(value);
   let binary = '';
@@ -33,6 +41,7 @@ export const averonSession = {
     averon.setAccessToken(session.accessToken);
     await modules.default.saveAveronRefreshToken(session.refreshToken);
     averon.connect();
+    rememberUserId(session.user);
     return session.user;
   },
 
@@ -64,6 +73,7 @@ export const averonSession = {
     averon.setAccessToken(result.accessToken);
     await modules.default.saveAveronRefreshToken(result.refreshToken);
     averon.connect();
+    rememberUserId(result.user);
     return result.user;
   },
 
@@ -72,6 +82,7 @@ export const averonSession = {
     averon.setAccessToken(session.accessToken);
     await modules.default.saveAveronRefreshToken(session.refreshToken);
     averon.connect();
+    rememberUserId(session.user);
     return session.user;
   },
 
@@ -85,7 +96,9 @@ export const averonSession = {
     averon.setAccessToken(session.accessToken);
     await modules.default.saveAveronRefreshToken(session.refreshToken);
     averon.connect();
-    return await averon.currentUser();
+    const user = await averon.currentUser();
+    rememberUserId(user);
+    return user;
   },
 
   async restore(): Promise<AveronSessionUser | null> {
@@ -96,6 +109,7 @@ export const averonSession = {
       const session = await averon.restoreSession(refreshToken);
       await modules.default.saveAveronRefreshToken(session.refreshToken);
       averon.connect();
+      rememberUserId(session.user);
       return session.user;
     } catch (error) {
       const status = error instanceof Error ? (error as Error & { status?: number }).status : undefined;
@@ -103,6 +117,7 @@ export const averonSession = {
         await modules.default.clearAveronRefreshToken();
         averon.setAccessToken(null);
         averon.disconnect();
+        clearRememberedUserId();
         return null;
       }
       throw error;
@@ -115,6 +130,7 @@ export const averonSession = {
       await averon.requestLogout(refreshToken);
     } finally {
       await modules.default.clearAveronRefreshToken();
+      clearRememberedUserId();
     }
   },
 
