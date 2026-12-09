@@ -18,7 +18,16 @@ export const channelMessagesSlice = createSlice({
       state.data = action.payload;
     },
     addChannelMessages: (state, action: PayloadAction<(Types.ChannelMessage | Types.PromptMessage)[]>) => {
-      state.data = state.data.concat(action.payload);
+      const knownIds = new Set(
+        state.data.flatMap((message) => ('averonMessageId' in message && message.averonMessageId ? [message.averonMessageId] : [])),
+      );
+      const incoming = action.payload.filter((message) => {
+        if (!('averonMessageId' in message) || !message.averonMessageId) return true;
+        if (knownIds.has(message.averonMessageId)) return false;
+        knownIds.add(message.averonMessageId);
+        return true;
+      });
+      state.data = state.data.concat(incoming);
     },
     mergeAveronChannelMessages: (state, action: PayloadAction<Types.ChannelMessage[]>) => {
       const existing = state.data.filter((item): item is Types.ChannelMessage => 'averonMessageId' in item && !!item.averonMessageId);
