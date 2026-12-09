@@ -1,4 +1,4 @@
-// Copied from RiceCallBlueprint/shared/enums.ts by scripts/sync-shared.mjs. Do not edit; change the source and run the script.
+// Generated from the shared blueprint. Update the source there and run the synchronization script.
 export enum Permission {
   Guest = 1,
   Member = 2,
