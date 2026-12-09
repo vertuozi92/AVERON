@@ -19,6 +19,6 @@ jobs:
         shell: bash
         run: |
           echo "=== Content matches ==="
-          git grep -n -i -I "ricecall" || true
+          git grep -n -i -I "ricecall" -- . ":!.github/workflows/brand-audit.yml" || true
           echo "=== File paths ==="
-          git ls-files | grep -i "ricecall" || true
+          git ls-files | grep -i "ricecall" | grep -v "^.github/workflows/brand-audit.yml$" || true
