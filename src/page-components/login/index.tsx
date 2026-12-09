@@ -14,7 +14,8 @@ interface LoginPageProps {
   onGuestBtnClick: () => void;
 }
 
-const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRegisterBtnClick, onChangeServerBtnClick, onGuestBtnClick }) => {
+const LoginPageComponent: React.FC<LoginPageProps> = React.memo(
+  ({ display, onRegisterBtnClick, onChangeServerBtnClick, onGuestBtnClick }) => {
   const { t } = useTranslation();
   const comboRef = useRef<HTMLDivElement>(null);
   const [account, setAccount] = useState<string>('');
@@ -23,7 +24,9 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
   const [twoFactorCode, setTwoFactorCode] = useState<string>('');
   const [rememberAccount, setRememberAccount] = useState<boolean>(false);
   const [isAutoLoginEnabled, setIsAutoLoginEnabled] = useState<boolean>(false);
-  const [accounts, setAccounts] = useState<Record<string, { isAutoLoginEnabled: boolean; rememberAccount: boolean; password: string }>>({});
+  const [accounts, setAccounts] = useState<
+    Record<string, { isAutoLoginEnabled: boolean; rememberAccount: boolean; password: string }>
+  >({});
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isAccountSelectBoxVisible, setIsAccountSelectBoxVisible] = useState<boolean>(false);
 
@@ -63,7 +66,9 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
     window.location.href = '/password/forgot';
   };
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>) => {
+  const handleSubmit = async (
+    e: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>
+  ) => {
     e.preventDefault();
     if (twoFactorChallenge ? !twoFactorCode.trim() : !account || !password) return;
     setIsLoading(true);
@@ -123,7 +128,9 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
   }, [accounts]);
 
   useEffect(() => {
-    const changeAccounts = (accounts: Record<string, { isAutoLoginEnabled: boolean; rememberAccount: boolean; password: string }>) => {
+    const changeAccounts = (
+      accounts: Record<string, { isAutoLoginEnabled: boolean; rememberAccount: boolean; password: string }>
+    ) => {
       setAccounts(accounts);
     };
 
