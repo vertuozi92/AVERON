@@ -56,7 +56,7 @@ export type Message = {
   timestamp: number;
 };
 
-export type ChannelMessage = Message & Member & { type: 'general' };
+export type ChannelMessage = Message & Member & { type: 'general'; averonMessageId?: string };
 export type DirectMessage = Message & User & { type: 'dm'; user1Id: string; user2Id: string };
 
 // A stored message from GET /direct-messages or /channel-messages; nickname is the sender's nickname in the channel's server.
