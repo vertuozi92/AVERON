@@ -48,15 +48,14 @@ export const PROFILE = (() => {
 })();
 
 if (PROFILE !== 'default') {
-  // Keep the legacy profile directory so existing user settings are not lost during the AVERON migration.
-  app.setPath('userData', path.join(app.getPath('appData'), `RiceCall-${PROFILE}`));
+  app.setPath('userData', path.join(app.getPath('appData'), `AVERON-${PROFILE}`));
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_, argv) => {
-    const url = argv.find((arg) => arg.startsWith('averon://') || arg.startsWith('ricecall://'));
+    const url = argv.find((arg) => arg.startsWith('averon://'));
     if (url) openDeepLink(url);
   });
 }
@@ -650,8 +649,6 @@ app.on('ready', async () => {
   const protocolClient = process.execPath;
   const args = !app.isPackaged && process.platform === 'win32' && process.argv[1] ? [path.resolve(process.argv[1])] : undefined;
   app.setAsDefaultProtocolClient('averon', app.isPackaged ? undefined : protocolClient, args);
-  // Retain the old scheme so previously shared RiceCall invite links continue to work.
-  app.setAsDefaultProtocolClient('ricecall', app.isPackaged ? undefined : protocolClient, args);
 
   if (PROFILE === 'default') {
     configureAutoUpdater();
