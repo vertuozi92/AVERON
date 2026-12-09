@@ -229,7 +229,33 @@ export async function fetchDirectMessages(params: { targetId: string; page: numb
 }
 
 export async function fetchChannelMessages(params: { serverId: string; channelId: string; page: number; sinceMs?: number; keyword?: string }): Promise<Types.HistoryPage | null> {
-  return await _fetchChannelMessages(params);
+  const history = await averon.channelHistory(params.serverId, params.channelId, {
+    limit: 50,
+    page: params.page,
+    since: params.sinceMs ? new Date(params.sinceMs).toISOString() : undefined,
+    q: params.keyword,
+  });
+  const messages: Types.HistoryPage['messages'] = history.messages.map((message) => {
+    const createdAt = Date.parse(message.createdAt);
+    return {
+      messageId: message.id,
+      content: message.content,
+      createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+      sender: {
+        userId: message.senderId,
+        name: message.senderUsername || message.senderId,
+        nickname: null,
+        avatarUrl: message.senderAvatarUrl || null,
+      },
+    };
+  });
+
+  return {
+    messages,
+    total: history.total ?? messages.length,
+    page: history.page ?? params.page,
+    pageSize: history.pageSize ?? 50,
+  };
 }
 
 export async function uploadImage(params: {
