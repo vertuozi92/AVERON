@@ -22,7 +22,6 @@ import {
   fetchAnnouncements as _fetchAnnouncements,
   fetchRecommendServers as _fetchRecommendServers,
   fetchDirectMessages as _fetchDirectMessages,
-  fetchChannelMessages as _fetchChannelMessages,
   uploadImage as _uploadImage,
 } from '@/services';
 
