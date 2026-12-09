@@ -125,29 +125,29 @@ jobs:
 
             ### Windows
 
-            1. Locate `RiceCall-${{ github.ref_name }}-win-x64-Setup.exe`
+            1. Locate `AVERON-${{ github.ref_name }}-win-x64-Setup.exe`
             2. Download and run it
             3. Follow the installation wizard to complete the setup
 
             ### macOS
 
-            1. Locate `RiceCall-${{ github.ref_name }}-mac-arm64.dmg`
-            2. Download and open it, then drag **RiceCall** to the **Applications** folder
+            1. Locate `AVERON-${{ github.ref_name }}-mac-arm64.dmg`
+            2. Download and open it, then drag **AVERON** to the **Applications** folder
             3. Open **Terminal** and run the following commands to remove restrictions and apply codesign:
             ```bash
-            xattr -cr '/Applications/RiceCall.app'
-            codesign -fs - --deep '/Applications/RiceCall.app'
+            xattr -cr '/Applications/AVERON.app'
+            codesign -fs - --deep '/Applications/AVERON.app'
             ```
 
             ### Linux
 
-            1. Locate `RiceCall-${{ github.ref_name }}-linux-x86_64.AppImage`
+            1. Locate `AVERON-${{ github.ref_name }}-linux-x86_64.AppImage`
             2. Download and place it in your preferred folder
             3. Open Terminal and run the following commands (assuming the file is in Downloads):
             ```bash
             cd ~/Downloads
-            chmod +x RiceCall-${{ github.ref_name }}-linux-x86_64.AppImage
-            ./RiceCall-${{ github.ref_name }}-linux-x86_64.AppImage
+            chmod +x AVERON-${{ github.ref_name }}-linux-x86_64.AppImage
+            ./AVERON-${{ github.ref_name }}-linux-x86_64.AppImage
             ```
 
             </details>
@@ -164,29 +164,29 @@ jobs:
 
             ### Windows
 
-            1. 找到 `RiceCall-${{ github.ref_name }}-win-x64-Setup.exe`
+            1. 找到 `AVERON-${{ github.ref_name }}-win-x64-Setup.exe`
             2. 下載並執行
             3. 依照安裝精靈的步驟完成安裝
 
             ### macOS
 
-            1. 找到 `RiceCall-${{ github.ref_name }}-mac-arm64.dmg`
-            2. 下載並開啟，將 **RiceCall** 拖曳到「**應用程式**」資料夾
+            1. 找到 `AVERON-${{ github.ref_name }}-mac-arm64.dmg`
+            2. 下載並開啟，將 **AVERON** 拖曳到「**應用程式**」資料夾
             3. 開啟「**終端機**」，執行以下指令解除限制並重新簽署：
             ```bash
-            xattr -cr '/Applications/RiceCall.app'
-            codesign -fs - --deep '/Applications/RiceCall.app'
+            xattr -cr '/Applications/AVERON.app'
+            codesign -fs - --deep '/Applications/AVERON.app'
             ```
 
             ### Linux
 
-            1. 找到 `RiceCall-${{ github.ref_name }}-linux-x86_64.AppImage`
+            1. 找到 `AVERON-${{ github.ref_name }}-linux-x86_64.AppImage`
             2. 下載並放到你想要的資料夾
             3. 開啟終端機，執行以下指令（假設檔案在「下載」資料夾）：
             ```bash
             cd ~/Downloads
-            chmod +x RiceCall-${{ github.ref_name }}-linux-x86_64.AppImage
-            ./RiceCall-${{ github.ref_name }}-linux-x86_64.AppImage
+            chmod +x AVERON-${{ github.ref_name }}-linux-x86_64.AppImage
+            ./AVERON-${{ github.ref_name }}-linux-x86_64.AppImage
             ```
 
             </details>
