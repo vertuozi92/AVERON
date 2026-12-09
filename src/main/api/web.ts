@@ -1,6 +1,6 @@
 import { averon } from '@/services/averon';
-import { getDefaultFriend, getDefaultUser } from '@/utils/default';
-import { RelationStatus } from '@/types';
+import { getDefaultChannel, getDefaultFriend, getDefaultServer, getDefaultUser } from '@/utils/default';
+import { Permission, RelationStatus } from '@/types';
 
 import type * as Types from '@/types';
 
@@ -32,6 +32,56 @@ import {
 } from '@/services';
 
 type AveronProfile = Awaited<ReturnType<typeof averon.currentUser>>;
+type AveronServer = Awaited<ReturnType<typeof averon.servers>>[number];
+type AveronChannel = Awaited<ReturnType<typeof averon.channels>>[number];
+
+function toTimestamp(value?: string): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function permissionForRole(role: string): Permission {
+  switch (role) {
+    case 'owner': return Permission.ServerOwner;
+    case 'admin': return Permission.ServerAdmin;
+    case 'moderator': return Permission.ChannelAdmin;
+    default: return Permission.Member;
+  }
+}
+
+function mapAveronServer(userId: string, server: AveronServer): Types.Server {
+  const permissionLevel = permissionForRole(server.role);
+  const createdAt = toTimestamp(server.createdAt);
+  return getDefaultServer({
+    userId,
+    serverId: server.id,
+    ownerId: server.ownerId,
+    name: server.name,
+    description: server.description,
+    visibility: server.visibility === 'private' ? 'private' : 'public',
+    isOwned: server.role === 'owner',
+    permissionLevel,
+    createdAt,
+    updatedAt: createdAt,
+  });
+}
+
+function mapAveronChannel(channel: AveronChannel): Types.Channel {
+  const createdAt = toTimestamp(channel.createdAt);
+  return {
+    ...getDefaultChannel({
+      channelId: channel.id,
+      serverId: channel.serverId,
+      name: channel.name,
+      announcement: channel.description,
+      order: channel.position,
+      type: 'channel',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  };
+}
 
 function mapAveronUser(user: AveronProfile): Types.User {
   const lastActiveAt = user.lastSeenAt ? Date.parse(user.lastSeenAt) : 0;
@@ -118,11 +168,14 @@ export async function fetchFriendApplications(params: { receiverId: string }): P
 }
 
 export async function fetchServer(params: { userId: string; serverId: string }): Promise<Types.Server | null> {
-  return await _fetchServer(params);
+  const servers = await averon.servers();
+  const server = servers.find((item) => item.id === params.serverId);
+  return server ? mapAveronServer(params.userId, server) : null;
 }
 
 export async function fetchServers(params: { userId: string }): Promise<Types.Server[]> {
-  return await _fetchServers(params);
+  const servers = await averon.servers();
+  return servers.map((server) => mapAveronServer(params.userId, server));
 }
 
 export async function fetchServerMembers(params: { serverId: string }): Promise<Types.Member[]> {
@@ -134,11 +187,14 @@ export async function fetchServerOnlineMembers(params: { serverId: string }): Pr
 }
 
 export async function fetchChannel(params: { userId: string; serverId: string; channelId: string }): Promise<Types.Channel | null> {
-  return await _fetchChannel(params);
+  const channels = await averon.channels(params.serverId);
+  const channel = channels.find((item) => item.id === params.channelId);
+  return channel ? mapAveronChannel(channel) : null;
 }
 
 export async function fetchChannels(params: { userId: string; serverId: string }): Promise<Types.Channel[]> {
-  return await _fetchChannels(params);
+  const channels = await averon.channels(params.serverId);
+  return channels.filter((channel) => channel.kind !== 'category').map(mapAveronChannel);
 }
 
 export async function fetchChannelMembers(params: { serverId: string; channelId: string }): Promise<Types.Member[]> {
@@ -196,7 +252,8 @@ export async function uploadImage(params: {
 }
 
 export async function searchServer(params: { query: string }): Promise<Types.Server[]> {
-  return await _searchServer(params);
+  const [user, servers] = await Promise.all([averon.currentUser(), averon.discoverServers(params.query)]);
+  return servers.map((server) => mapAveronServer(user.id, { ...server, role: 'member', visibility: 'public' }));
 }
 
 export async function searchUser(params: { query: string }): Promise<Types.User[]> {
