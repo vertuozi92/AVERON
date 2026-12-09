@@ -230,11 +230,11 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!await memberRole(params.data.serverId, request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
 
     const values = [params.data.serverId, params.data.channelId, query.data.before ?? null, query.data.since ?? null, query.data.q];
-    const filter = `server_id = $1 AND channel_id = $2
-      AND ($3::timestamptz IS NULL OR created_at < $3::timestamptz)
-      AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-      AND ($5 = '' OR content ILIKE '%' || $5 || '%')`;
-    const count = await db.query<{ total: string }>(`SELECT count(*)::text AS total FROM community_messages WHERE ${filter}`, values);
+    const filter = `m.server_id = $1 AND m.channel_id = $2
+      AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
+      AND ($4::timestamptz IS NULL OR m.created_at >= $4::timestamptz)
+      AND ($5 = '' OR m.content ILIKE '%' || $5 || '%')`;
+    const count = await db.query<{ total: string }>(`SELECT count(*)::text AS total FROM community_messages m WHERE ${filter}`, values);
     const offset = query.data.before ? 0 : (query.data.page - 1) * query.data.limit;
     const result = await db.query(
       `SELECT m.id, m.sender_id AS "senderId", u.username AS "senderUsername",
