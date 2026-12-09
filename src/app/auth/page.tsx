@@ -32,6 +32,11 @@ const AuthPageComponent: React.FC = React.memo(() => {
     setSection('change-server');
   };
 
+  const handleGuestBtnClick = () => {
+    window.localStorage.setItem('averon-guest-mode', 'true');
+    window.location.replace('/averon');
+  };
+
   const handleMinimizeBtnClick = () => {
     ipc.window.minimize();
   };
@@ -42,6 +47,13 @@ const AuthPageComponent: React.FC = React.memo(() => {
 
   useEffect(() => {
     let active = true;
+    if (window.localStorage.getItem('averon-guest-mode') === 'true') {
+      window.location.replace('/averon');
+      return () => {
+        active = false;
+      };
+    }
+
     averonSession
       .restore()
       .then((user) => {
@@ -76,7 +88,7 @@ const AuthPageComponent: React.FC = React.memo(() => {
   return (
     <>
       <AuthHeader onMinimize={handleMinimizeBtnClick} onClose={handleCloseBtnClick} />
-      <LoginPage display={isDisplayLoginPage} onRegisterBtnClick={handleRegisterBtnClick} onChangeServerBtnClick={handleChangeServerBtnClick} />
+      <LoginPage display={isDisplayLoginPage} onRegisterBtnClick={handleRegisterBtnClick} onChangeServerBtnClick={handleChangeServerBtnClick} onGuestBtnClick={handleGuestBtnClick} />
       <RegisterPage display={isDisplayRegisterPage} onBackToLoginBtnClick={handleBackToLoginBtnClick} />
       <ChangeServerPage display={isDisplayChangeServerPage} onBackToLoginBtnClick={handleBackToLoginBtnClick} />
     </>
