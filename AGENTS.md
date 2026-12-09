@@ -1,19 +1,19 @@
 # Agent rules
 
-This repository follows the RiceCall Blueprint (`RiceCallBlueprint/`, next to this repository).
+This repository follows the shared project Blueprint stored in the sibling blueprint directory.
 
 ## Before you start
 
-1. Read `RiceCallBlueprint/AGENTS.md` and the documents in its reading order.
-2. Read `RiceCallBlueprint/docs/services/app.md`: what this repository owns and the contracts it keeps with other repositories.
+1. Read the sibling blueprint directory's `AGENTS.md` and the documents in its reading order.
+2. Read the sibling blueprint directory's `docs/services/app.md`: what this repository owns and the contracts it keeps with other repositories.
 
 ## Before you finish
 
-1. Go through every item of the checklist in `RiceCallBlueprint/AGENTS.md`.
-2. Run `yarn verify` here and `node scripts/check-adoption.mjs` in `RiceCallBlueprint/`. Report failures as they are; do not claim the work is done.
-3. If the change alters what this repository owns or a contract with another repository, update `RiceCallBlueprint/docs/services/app.md` in the same round.
+1. Go through every item of the checklist in the sibling blueprint directory's `AGENTS.md`.
+2. Run `yarn verify` here and the adoption check script in the sibling blueprint directory. Report failures as they are; do not claim the work is done.
+3. If the change alters what this repository owns or a contract with another repository, update the sibling blueprint directory's `docs/services/app.md` in the same round.
 
-Before a change that departs from the Blueprint or changes one of its rules, stop and ask the user, as rule 10 of `RiceCallBlueprint/AGENTS.md` describes.
+Before a change that departs from the Blueprint or changes one of its rules, stop and ask the user, as rule 10 of the sibling blueprint directory's `AGENTS.md` describes.
 
 ## Notes for this repository
 
@@ -22,7 +22,7 @@ The Blueprint has no module specification for the App; its shared rules apply (c
 - Screens call Main Service through `ipc.api.*`, implemented in `src/main/api/electron.ts` (Electron main process) and `src/main/api/web.ts` (web version). Components do not `fetch` Main Service or import `src/api` directly: the Electron renderer has no login token, so such calls get 401.
 - Read environment variables only through `src/utils/env.ts` and the `env` block of `next.config.ts`; the renderer gets them from the main process. Add new keys to `.env.example`, README and both release workflows.
 - Use `Logger` from `@/utils/logger`.
-- The channel text rules in `src/page-components/server/MessageInputBox.tsx` duplicate Main Service's until they are unified (`RiceCallBlueprint/docs/migration.md`). A rule change needs both.
+- The channel text rules in `src/page-components/server/MessageInputBox.tsx` duplicate Main Service's until they are unified (the sibling blueprint directory's `docs/migration.md`). A rule change needs both.
 
 File names (`yarn check-names`):
 
