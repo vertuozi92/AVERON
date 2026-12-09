@@ -490,14 +490,16 @@ const SocketManager: React.FC = React.memo(() => {
       });
     };
 
-    const handleNewMessage = (payload: { message?: {
-      id: string;
-      senderId: string;
-      serverId: string;
-      channelId: string;
-      content: string;
-      createdAt: string;
-    } }) => {
+    const handleNewMessage = (payload: {
+      message?: {
+        id: string;
+        senderId: string;
+        serverId: string;
+        channelId: string;
+        content: string;
+        createdAt: string;
+      };
+    }) => {
       const message = payload?.message;
       if (!message || message.serverId !== server.serverId || message.channelId !== channel.channelId) return;
 
@@ -522,13 +524,17 @@ const SocketManager: React.FC = React.memo(() => {
       dispatch(Store.addChannelMessages([channelMessage]));
     };
 
-    const handleMessageUpdated = (payload: { message?: { id: string; serverId: string; channelId: string; content: string } }) => {
+    const handleMessageUpdated = (payload: {
+      message?: { id: string; serverId: string; channelId: string; content: string };
+    }) => {
       const message = payload?.message;
       if (!message || message.serverId !== server.serverId || message.channelId !== channel.channelId) return;
       dispatch(Store.updateAveronChannelMessage({ messageId: message.id, content: message.content }));
     };
 
-    const handleMessageDeleted = (payload: { message?: { id: string; serverId: string; channelId: string } }) => {
+    const handleMessageDeleted = (payload: {
+      message?: { id: string; serverId: string; channelId: string };
+    }) => {
       const message = payload?.message;
       if (!message || message.serverId !== server.serverId || message.channelId !== channel.channelId) return;
       dispatch(Store.removeAveronChannelMessage({ messageId: message.id }));
