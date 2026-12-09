@@ -21,7 +21,7 @@ import { getFormatDate } from '@/utils/language';
 
 type ChatHistoryPopupProps = Types.PopupProps<'chatHistory'>;
 type HistorySource = 'direct' | 'channel';
-type HistoryMessageGroup = { messageId: number; createdAt: number; sender: Types.HistoryMessage['sender']; contents: string[] };
+type HistoryMessageGroup = { messageId: string | number; createdAt: number; sender: Types.HistoryMessage['sender']; contents: string[] };
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 
