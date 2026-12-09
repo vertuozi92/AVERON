@@ -24,7 +24,7 @@ export async function login(formData: { account: string; password: string }): Pr
       if (res.success) {
         store.set('token', res.token);
         setToken(res.token);
-        window.location.href = '/';
+        window.location.href = '/averon';
       }
 
       return res as { success: true; token: string };
