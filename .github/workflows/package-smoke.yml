@@ -1,0 +1,89 @@
+name: Windows Package Smoke Test
+
+on:
+  push:
+    branches:
+      - averon/dark-theme
+    paths:
+      - '.github/workflows/package-smoke.yml'
+      - 'electron-builder.json'
+      - 'package.json'
+      - 'yarn.lock'
+      - 'src/**'
+      - 'resources/**'
+      - 'next.config.*'
+      - 'tsconfig*'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+jobs:
+  package-windows:
+    runs-on: windows-2022
+    environment: prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+          cache: yarn
+
+      - name: Enable corepack
+        run: npm install -g --force corepack && corepack enable
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Create environment files
+        shell: bash
+        env:
+          MAIN_SERVICE_URL: ${{ secrets.MAIN_SERVICE_URL }}
+          MAIN_SERVICE_DEV_URL: ${{ secrets.MAIN_SERVICE_DEV_URL }}
+          MAIN_SERVICE_WS_URL: ${{ secrets.MAIN_SERVICE_WS_URL }}
+          MAIN_SERVICE_WS_DEV_URL: ${{ secrets.MAIN_SERVICE_WS_DEV_URL }}
+          DOCS_BASE_URL: ${{ secrets.DOCS_BASE_URL }}
+          DOCS_BASE_DEV_URL: ${{ secrets.DOCS_BASE_DEV_URL }}
+          WEBSITE_PUBLIC_URL: ${{ secrets.WEBSITE_PUBLIC_URL }}
+          WEBSITE_PUBLIC_DEV_URL: ${{ secrets.WEBSITE_PUBLIC_DEV_URL }}
+          SHOW_PUBLIC_URL: ${{ secrets.SHOW_PUBLIC_URL }}
+          SHOW_PUBLIC_DEV_URL: ${{ secrets.SHOW_PUBLIC_DEV_URL }}
+          ERROR_SUBMISSION_URL: ${{ secrets.ERROR_SUBMISSION_URL }}
+        run: |
+          printf 'MAIN_SERVICE_URL=%s\nMAIN_SERVICE_WS_URL=%s\nDOCS_BASE_URL=%s\nWEBSITE_PUBLIC_URL=%s\nSHOW_PUBLIC_URL=%s\nERROR_SUBMISSION_URL=%s\n' "$MAIN_SERVICE_URL" "$MAIN_SERVICE_WS_URL" "$DOCS_BASE_URL" "$WEBSITE_PUBLIC_URL" "$SHOW_PUBLIC_URL" "$ERROR_SUBMISSION_URL" > .env
+          printf 'MAIN_SERVICE_URL=%s\nMAIN_SERVICE_WS_URL=%s\nDOCS_BASE_URL=%s\nWEBSITE_PUBLIC_URL=%s\nSHOW_PUBLIC_URL=%s\n' "$MAIN_SERVICE_DEV_URL" "$MAIN_SERVICE_WS_DEV_URL" "$DOCS_BASE_DEV_URL" "$WEBSITE_PUBLIC_DEV_URL" "$SHOW_PUBLIC_DEV_URL" > .env.dev
+
+      - name: Build application
+        run: yarn build:ci
+
+      - name: Build Windows installer and portable app
+        run: yarn electron-builder --win --x64 --publish never -c electron-builder.json
+
+      - name: Verify Windows artifacts
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter '*Setup.exe'
+          $portable = Get-ChildItem dist -Filter '*win-x64.exe' | Where-Object { $_.Name -notlike '*Setup.exe' }
+          if (-not $setup) { throw 'Windows NSIS installer was not created.' }
+          if (-not $portable) { throw 'Windows portable executable was not created.' }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload test build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AVERON-windows-x64-smoke
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/*Setup.exe
+            dist/*win-x64.exe
+            dist/*.blockmap
+            dist/latest*.yml
