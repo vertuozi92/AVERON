@@ -6,6 +6,7 @@ on:
       - main
       - dev
       - averon/dark-theme
+      - averon/browser-test
   pull_request:
   workflow_dispatch:
 
