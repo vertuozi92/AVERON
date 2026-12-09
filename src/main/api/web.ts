@@ -5,7 +5,6 @@ import { RelationStatus } from '@/types';
 import type * as Types from '@/types';
 
 import {
-  fetchUser as _fetchUser,
   fetchFriendActivities as _fetchFriendActivities,
   fetchFriendGroup as _fetchFriendGroup,
   fetchFriendGroups as _fetchFriendGroups,
@@ -65,6 +64,7 @@ function mapAveronFriend(userId: string, friend: AveronFriend): Types.Friend {
     relationStatus: RelationStatus.Friend,
   });
 }
+
 export async function fetchUser(params: { userId: string }): Promise<Types.User | null> {
   try {
     const user = await averon.userProfile(params.userId);
