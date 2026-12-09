@@ -19,10 +19,6 @@ const StaffCard: React.FC<StaffCardProps> = React.memo(({ staff }) => {
     return 'bg-[rgb(115_164_213/70%)]';
   };
 
-  const handleRiceCallIdClick = () => {
-    navigator.clipboard.writeText(staff.ricecall);
-  };
-
   const handleDiscordIconClick = () => {
     window.open(`http://discordapp.com/users/${staff.discord}`, '_blank');
   };
@@ -38,11 +34,6 @@ const StaffCard: React.FC<StaffCardProps> = React.memo(({ staff }) => {
           {t(staff.title, { ns: 'position' })}
         </span>
         <span>{staff.contact}</span>
-        {staff.ricecall && (
-          <div className="inline-block mr-[8px] text-text-link text-center select-text" title="RiceCall" onClick={handleRiceCallIdClick}>
-            (@{staff.ricecall})
-          </div>
-        )}
       </div>
       <div className="flex gap-[10px] items-center [&_svg]:align-middle [&_svg]:transition-[color] [&_svg]:duration-300 [&_svg]:ease-[ease]">
         {staff.github && (
