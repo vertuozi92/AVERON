@@ -11,9 +11,10 @@ interface LoginPageProps {
   display: boolean;
   onRegisterBtnClick: () => void;
   onChangeServerBtnClick: () => void;
+  onGuestBtnClick: () => void;
 }
 
-const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRegisterBtnClick, onChangeServerBtnClick }) => {
+const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRegisterBtnClick, onChangeServerBtnClick, onGuestBtnClick }) => {
   const { t } = useTranslation();
   const comboRef = useRef<HTMLDivElement>(null);
   const [account, setAccount] = useState<string>('');
@@ -275,6 +276,15 @@ const LoginPageComponent: React.FC<LoginPageProps> = React.memo(({ display, onRe
               >
                 {twoFactorChallenge ? 'Подтвердить код' : t('login')}
               </button>
+              {!twoFactorChallenge && (
+                <button
+                  type="button"
+                  onClick={onGuestBtnClick}
+                  className="w-[200px] h-[38px] text-text-color-secondary cursor-pointer border border-border rounded-[4px] hover:bg-hover"
+                >
+                  Продолжить как гость
+                </button>
+              )}
             </>
           )}
         </form>
