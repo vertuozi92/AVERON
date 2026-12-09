@@ -9,6 +9,7 @@ import * as ipc from '@/main/ipc';
 import * as Store from '@/store';
 
 import { openErrorDialog } from '@/services';
+import { averonSession } from '@/services/averon-session';
 
 import { REFRESH_REGION_INFO_INTERVAL } from '@/constants';
 
@@ -61,16 +62,25 @@ const SocketManager: React.FC = React.memo(() => {
   }, [channel]);
 
   useEffect(() => {
-    if (user.userId) return;
-    const userId = localStorage.getItem('user-id');
-    if (!userId) return;
+    if (user.userId || localStorage.getItem('averon-guest-mode') === 'true') return;
+    let active = true;
 
-    ipc.api.fetchUserHotReload({ userId }).then((user) => {
-      if (user) {
+    averonSession
+      .restore()
+      .then(async (sessionUser) => {
+        if (!active || !sessionUser) return;
+        const user = await ipc.api.fetchUserHotReload({ userId: sessionUser.id });
+        if (!active || !user) return;
         dispatch(Store.setUser(user));
         dispatch(Store.setIsSocketConnected(true));
-      }
-    });
+      })
+      .catch((error) => {
+        console.error('AVERON session bootstrap failed:', error);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [user.userId, dispatch]);
 
   useEffect(() => {
