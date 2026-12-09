@@ -48,6 +48,7 @@ export const PROFILE = (() => {
 })();
 
 if (PROFILE !== 'default') {
+  // Keep the legacy profile directory so existing user settings are not lost during the AVERON migration.
   app.setPath('userData', path.join(app.getPath('appData'), `RiceCall-${PROFILE}`));
 }
 
@@ -55,7 +56,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_, argv) => {
-    const url = argv.find((arg) => arg.startsWith('ricecall://'));
+    const url = argv.find((arg) => arg.startsWith('averon://') || arg.startsWith('ricecall://'));
     if (url) openDeepLink(url);
   });
 }
@@ -67,8 +68,8 @@ if (process.platform === 'linux') {
 protocol.registerSchemesAsPrivileged([{ scheme: 'local-resource', privileges: { secure: true, supportFetchAPI: true, standard: true, bypassCSP: true, corsEnabled: true } }]);
 
 const PROFILE_SUFFIX = PROFILE === 'default' ? '' : ` (${PROFILE})`;
-export const MAIN_TITLE = `RiceCall${PROFILE_SUFFIX}`;
-export const VERSION_TITLE = `RiceCall v${app.getVersion()}${PROFILE_SUFFIX}`;
+export const MAIN_TITLE = `AVERON${PROFILE_SUFFIX}`;
+export const VERSION_TITLE = `AVERON v${app.getVersion()}${PROFILE_SUFFIX}`;
 export const DEV = process.argv.includes('--dev');
 export const PORT = 3000;
 export const PRELOAD_PATH = DEV ? path.join(app.getAppPath(), 'preload.ts') : path.join(app.getAppPath(), 'build', 'src', 'main', 'preload.js');
@@ -648,6 +649,8 @@ app.on('ready', async () => {
 
   const protocolClient = process.execPath;
   const args = !app.isPackaged && process.platform === 'win32' && process.argv[1] ? [path.resolve(process.argv[1])] : undefined;
+  app.setAsDefaultProtocolClient('averon', app.isPackaged ? undefined : protocolClient, args);
+  // Retain the old scheme so previously shared RiceCall invite links continue to work.
   app.setAsDefaultProtocolClient('ricecall', app.isPackaged ? undefined : protocolClient, args);
 
   if (PROFILE === 'default') {
