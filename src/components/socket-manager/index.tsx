@@ -511,6 +511,7 @@ const SocketManager: React.FC = React.memo(() => {
           avatarUrl: sender?.avatarUrl || (message.senderId === userRef.current.userId ? userRef.current.avatarUrl : '/default/userAvatar.svg'),
           nickname: sender?.nickname ?? null,
         }),
+        averonMessageId: message.id,
         parameter: {},
         contentMetadata: {},
         content: message.content,
@@ -521,13 +522,29 @@ const SocketManager: React.FC = React.memo(() => {
       dispatch(Store.addChannelMessages([channelMessage]));
     };
 
+    const handleMessageUpdated = (payload: { message?: { id: string; serverId: string; channelId: string; content: string } }) => {
+      const message = payload?.message;
+      if (!message || message.serverId !== server.serverId || message.channelId !== channel.channelId) return;
+      dispatch(Store.updateAveronChannelMessage({ messageId: message.id, content: message.content }));
+    };
+
+    const handleMessageDeleted = (payload: { message?: { id: string; serverId: string; channelId: string } }) => {
+      const message = payload?.message;
+      if (!message || message.serverId !== server.serverId || message.channelId !== channel.channelId) return;
+      dispatch(Store.removeAveronChannelMessage({ messageId: message.id }));
+    };
+
     socket.on('connect', joinCurrentChannel);
     socket.on('averon:message:new', handleNewMessage);
+    socket.on('averon:message:updated', handleMessageUpdated);
+    socket.on('averon:message:deleted', handleMessageDeleted);
     if (socket.connected) joinCurrentChannel();
 
     return () => {
       socket.off('connect', joinCurrentChannel);
       socket.off('averon:message:new', handleNewMessage);
+      socket.off('averon:message:updated', handleMessageUpdated);
+      socket.off('averon:message:deleted', handleMessageDeleted);
       averon.socket()?.emit('averon:channel:leave', { serverId: server.serverId, channelId: channel.channelId });
     };
   }, [user.userId, server.serverId, channel.channelId, dispatch]);
