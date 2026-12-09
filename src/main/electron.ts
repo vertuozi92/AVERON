@@ -177,8 +177,8 @@ export async function checkForUpdates(force = false): Promise<ElectronUpdater.Up
 
     autoUpdater.setFeedURL({
       provider: 'github',
-      owner: 'NerdyHomeReOpen',
-      repo: 'RiceCall',
+      owner: 'vertuozi92',
+      repo: 'AVERON',
       channel: 'dev',
     });
 
@@ -196,8 +196,8 @@ export async function checkForUpdates(force = false): Promise<ElectronUpdater.Up
 
   autoUpdater.setFeedURL({
     provider: 'github',
-    owner: 'NerdyHomeReOpen',
-    repo: 'RiceCall',
+    owner: 'vertuozi92',
+    repo: 'AVERON',
     channel: 'latest',
   });
 
