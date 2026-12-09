@@ -227,7 +227,13 @@ export async function fetchDirectMessages(params: { targetId: string; page: numb
   return await _fetchDirectMessages(params);
 }
 
-export async function fetchChannelMessages(params: { serverId: string; channelId: string; page: number; sinceMs?: number; keyword?: string }): Promise<Types.HistoryPage | null> {
+export async function fetchChannelMessages(params: {
+  serverId: string;
+  channelId: string;
+  page: number;
+  sinceMs?: number;
+  keyword?: string;
+}): Promise<Types.HistoryPage | null> {
   const history = await averon.channelHistory(params.serverId, params.channelId, {
     limit: 50,
     page: params.page,
