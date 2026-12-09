@@ -13,7 +13,7 @@ import MarkdownContent from '@/components/markdown-content';
 import { getFormatTimestamp } from '@/utils/language';
 
 interface DirectMessageProps {
-  messageGroup: Types.DirectMessage & { contents: string[] };
+  messageGroup: Types.DirectMessage & { contents: string[]; attachments: (Types.MessageAttachment | null)[] };
 }
 
 const DirectMessage: React.FC<DirectMessageProps> = React.memo(({ messageGroup }) => {
@@ -66,11 +66,11 @@ const DirectMessage: React.FC<DirectMessageProps> = React.memo(({ messageGroup }
       {formattedMessageContents.map((content, index) => (
         <div key={index}>
           <MarkdownContent markdownText={content} />
-          {index === formattedMessageContents.length - 1 && messageGroup.attachment && (
-            <button type="button" className="mt-[4px] flex items-center gap-[6px] text-text-link hover:underline" onClick={() => handleAttachmentDownload(messageGroup.attachment!)}>
+          {messageGroup.attachments[index] && (
+            <button type="button" className="mt-[4px] flex items-center gap-[6px] text-text-link hover:underline" onClick={() => handleAttachmentDownload(messageGroup.attachments[index]!)}>
               <span aria-hidden="true">📎</span>
-              <span>{messageGroup.attachment.originalName}</span>
-              <span className="text-text-color-senary">({Math.max(1, Math.ceil(messageGroup.attachment.sizeBytes / 1024))} КБ)</span>
+              <span>{messageGroup.attachments[index]!.originalName}</span>
+              <span className="text-text-color-senary">({Math.max(1, Math.ceil(messageGroup.attachments[index]!.sizeBytes / 1024))} КБ)</span>
             </button>
           )}
         </div>
