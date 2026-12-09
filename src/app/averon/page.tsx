@@ -761,7 +761,6 @@ export default function AveronHomePage(): React.JSX.Element {
             Выйти
           </button>
         </div>
-        </div>
       </header>
       {isGuest && (
         <div className="border-b border-amber-300/20 bg-amber-300/10 px-5 py-3 text-sm text-amber-100/90">
@@ -769,7 +768,7 @@ export default function AveronHomePage(): React.JSX.Element {
         </div>
       )}
 
-      <div className="grid h-[calc(100vh-68px)] min-h-0 grid-cols-[58px_210px_190px_minmax(0,1fr)] xl:grid-cols-[68px_250px_230px_minmax(0,1fr)_220px]">
+      <div className={`grid ${isGuest ? 'h-[calc(100vh-112px)]' : 'h-[calc(100vh-68px)]'} min-h-0 grid-cols-[58px_210px_190px_minmax(0,1fr)] xl:grid-cols-[68px_250px_230px_minmax(0,1fr)_220px]`}>
         <aside className="flex min-h-0 flex-col items-center gap-3 border-r border-white/[0.07] bg-[#0e1018] py-4"><a href="/averon" title="AVERON" className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#171b29] ring-1 ring-white/10"><img src="/averon-icon.svg" alt="AV" className="h-9 w-9 rounded-xl" /></a><a href="/averon" title="Главная" className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#7657e8]/20 text-lg text-[#c9baff] ring-1 ring-[#8c70ff]/30">⌂</a><a href="/averon/friends" title="Друзья" className="flex h-10 w-10 items-center justify-center rounded-xl text-lg text-white/55 hover:bg-white/10">♧</a><a href="/averon/messages" title="Сообщения" className="flex h-10 w-10 items-center justify-center rounded-xl text-lg text-white/55 hover:bg-white/10">✉</a><div className="my-1 h-px w-8 bg-white/10" /><button title="Добавить сообщество" onClick={() => document.getElementById("averon-new-server")?.focus()} className="flex h-10 w-10 items-center justify-center rounded-xl border border-dashed border-white/20 text-xl text-white/60 hover:border-[#8c70ff] hover:text-white">+</button><div className="mt-auto flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#536cff] to-[#9b55e8] text-xs font-bold">{(user?.username || "AV").slice(0,2).toUpperCase()}</div></aside>
         <aside className="min-h-0 overflow-y-auto border-r border-white/[0.07] bg-[#131620] p-4">
           <div className="mb-4 text-[10px] font-bold uppercase tracking-[0.2em] text-white/35">Рабочее пространство</div>
