@@ -332,6 +332,40 @@ const DirectMessagePopup: React.FC<DirectMessagePopupProps> = React.memo(({ targ
   }, [event, message, user.userId, target.userId]);
 
   useEffect(() => {
+    const socket = averon.socket();
+    if (!socket) return;
+
+    const onAveronDirectMessage = (payload: { message?: { id: string; senderId: string; recipientId: string; content: string; createdAt: string; attachment?: Types.MessageAttachment | null } }) => {
+      const message = payload?.message;
+      if (!message || ![user.userId, target.userId].includes(message.senderId) || ![user.userId, target.userId].includes(message.recipientId)) return;
+      const isOwnMessage = message.senderId === user.userId;
+      const createdAt = Date.parse(message.createdAt);
+      const directMessage: Types.DirectMessage = {
+        ...getDefaultUser({
+          userId: message.senderId,
+          name: isOwnMessage ? user.name : target.name,
+          avatarUrl: isOwnMessage ? user.avatarUrl : target.avatarUrl,
+        }),
+        user1Id: user.userId.localeCompare(target.userId) < 0 ? user.userId : target.userId,
+        user2Id: user.userId.localeCompare(target.userId) < 0 ? target.userId : user.userId,
+        averonMessageId: message.id,
+        attachment: message.attachment ?? null,
+        parameter: {},
+        contentMetadata: {},
+        content: message.content,
+        type: 'dm',
+        timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(),
+      };
+      setDirectMessages((prev) => prev.some((item) => 'averonMessageId' in item && item.averonMessageId === message.id) ? prev : [...prev, directMessage]);
+    };
+
+    socket.on('averon:dm:new', onAveronDirectMessage);
+    return () => {
+      socket.off('averon:dm:new', onAveronDirectMessage);
+    };
+  }, [user.userId, user.name, user.avatarUrl, target.userId, target.name, target.avatarUrl]);
+
+  useEffect(() => {
     const onShakeWindow = (...args: Types.DirectMessage[]) => {
       args.forEach((item) => {
         if (!item) return;
