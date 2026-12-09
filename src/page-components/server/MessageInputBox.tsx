@@ -14,11 +14,7 @@ import type * as Types from '@/types';
 
 import { averon } from '@/services/averon';
 
-import * as ipc from '@/main/ipc';
-
 import { openAlertDialog } from '@/services';
-
-import { MAX_FILE_SIZE } from '@/constants';
 
 import { useContextMenu } from '@/providers/ContextMenu';
 
