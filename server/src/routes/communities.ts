@@ -217,23 +217,46 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   });
 
   app.get('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
-    const params=channelParams.safeParse(request.params);
-    const query=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),before:z.string().datetime().optional()}).safeParse(request.query);
+    const params = channelParams.safeParse(request.params);
+    const query = z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      page: z.coerce.number().int().min(1).default(1),
+      before: z.string().datetime().optional(),
+      since: z.string().datetime().optional(),
+      q: z.string().trim().max(200).default(''),
+    }).safeParse(request.query);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
     if (!query.success) return reply.code(400).send({ error: 'invalid_pagination' });
-    if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
-    const result=await db.query(
-      `SELECT id,sender_id AS "senderId",
-              CASE WHEN deleted_at IS NULL THEN content ELSE '' END AS content,
-              created_at AS "createdAt",edited_at AS "editedAt",
-              (deleted_at IS NOT NULL) AS "deleted",
-              (SELECT json_build_object('id',a.id,'originalName',a.original_name,'mimeType',a.mime_type,'sizeBytes',a.size_bytes)
-               FROM community_message_attachments a WHERE a.message_id=community_messages.id LIMIT 1) AS attachment
-       FROM community_messages WHERE server_id=$1 AND channel_id=$2
-         AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
-       ORDER BY created_at DESC LIMIT $3`,[params.data.serverId,params.data.channelId,query.data.limit,query.data.before??null]
+    if (!await memberRole(params.data.serverId, request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
+
+    const values = [params.data.serverId, params.data.channelId, query.data.before ?? null, query.data.since ?? null, query.data.q];
+    const filter = `server_id = $1 AND channel_id = $2
+      AND ($3::timestamptz IS NULL OR created_at < $3::timestamptz)
+      AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
+      AND ($5 = '' OR content ILIKE '%' || $5 || '%')`;
+    const count = await db.query<{ total: string }>(`SELECT count(*)::text AS total FROM community_messages WHERE ${filter}`, values);
+    const offset = query.data.before ? 0 : (query.data.page - 1) * query.data.limit;
+    const result = await db.query(
+      `SELECT m.id, m.sender_id AS "senderId", u.username AS "senderUsername",
+              u.avatar_url AS "senderAvatarUrl",
+              CASE WHEN m.deleted_at IS NULL THEN m.content ELSE '' END AS content,
+              m.created_at AS "createdAt", m.edited_at AS "editedAt",
+              (m.deleted_at IS NOT NULL) AS "deleted",
+              (SELECT json_build_object('id', a.id, 'originalName', a.original_name, 'mimeType', a.mime_type, 'sizeBytes', a.size_bytes)
+               FROM community_message_attachments a WHERE a.message_id = m.id LIMIT 1) AS attachment
+       FROM community_messages m JOIN users u ON u.id = m.sender_id
+       WHERE ${filter}
+       ORDER BY m.created_at DESC LIMIT $6 OFFSET $7`,
+      [...values, query.data.limit, offset]
     );
-    return { messages: result.rows.reverse(),hasMore:result.rowCount===query.data.limit };
+    const total = Number(count.rows[0]?.total ?? 0);
+    return {
+      messages: result.rows.reverse(),
+      total,
+      page: query.data.page,
+      pageSize: query.data.limit,
+      hasMore: query.data.before ? result.rowCount === query.data.limit : query.data.page * query.data.limit < total,
+    };
   });
 
   app.post('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
