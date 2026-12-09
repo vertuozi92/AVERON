@@ -10,10 +10,12 @@ import { TextStyle, FontSize, FontFamily } from '@tiptap/extension-text-style';
 
 import type * as Types from '@/types';
 import { RelationStatus } from '@/types';
+import { averon } from '@/services/averon';
+import { getDefaultUser } from '@/utils/default';
 
 import * as ipc from '@/main/ipc';
 
-import { sendMessage, openApplyFriend, blockUser, unblockUser, openUserInfo, openChatHistory, openAlertDialog } from '@/services';
+import { openApplyFriend, blockUser, unblockUser, openUserInfo, openChatHistory, openAlertDialog } from '@/services';
 
 import { MAX_FILE_SIZE, MAX_INPUT_LENGTH, SHAKE_COOLDOWN, DEFAULT_USER_AVATAR_URL } from '@/constants';
 
@@ -48,6 +50,7 @@ const DirectMessagePopup: React.FC<DirectMessagePopupProps> = React.memo(({ targ
   });
 
   const isUploadingRef = useRef<boolean>(false);
+  const pendingAttachmentRef = useRef<Types.MessageAttachment | null>(null);
   const isComposingRef = useRef<boolean>(false);
   const fontSizeRef = useRef<string>('13px');
   const textColorRef = useRef<string>('#000000');
@@ -59,6 +62,7 @@ const DirectMessagePopup: React.FC<DirectMessagePopupProps> = React.memo(({ targ
   const user = useAppSelector(
     (state) => ({
       userId: state.user.data.userId,
+      name: state.user.data.name,
       avatarUrl: state.user.data.avatarUrl,
     }),
     shallowEqual,
@@ -122,17 +126,22 @@ const DirectMessagePopup: React.FC<DirectMessagePopupProps> = React.memo(({ targ
     }
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleInputKeyDown = async (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isWarning) return;
     if (isComposingRef.current) return;
     if (e.shiftKey || e.ctrlKey) return;
 
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (messageInput.trim().length === 0) return;
-      sendMessage(target.userId, { type: 'dm', content: messageInput });
-      editor?.chain().setContent('').setColor(textColorRef.current).setFontSize(fontSizeRef.current).focus().run();
-      syncStyles();
+      if (messageInput.trim().length === 0 && !pendingAttachmentRef.current) return;
+      try {
+        await averon.sendRealtimeDirectMessage(target.userId, messageInput, pendingAttachmentRef.current?.id);
+        pendingAttachmentRef.current = null;
+        editor?.chain().setContent('').setColor(textColorRef.current).setFontSize(fontSizeRef.current).focus().run();
+        syncStyles();
+      } catch (error) {
+        openAlertDialog(error instanceof Error ? error.message : 'Не удалось отправить сообщение через AVERON.', () => {});
+      }
     }
   };
 
@@ -230,30 +239,27 @@ const DirectMessagePopup: React.FC<DirectMessagePopupProps> = React.memo(({ targ
     fileInputRef.current?.click();
   };
 
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || isUploadingRef.current) return;
     e.target.value = '';
-
-    file.arrayBuffer().then((arrayBuffer) => {
-      const imageUnit8Array = new Uint8Array(arrayBuffer);
-      isUploadingRef.current = true;
-
-      if (imageUnit8Array.length > MAX_FILE_SIZE) {
-        openAlertDialog(t('image-too-large', { '0': '5MB' }), () => {});
-        isUploadingRef.current = false;
-        return;
-      }
-
-      ipc.api.uploadImage({ folder: 'message', imageName: `${Date.now()}`, imageUnit8Array }).then((response) => {
-        if (response) {
-          editor?.chain().insertImage({ src: response.imageUrl, alt: file.name }).focus().run();
-          syncStyles();
-        }
-
-        isUploadingRef.current = false;
-      });
-    });
+    if (pendingAttachmentRef.current) {
+      openAlertDialog('Сначала отправь уже добавленное вложение.', () => {});
+      return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      openAlertDialog('Размер вложения должен быть не больше 10 МБ.', () => {});
+      return;
+    }
+    isUploadingRef.current = true;
+    try {
+      pendingAttachmentRef.current = await averon.uploadDirectAttachment(target.userId, file);
+      editor?.chain().insertContent(`📎 ${pendingAttachmentRef.current.originalName}`).focus().run();
+    } catch (error) {
+      openAlertDialog(error instanceof Error ? error.message : 'Не удалось загрузить вложение.', () => {});
+    } finally {
+      isUploadingRef.current = false;
+    }
   };
 
   const handleEmojiPickerClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -363,7 +369,7 @@ const DirectMessagePopup: React.FC<DirectMessagePopupProps> = React.memo(({ targ
 
   return (
     <div className="popup-wrapper">
-      <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFileInputChange} />
+      <input ref={fileInputRef} type="file" accept="image/*,.pdf,.txt,audio/webm,audio/ogg,audio/mp4" style={{ display: 'none' }} onChange={handleFileInputChange} />
       <div className="flex flex-col items-start w-full px-[10px] pb-[5px] text-secondary-color bg-main-color bg-(image:--header-image) bg-no-repeat bg-position-[0_-30px] bg-cover">
         <div className="min-h-[1.5em] ml-[18px]">{target.signature}</div>
         <div className="flex gap-[5px] [justify-content:left] ml-[18px] [-webkit-app-region:no-drag]">
