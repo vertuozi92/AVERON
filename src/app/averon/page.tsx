@@ -69,6 +69,7 @@ export default function AveronHomePage(): React.JSX.Element {
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isGuest, setIsGuest] = useState(false);
   const [channelLoading, setChannelLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [serverName, setServerName] = useState('');
@@ -129,6 +130,14 @@ export default function AveronHomePage(): React.JSX.Element {
 
   useEffect(() => {
     let active = true;
+    if (window.localStorage.getItem('averon-guest-mode') === 'true') {
+      setIsGuest(true);
+      setUser({ id: 'guest-local', username: 'Гость', status: 'online' });
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
     averonSession
       .restore()
       .then((restored) => {
@@ -577,6 +586,11 @@ export default function AveronHomePage(): React.JSX.Element {
   );
 
   async function logout() {
+    if (isGuest) {
+      window.localStorage.removeItem('averon-guest-mode');
+      window.location.replace('/auth');
+      return;
+    }
     try {
       await averonSession.signOut();
     } finally {
@@ -595,6 +609,7 @@ export default function AveronHomePage(): React.JSX.Element {
           </div>
         </div>
         <div className="flex items-center gap-4">
+          {!isGuest && <>
           <a href="/averon/friends" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">
             Друзья
           </a>
@@ -605,12 +620,18 @@ export default function AveronHomePage(): React.JSX.Element {
           <a href="/averon/profile" className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 hover:bg-white/10">
             Профиль
           </a>
+          </>}
           <span className="text-sm text-white/65">{user?.username ?? 'Загрузка профиля…'}</span>
           <button onClick={logout} className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/10">
             Выйти
           </button>
         </div>
       </header>
+      {isGuest && (
+        <div className="border-b border-amber-300/20 bg-amber-300/10 px-5 py-3 text-sm text-amber-100/90">
+          <strong>Гостевой режим.</strong> Ты просматриваешь локальную демонстрацию AVERON. Регистрация не нужна, но сообщества, переписка, друзья и голосовые комнаты доступны только после входа в аккаунт.
+        </div>
+      )}
 
       <div className="grid min-h-[calc(100vh-65px)] grid-cols-1 md:grid-cols-[250px_230px_minmax(0,1fr)]">
         <aside className="border-r border-white/10 bg-[#171a21] p-4">
@@ -638,7 +659,7 @@ export default function AveronHomePage(): React.JSX.Element {
               {servers.length === 0 && <p className="rounded-lg border border-dashed border-white/10 p-3 text-xs text-white/35">Пока пусто. Создай первое сообщество.</p>}
             </div>
           )}
-          <form onSubmit={createServer} className="mt-4 space-y-2 border-t border-white/10 pt-4">
+          {!isGuest ? <form onSubmit={createServer} className="mt-4 space-y-2 border-t border-white/10 pt-4">
             <input
               value={serverName}
               onChange={(event) => setServerName(event.target.value)}
@@ -649,8 +670,8 @@ export default function AveronHomePage(): React.JSX.Element {
             <button disabled={!serverName.trim()} className="w-full rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-3 py-2 text-sm font-semibold disabled:opacity-40">
               Создать
             </button>
-          </form>
-          <form onSubmit={searchCommunities} className="mt-5 space-y-2 border-t border-white/10 pt-4">
+          </form> : <p className="mt-4 border-t border-white/10 pt-4 text-xs text-white/35">Создание сообществ доступно после входа.</p>}
+          {!isGuest ? <form onSubmit={searchCommunities} className="mt-5 space-y-2 border-t border-white/10 pt-4">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-white/35">Найти сообщество</div>
             <input
               value={discoverQuery}
@@ -660,7 +681,7 @@ export default function AveronHomePage(): React.JSX.Element {
               className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-xs outline-none focus:border-[#7186ff]"
             />
             <button className="w-full rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70 hover:bg-white/5">Искать</button>
-          </form>
+          </form> : <p className="mt-4 text-xs text-white/35">Поиск сообществ доступен после входа.</p>}
           {discoverOpen && (
             <div className="mt-3 space-y-2">
               <div className="text-[10px] uppercase tracking-widest text-white/35">Публичные сообщества</div>
