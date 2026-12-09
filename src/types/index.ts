@@ -57,7 +57,7 @@ export type Message = {
 };
 
 export type ChannelMessage = Message & Member & { type: 'general'; averonMessageId?: string };
-export type DirectMessage = Message & User & { type: 'dm'; user1Id: string; user2Id: string };
+export type DirectMessage = Message & User & { type: 'dm'; user1Id: string; user2Id: string; averonMessageId?: string; attachment?: MessageAttachment | null };
 
 // A stored message from GET /direct-messages or /channel-messages; nickname is the sender's nickname in the channel's server.
 export type HistoryMessage = { messageId: string | number; content: string; createdAt: number; attachment?: MessageAttachment | null; sender: { userId: string; name: string; nickname: string | null; avatarUrl: string | null } };
