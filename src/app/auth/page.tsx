@@ -60,7 +60,7 @@ const AuthPageComponent: React.FC = React.memo(() => {
       details: t('rpc:login-page'),
       state: `${t('rpc:un-login')}`,
       largeImageKey: 'app_icon',
-      largeImageText: 'RiceCall',
+      largeImageText: 'AVERON',
       smallImageKey: 'login_icon',
       smallImageText: t('rpc:login-page'),
       timestamp: Date.now(),
