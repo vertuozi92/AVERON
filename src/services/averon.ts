@@ -866,8 +866,8 @@ export const averon = {
     return emitRealtime<void>('averon:message:delete', { serverId, channelId, messageId }).then(() => undefined);
   },
 
-  sendRealtimeDirectMessage(recipientId: string, content: string): Promise<Message | undefined> {
-    return emitRealtime<Message>('averon:dm:send', { recipientId, content });
+  sendRealtimeDirectMessage(recipientId: string, content: string, attachmentId?: string): Promise<Message | undefined> {
+    return emitRealtime<Message>('averon:dm:send', { recipientId, content, attachmentId });
   },
 
   markDirectMessagesRead(senderId: string): Promise<void> {
