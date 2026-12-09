@@ -1,4 +1,4 @@
-// Copied from RiceCallBlueprint/shared/database.ts by scripts/sync-shared.mjs. Do not edit; change the source and run the script.
+// Generated from the shared blueprint. Update the source there and run the synchronization script.
 import { Permission, RelationStatus } from './enums';
 
 export * from './enums';
