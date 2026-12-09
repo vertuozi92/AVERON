@@ -1,5 +1,5 @@
-// Copied from RiceCallBlueprint/shared/locales.ts by scripts/sync-shared.mjs. Do not edit; change the source and run the script.
-// Interface and mail locales, see docs/naming.md. Translations for each locale live in RiceCallStaticJson.
+// Generated from the shared blueprint. Update the source there and run the synchronization script.
+// Interface and mail locales, see docs/naming.md. Translations for each locale live in the shared static locale repository.
 
 export const LOCALES = [
   { code: 'zh-TW', label: '繁體中文' },
