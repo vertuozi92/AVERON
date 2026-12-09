@@ -15,7 +15,7 @@ const guestDemoServer: Server = {
   name: 'AVERON · Знакомство',
   description: 'Демонстрационное сообщество',
   visibility: 'public',
-  role: 'guest',
+  role: 'owner',
 };
 const guestDemoChannels: Channel[] = [
   { id: 'averon-guest-welcome', serverId: guestDemoServer.id, name: 'добро-пожаловать', description: 'Знакомство с AVERON', kind: 'text', position: 0 },
@@ -31,6 +31,30 @@ const guestDemoMessages: Record<string, Message[]> = {
     { id: 'guest-chat-2', senderId: 'guest-demo-member', channelId: 'averon-guest-chat', content: 'В гостевом режиме сообщения доступны только для просмотра.', createdAt: new Date(Date.now() - 60000).toISOString() },
   ],
 };
+
+type GuestWorkspace = { servers: Server[]; channels: Channel[]; messages: Record<string, Message[]> };
+const GUEST_WORKSPACE_KEY = 'averon-guest-workspace-v1';
+
+function readGuestWorkspace(): GuestWorkspace {
+  const fallback: GuestWorkspace = {
+    servers: [guestDemoServer],
+    channels: guestDemoChannels,
+    messages: guestDemoMessages,
+  };
+  try {
+    const raw = window.localStorage.getItem(GUEST_WORKSPACE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<GuestWorkspace>;
+    if (!Array.isArray(parsed.servers) || !Array.isArray(parsed.channels) || !parsed.messages || typeof parsed.messages !== 'object') return fallback;
+    return { servers: parsed.servers, channels: parsed.channels, messages: parsed.messages };
+  } catch {
+    return fallback;
+  }
+}
+
+function writeGuestWorkspace(workspace: GuestWorkspace): void {
+  window.localStorage.setItem(GUEST_WORKSPACE_KEY, JSON.stringify(workspace));
+}
 
 function ChannelAttachmentImage({ attachment }: { attachment: Attachment }): React.JSX.Element {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -155,11 +179,15 @@ export default function AveronHomePage(): React.JSX.Element {
     if (window.localStorage.getItem('averon-guest-mode') === 'true') {
       setIsGuest(true);
       setUser({ id: 'guest-local', username: 'Гость', status: 'online' });
-      setServers([guestDemoServer]);
-      setSelectedServer(guestDemoServer);
-      setChannels(guestDemoChannels);
-      setSelectedChannel(guestDemoChannels[0] ?? null);
-      setMessages(guestDemoMessages[guestDemoChannels[0]?.id ?? ''] ?? []);
+      const workspace = readGuestWorkspace();
+      setServers(workspace.servers);
+      const firstServer = workspace.servers[0] ?? null;
+      const firstChannels = firstServer ? workspace.channels.filter((channel) => channel.serverId === firstServer.id) : [];
+      const firstChannel = firstChannels.find((channel) => channel.kind === 'text') ?? null;
+      setSelectedServer(firstServer);
+      setChannels(firstChannels);
+      setSelectedChannel(firstChannel);
+      setMessages(firstChannel ? workspace.messages[firstChannel.id] ?? [] : []);
       setLoading(false);
       return () => {
         active = false;
@@ -202,10 +230,12 @@ export default function AveronHomePage(): React.JSX.Element {
     setChannelLoading(true);
     setError('');
     if (isGuest) {
-      setChannels(guestDemoChannels);
-      const firstText = guestDemoChannels.find((channel) => channel.kind === 'text') ?? null;
+      const workspace = readGuestWorkspace();
+      const serverChannels = workspace.channels.filter((channel) => channel.serverId === server.id);
+      setChannels(serverChannels);
+      const firstText = serverChannels.find((channel) => channel.kind === 'text') ?? null;
       setSelectedChannel(firstText);
-      setMessages(firstText ? guestDemoMessages[firstText.id] ?? [] : []);
+      setMessages(firstText ? workspace.messages[firstText.id] ?? [] : []);
       setChannelLoading(false);
       return;
     }
@@ -232,7 +262,8 @@ export default function AveronHomePage(): React.JSX.Element {
     setChannelLoading(true);
     setError('');
     if (isGuest) {
-      setMessages(guestDemoMessages[channel.id] ?? []);
+      const workspace = readGuestWorkspace();
+      setMessages(workspace.messages[channel.id] ?? []);
       setChannelLoading(false);
       return;
     }
@@ -286,6 +317,16 @@ export default function AveronHomePage(): React.JSX.Element {
     event.preventDefault();
     if (!serverName.trim()) return;
     try {
+      if (isGuest) {
+        const workspace = readGuestWorkspace();
+        const created: Server = { id: `guest-server-${crypto.randomUUID()}`, name: serverName.trim(), description: 'Локальное гостевое сообщество', visibility: 'public', role: 'owner' };
+        const nextWorkspace = { ...workspace, servers: [...workspace.servers, created] };
+        writeGuestWorkspace(nextWorkspace);
+        setServers(nextWorkspace.servers);
+        setServerName('');
+        await loadServer(created);
+        return;
+      }
       const created = await averon.createServer({ name: serverName.trim(), visibility: 'public' });
       const next = { ...created, role: 'owner' };
       setServers((current) => [...current, next]);
@@ -314,6 +355,17 @@ export default function AveronHomePage(): React.JSX.Element {
   async function searchCommunities(event: React.FormEvent) {
     event.preventDefault();
     try {
+      if (isGuest) {
+        const workspace = readGuestWorkspace();
+        const query = discoverQuery.trim().toLocaleLowerCase();
+        const results = workspace.servers
+          .filter((server) => server.name.toLocaleLowerCase().includes(query))
+          .map((server) => ({ id: server.id, name: server.name, description: server.description, memberCount: 1 }));
+        setDiscoverResults(results);
+        setDiscoverOpen(true);
+        setError('');
+        return;
+      }
       const results = await averon.discoverServers(discoverQuery.trim());
       setDiscoverResults(results);
       setDiscoverOpen(true);
@@ -325,6 +377,12 @@ export default function AveronHomePage(): React.JSX.Element {
 
   async function joinCommunity(serverId: string) {
     try {
+      if (isGuest) {
+        const joined = readGuestWorkspace().servers.find((server) => server.id === serverId);
+        setDiscoverResults((current) => current.filter((item) => item.id !== serverId));
+        if (joined) await loadServer(joined);
+        return;
+      }
       await averon.joinServer(serverId);
       const refreshed = await averon.servers();
       setServers(refreshed);
@@ -340,6 +398,16 @@ export default function AveronHomePage(): React.JSX.Element {
     event.preventDefault();
     if (!selectedServer || !channelName.trim()) return;
     try {
+      if (isGuest) {
+        const workspace = readGuestWorkspace();
+        const channel: Channel = { id: `guest-channel-${crypto.randomUUID()}`, serverId: selectedServer.id, name: channelName.trim(), description: 'Локальный тестовый канал', kind: 'text', position: channels.length };
+        const nextWorkspace = { ...workspace, channels: [...workspace.channels, channel], messages: { ...workspace.messages, [channel.id]: [] } };
+        writeGuestWorkspace(nextWorkspace);
+        setChannels((current) => [...current, channel]);
+        setChannelName('');
+        await openChannel(selectedServer, channel);
+        return;
+      }
       const channel = await averon.createChannel(selectedServer.id, { name: channelName.trim(), kind: 'text', position: channels.length });
       setChannels((current) => [...current, channel]);
       setChannelName('');
@@ -353,6 +421,26 @@ export default function AveronHomePage(): React.JSX.Element {
     event.preventDefault();
     const content = draft.trim();
     if ((!content && !attachmentFile) || !selectedServer || !selectedChannel || sending) return;
+    if (isGuest) {
+      if (attachmentFile) {
+        setError('В локальном гостевом режиме пока доступны текстовые сообщения. Вложения требуют API-сервера.');
+        return;
+      }
+      const message: Message = {
+        id: `guest-message-${crypto.randomUUID()}`,
+        senderId: 'guest-local',
+        channelId: selectedChannel.id,
+        content,
+        createdAt: new Date().toISOString(),
+      };
+      const workspace = readGuestWorkspace();
+      const nextMessages = [...(workspace.messages[selectedChannel.id] ?? []), message];
+      writeGuestWorkspace({ ...workspace, messages: { ...workspace.messages, [selectedChannel.id]: nextMessages } });
+      setMessages(nextMessages);
+      setDraft('');
+      setSending(false);
+      return;
+    }
     const socket = averon.socket();
     if (!socket?.connected) {
       setError('Нет соединения с сервером. Переподключаемся…');
@@ -669,7 +757,7 @@ export default function AveronHomePage(): React.JSX.Element {
       </header>
       {isGuest && (
         <div className="border-b border-amber-300/20 bg-amber-300/10 px-5 py-3 text-sm text-amber-100/90">
-          <strong>Гостевой режим.</strong> Ты просматриваешь локальную демонстрацию AVERON. Регистрация не нужна, но сообщества, переписка, друзья и голосовые комнаты доступны только после входа в аккаунт.
+          <strong>Гостевой режим · локальная песочница.</strong> Создавай сообщества и каналы, отправляй тестовые сообщения. Данные сохраняются только в этом браузере и не попадают на сервер.
         </div>
       )}
 
@@ -699,7 +787,7 @@ export default function AveronHomePage(): React.JSX.Element {
               {servers.length === 0 && <p className="rounded-lg border border-dashed border-white/10 p-3 text-xs text-white/35">Пока пусто. Создай первое сообщество.</p>}
             </div>
           )}
-          {!isGuest ? <form onSubmit={createServer} className="mt-4 space-y-2 border-t border-white/10 pt-4">
+          <form onSubmit={createServer} className="mt-4 space-y-2 border-t border-white/10 pt-4">
             <input
               value={serverName}
               onChange={(event) => setServerName(event.target.value)}
@@ -710,8 +798,8 @@ export default function AveronHomePage(): React.JSX.Element {
             <button disabled={!serverName.trim()} className="w-full rounded-lg bg-gradient-to-r from-[#4e70ff] to-[#8659e8] px-3 py-2 text-sm font-semibold disabled:opacity-40">
               Создать
             </button>
-          </form> : <p className="mt-4 border-t border-white/10 pt-4 text-xs text-white/35">Создание сообществ доступно после входа.</p>}
-          {!isGuest ? <form onSubmit={searchCommunities} className="mt-5 space-y-2 border-t border-white/10 pt-4">
+          </form>
+          <form onSubmit={searchCommunities} className="mt-5 space-y-2 border-t border-white/10 pt-4">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-white/35">Найти сообщество</div>
             <input
               value={discoverQuery}
@@ -721,7 +809,7 @@ export default function AveronHomePage(): React.JSX.Element {
               className="w-full rounded-lg border border-white/10 bg-[#101218] px-3 py-2 text-xs outline-none focus:border-[#7186ff]"
             />
             <button className="w-full rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70 hover:bg-white/5">Искать</button>
-          </form> : <p className="mt-4 text-xs text-white/35">Поиск сообществ доступен после входа.</p>}
+          </form>
           {discoverOpen && (
             <div className="mt-3 space-y-2">
               <div className="text-[10px] uppercase tracking-widest text-white/35">Публичные сообщества</div>
@@ -1088,7 +1176,7 @@ export default function AveronHomePage(): React.JSX.Element {
                 ))}
                 <div ref={bottomRef} />
               </div>
-              {!isGuest ? <form onSubmit={sendMessage} className="border-t border-white/10 p-4">
+              <form onSubmit={sendMessage} className="border-t border-white/10 p-4">
                 {attachmentFile && (
                   <div className="mb-2 flex items-center justify-between rounded-lg bg-[#202431] px-3 py-2 text-xs">
                     <span className="truncate">{attachmentFile.name}</span>
@@ -1098,7 +1186,7 @@ export default function AveronHomePage(): React.JSX.Element {
                   </div>
                 )}
                 <div className="flex items-end gap-3 rounded-xl border border-white/10 bg-[#1b1f28] p-2 focus-within:border-[#7186ff]/60">
-                  <label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs">
+                  {!isGuest && <label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs">
                     ＋
                     <input
                       type="file"
@@ -1106,7 +1194,7 @@ export default function AveronHomePage(): React.JSX.Element {
                       className="hidden"
                       onChange={(e) => setAttachmentFile(e.target.files?.[0] || null)}
                     />
-                  </label>
+                  </label>}
                   <textarea
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
@@ -1126,7 +1214,7 @@ export default function AveronHomePage(): React.JSX.Element {
                   </button>
                 </div>
                 <p className="mt-2 px-2 text-[10px] text-white/25">Enter отправляет · Shift+Enter переносит строку</p>
-              </form> : <div className="border-t border-white/10 p-4 text-center text-xs text-white/40">Гостевой просмотр: отправка сообщений и вложений доступна после регистрации.</div>}
+              </form>
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
