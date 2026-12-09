@@ -1,5 +1,6 @@
 import { averon } from '@/services/averon';
-import { getDefaultUser } from '@/utils/default';
+import { getDefaultFriend, getDefaultUser } from '@/utils/default';
+import { RelationStatus } from '@/types';
 
 import type * as Types from '@/types';
 
@@ -42,6 +43,36 @@ function mapAveronUser(user: AveronProfile): Types.User {
     userId: user.id,
     name: user.username,
     displayId: user.id,
+    avatar: user.avatarUrl || '',
+    avatarUrl: user.avatarUrl || '/default/userAvatar.svg',
+    about: user.bio || '',
+    status: user.status,
+    lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
+  });
+}
+
+type AveronFriend = Awaited<ReturnType<typeof averon.friends>>[number];
+
+function mapAveronFriend(userId: string, friend: AveronFriend): Types.Friend {
+  const lastActiveAt = friend.lastSeenAt ? Date.parse(friend.lastSeenAt) : 0;
+  return getDefaultFriend({
+    userId,
+    targetId: friend.id,
+    name: friend.username,
+    displayId: friend.id,
+    avatar: friend.avatarUrl || '',
+    avatarUrl: friend.avatarUrl || '/default/userAvatar.svg',
+    about: friend.bio || '',
+    status: friend.status,
+    lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
+    relationStatus: RelationStatus.Friend,
+  });
+}
+  const lastActiveAt = user.lastSeenAt ? Date.parse(user.lastSeenAt) : 0;
+  return getDefaultUser({
+    userId: user.id,
+    name: user.username,
+    displayId: user.id,
     avatarUrl: user.avatarUrl || '/default/userAvatar.svg',
     about: user.bio || '',
     status: user.status as Types.User['status'],
@@ -71,11 +102,14 @@ export async function fetchUserHotReload(params: { userId: string }): Promise<Ty
 }
 
 export async function fetchFriend(params: { userId: string; targetId: string }): Promise<Types.Friend | null> {
-  return await _fetchFriend(params);
+  const friends = await averon.friends();
+  const friend = friends.find((item) => item.id === params.targetId);
+  return friend ? mapAveronFriend(params.userId, friend) : null;
 }
 
 export async function fetchFriends(params: { userId: string }): Promise<Types.Friend[]> {
-  return await _fetchFriends(params);
+  const friends = await averon.friends();
+  return friends.map((friend) => mapAveronFriend(params.userId, friend));
 }
 
 export async function fetchFriendActivities(params: { userId: string }): Promise<Types.FriendActivity[]> {
@@ -181,5 +215,6 @@ export async function searchServer(params: { query: string }): Promise<Types.Ser
 }
 
 export async function searchUser(params: { query: string }): Promise<Types.User[]> {
-  return await _searchUser(params);
+  const users = await averon.searchUsers(params.query);
+  return users.map(mapAveronUser);
 }
