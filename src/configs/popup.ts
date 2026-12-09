@@ -105,7 +105,7 @@ export const POPUP_HEADERS: Record<Types.PopupType, PopupHeaderConfig> = {
 };
 
 export const POPUP_TITLE_KEYS: Record<Types.PopupType, string> = {
-  aboutus: 'about-ricecall',
+  aboutus: 'about-us',
   applyFriend: 'apply-friend',
   applyMember: 'apply-member',
   appUpdate: 'app-update-title',
