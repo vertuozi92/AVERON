@@ -17,7 +17,12 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: 'AVERON',
-  description: '',
+  description: 'AVERON — voice and community',
+  icons: {
+    icon: [{ url: '/averon-icon.svg', type: 'image/svg+xml' }],
+    shortcut: ['/averon-icon.svg'],
+    apple: ['/averon-icon.svg'],
+  },
 };
 
 export default function RootLayout({
