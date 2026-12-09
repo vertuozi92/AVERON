@@ -34,13 +34,24 @@ type Page<T> = { messages: T[]; hasMore: boolean; total?: number; page?: number;
 let accessToken: string | null = null;
 let realtime: Socket | null = null;
 
-type RealtimeAck<T> = { ok: boolean; error?: string; message?: T; retryAfterSeconds?: number };
+type RealtimeAck<T> = {
+  ok: boolean;
+  error?: string;
+  message?: T;
+  retryAfterSeconds?: number;
+};
 
-function emitRealtime<T>(event: string, payload: Record<string, unknown>): Promise<T | undefined> {
+function emitRealtime<T>(
+  event: string,
+  payload: Record<string, unknown>
+): Promise<T | undefined> {
   if (!realtime?.connected) return Promise.reject(new Error('AVERON realtime is not connected'));
 
   return new Promise((resolve, reject) => {
-    realtime!.timeout(10000).emit(event, payload, (timeoutError: Error | null, response: RealtimeAck<T>) => {
+    realtime!.timeout(10000).emit(
+      event,
+      payload,
+      (timeoutError: Error | null, response: RealtimeAck<T>) => {
       if (timeoutError) {
         reject(new Error('AVERON realtime acknowledgement timed out'));
         return;
@@ -52,7 +63,8 @@ function emitRealtime<T>(event: string, payload: Record<string, unknown>): Promi
         return;
       }
       resolve(response.message);
-    });
+      }
+    );
   });
 }
 
