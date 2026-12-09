@@ -10,6 +10,28 @@ type Channel = { id: string; serverId: string; name: string; description: string
 type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
 type Message = { id: string; senderId: string; channelId?: string; content: string; createdAt: string; editedAt?: string | null; deleted?: boolean; attachment?: Attachment | null };
 
+const guestDemoServer: Server = {
+  id: 'averon-guest-demo',
+  name: 'AVERON · Знакомство',
+  description: 'Демонстрационное сообщество',
+  visibility: 'public',
+  role: 'guest',
+};
+const guestDemoChannels: Channel[] = [
+  { id: 'averon-guest-welcome', serverId: guestDemoServer.id, name: 'добро-пожаловать', description: 'Знакомство с AVERON', kind: 'text', position: 0 },
+  { id: 'averon-guest-chat', serverId: guestDemoServer.id, name: 'общение', description: 'Пример текстового канала', kind: 'text', position: 1 },
+];
+const guestDemoMessages: Record<string, Message[]> = {
+  'averon-guest-welcome': [
+    { id: 'guest-welcome-1', senderId: 'guest-demo-member', channelId: 'averon-guest-welcome', content: 'Добро пожаловать в AVERON! Это демонстрационный режим, поэтому здесь можно осмотреть интерфейс без регистрации.', createdAt: new Date(Date.now() - 600000).toISOString() },
+    { id: 'guest-welcome-2', senderId: 'guest-demo-member', channelId: 'averon-guest-welcome', content: 'Посмотри список каналов, переключайся между ними и оцени оформление. Для настоящего общения понадобится аккаунт.', createdAt: new Date(Date.now() - 300000).toISOString() },
+  ],
+  'averon-guest-chat': [
+    { id: 'guest-chat-1', senderId: 'guest-demo-member', channelId: 'averon-guest-chat', content: 'Привет! Здесь будет обычный чат сообщества.', createdAt: new Date(Date.now() - 180000).toISOString() },
+    { id: 'guest-chat-2', senderId: 'guest-demo-member', channelId: 'averon-guest-chat', content: 'В гостевом режиме сообщения доступны только для просмотра.', createdAt: new Date(Date.now() - 60000).toISOString() },
+  ],
+};
+
 function ChannelAttachmentImage({ attachment }: { attachment: Attachment }): React.JSX.Element {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
 
@@ -133,6 +155,11 @@ export default function AveronHomePage(): React.JSX.Element {
     if (window.localStorage.getItem('averon-guest-mode') === 'true') {
       setIsGuest(true);
       setUser({ id: 'guest-local', username: 'Гость', status: 'online' });
+      setServers([guestDemoServer]);
+      setSelectedServer(guestDemoServer);
+      setChannels(guestDemoChannels);
+      setSelectedChannel(guestDemoChannels[0] ?? null);
+      setMessages(guestDemoMessages[guestDemoChannels[0]?.id ?? ''] ?? []);
       setLoading(false);
       return () => {
         active = false;
@@ -174,6 +201,14 @@ export default function AveronHomePage(): React.JSX.Element {
     setChannels([]);
     setChannelLoading(true);
     setError('');
+    if (isGuest) {
+      setChannels(guestDemoChannels);
+      const firstText = guestDemoChannels.find((channel) => channel.kind === 'text') ?? null;
+      setSelectedChannel(firstText);
+      setMessages(firstText ? guestDemoMessages[firstText.id] ?? [] : []);
+      setChannelLoading(false);
+      return;
+    }
     try {
       const list = await averon.channels(server.id);
       setChannels(list);
@@ -184,7 +219,7 @@ export default function AveronHomePage(): React.JSX.Element {
     } finally {
       setChannelLoading(false);
     }
-  }, []);
+  }, [isGuest]);
 
   const openChannel = useCallback(async (server: Server, channel: Channel) => {
     const socket = averon.socket();
@@ -196,6 +231,11 @@ export default function AveronHomePage(): React.JSX.Element {
     setMessages([]);
     setChannelLoading(true);
     setError('');
+    if (isGuest) {
+      setMessages(guestDemoMessages[channel.id] ?? []);
+      setChannelLoading(false);
+      return;
+    }
     try {
       const page = await averon.channelHistory(server.id, channel.id);
       setMessages(page.messages);
@@ -213,7 +253,7 @@ export default function AveronHomePage(): React.JSX.Element {
     } finally {
       setChannelLoading(false);
     }
-  }, []);
+  }, [isGuest]);
 
   useEffect(() => {
     const socket = averon.socket();
@@ -1048,7 +1088,7 @@ export default function AveronHomePage(): React.JSX.Element {
                 ))}
                 <div ref={bottomRef} />
               </div>
-              <form onSubmit={sendMessage} className="border-t border-white/10 p-4">
+              {!isGuest ? <form onSubmit={sendMessage} className="border-t border-white/10 p-4">
                 {attachmentFile && (
                   <div className="mb-2 flex items-center justify-between rounded-lg bg-[#202431] px-3 py-2 text-xs">
                     <span className="truncate">{attachmentFile.name}</span>
@@ -1086,7 +1126,7 @@ export default function AveronHomePage(): React.JSX.Element {
                   </button>
                 </div>
                 <p className="mt-2 px-2 text-[10px] text-white/25">Enter отправляет · Shift+Enter переносит строку</p>
-              </form>
+              </form> : <div className="border-t border-white/10 p-4 text-center text-xs text-white/40">Гостевой просмотр: отправка сообщений и вложений доступна после регистрации.</div>}
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
