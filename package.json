@@ -19,7 +19,7 @@
     "build": "yarn build:ci && electron-builder",
     "build:web": "next build",
     "build:electron": "tsc -p tsconfig.electron.json && resolve-tspaths -p tsconfig.electron.json --src . --out build && ts-add-js-extension --dir build",
-    "build:ci": "yarn build:web && yarn build:electron",
+    "build:ci": "node scripts/build-app-icons.mjs && yarn build:web && yarn build:electron",
     "build:deb": "yarn build:ci && electron-builder --linux deb",
     "build:dmg": "yarn build:ci && electron-builder --mac dmg",
     "start": "concurrently \"yarn start:web\" \"yarn start:electron\"",
