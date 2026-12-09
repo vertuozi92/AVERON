@@ -52,9 +52,9 @@ function emitRealtime<T>(
       event,
       payload,
       (timeoutError: Error | null, response: RealtimeAck<T>) => {
-      if (timeoutError) {
-        reject(new Error('AVERON realtime acknowledgement timed out'));
-        return;
+        if (timeoutError) {
+          reject(new Error('AVERON realtime acknowledgement timed out'));
+          return;
       }
       if (!response?.ok) {
         const error = new Error(response?.error || 'AVERON realtime request failed');
