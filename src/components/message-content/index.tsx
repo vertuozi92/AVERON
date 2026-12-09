@@ -6,7 +6,10 @@ import ChannelMessage from './ChannelMessage';
 import DirectMessage from './DirectMessage';
 import PromptMessage from './PromptMessage';
 
-type MessageGroup = (Types.ChannelMessage | Types.DirectMessage | Types.PromptMessage) & { contents: string[] };
+type MessageGroup = (Types.ChannelMessage | Types.DirectMessage | Types.PromptMessage) & {
+  contents: string[];
+  averonMessageIds: (string | null)[];
+};
 
 interface MessageContentProps {
   messages: (Types.ChannelMessage | Types.DirectMessage | Types.PromptMessage)[];
@@ -25,8 +28,15 @@ const MessageContent: React.FC<MessageContentProps> = React.memo(({ messages }) 
 
       if (isSameSender && isNearTime && isSameType && !isPromptMessage) {
         lastGroup.contents.push(message.content);
+        lastGroup.averonMessageIds.push(
+          'averonMessageId' in message ? message.averonMessageId ?? null : null,
+        );
       } else {
-        acc.push({ ...message, contents: [message.content] });
+        acc.push({
+          ...message,
+          contents: [message.content],
+          averonMessageIds: ['averonMessageId' in message ? message.averonMessageId ?? null : null],
+        });
       }
 
       return acc;
