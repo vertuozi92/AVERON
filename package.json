@@ -32,7 +32,10 @@
     "check-names": "node scripts/check-file-names.cjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "node --import tsx --test tests/*.test.mjs",
-    "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,css}\""
+    "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,css}\"",
+    "dev:browser": "next dev --turbopack --hostname 0.0.0.0",
+    "build:browser": "yarn build:web",
+    "start:browser": "yarn start:web"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.11.2",
