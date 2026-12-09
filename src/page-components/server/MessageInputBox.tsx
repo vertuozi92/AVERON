@@ -11,9 +11,11 @@ import { TextStyle, FontSize, FontFamily } from '@tiptap/extension-text-style';
 
 import { Permission } from '@/types';
 
+import { averon } from '@/services/averon';
+
 import * as ipc from '@/main/ipc';
 
-import { openAlertDialog, sendChannelMessage } from '@/services';
+import { openAlertDialog } from '@/services';
 
 import { MAX_FILE_SIZE } from '@/constants';
 
@@ -95,6 +97,7 @@ const MessageInputBox: React.FC = React.memo(() => {
 
   const messageInputRef = useRef<string>('');
   const isUploadingRef = useRef<boolean>(false);
+  const isSendingRef = useRef<boolean>(false);
   const isComposingRef = useRef<boolean>(false);
   const fontSizeRef = useRef<string>('13px');
   const textColorRef = useRef<string>('#000000');
@@ -167,7 +170,7 @@ const MessageInputBox: React.FC = React.memo(() => {
     }
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleInputKeyDown = async (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
     if (isWarning) return;
     if (isComposingRef.current) return;
@@ -175,7 +178,7 @@ const MessageInputBox: React.FC = React.memo(() => {
 
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (messageInputRef.current.trim().length === 0) return;
+      if (isSendingRef.current || messageInputRef.current.trim().length === 0) return;
 
       // Nothing re-renders this component as time passes, so the guest wait and gap times are measured when the message is sent.
       const now = Date.now();
@@ -184,10 +187,30 @@ const MessageInputBox: React.FC = React.memo(() => {
       const isForbidByForbidGuestTextGap = permissionLevel < Permission.Member && now - lastMessageTime < currentChannel.guestTextGapSeconds * 1000;
       const isForbidByGuestTextTime = isForbidByForbidGuestTextWait || isForbidByForbidGuestTextGap;
       if (isForbidByGuestTextTime) return;
-      sendChannelMessage(currentServer.serverId, currentChannel.channelId, { type: 'general', content: messageInputRef.current });
-      setLastMessageTime(now);
-      editor?.chain().setContent('').setColor(textColorRef.current).setFontSize(fontSizeRef.current).focus().run();
-      setStyles();
+
+      const content = messageInputRef.current;
+      isSendingRef.current = true;
+      editor?.setEditable(false);
+
+      try {
+        await averon.sendChannelMessage(currentServer.serverId, currentChannel.channelId, content);
+        setLastMessageTime(Date.now());
+        messageInputRef.current = '';
+        editor?.chain().setContent('').setColor(textColorRef.current).setFontSize(fontSizeRef.current).focus().run();
+        setStyles();
+      } catch (error) {
+        const retryAfterSeconds = (error as Error & { retryAfterSeconds?: number }).retryAfterSeconds;
+        const message = retryAfterSeconds
+          ? `Слишком часто отправляешь сообщения. Повтори через ${retryAfterSeconds} сек.`
+          : error instanceof Error
+            ? error.message
+            : 'Не удалось отправить сообщение через AVERON.';
+        openAlertDialog(message, () => {});
+      } finally {
+        isSendingRef.current = false;
+        editor?.setEditable(true);
+        editor?.commands.focus();
+      }
     }
   };
 
