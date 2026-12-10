@@ -178,12 +178,18 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   if(!await hasPermission(p.data.serverId,actor,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
   if(p.data.userId===actor||cannotModerate(actorRole,targetRole))return reply.code(403).send({error:'insufficient_role'});
   const expires=b.data.durationHours===null?null:new Date(Date.now()+b.data.durationHours*3600000);
-  await db.query(
-   `INSERT INTO community_bans(server_id,user_id,reason,banned_by,expires_at)
-    VALUES($1,$2,$3,$4,$5) ON CONFLICT(server_id,user_id) DO UPDATE SET
-    reason=EXCLUDED.reason,banned_by=EXCLUDED.banned_by,expires_at=EXCLUDED.expires_at,created_at=now()`,
-   [p.data.serverId,p.data.userId,b.data.reason,actor,expires]);
-  await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   await client.query(
+    `INSERT INTO community_bans(server_id,user_id,reason,banned_by,expires_at)
+     VALUES($1,$2,$3,$4,$5) ON CONFLICT(server_id,user_id) DO UPDATE SET
+     reason=EXCLUDED.reason,banned_by=EXCLUDED.banned_by,expires_at=EXCLUDED.expires_at,created_at=now()`,
+    [p.data.serverId,p.data.userId,b.data.reason,actor,expires]);
+   await client.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+   await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK');throw error;}
+  finally{client.release();}
   await writeAudit(p.data.serverId,actor,p.data.userId,'member_banned',{reason:b.data.reason,expiresAt:expires});
   return {banned:true,expiresAt:expires};
  });
