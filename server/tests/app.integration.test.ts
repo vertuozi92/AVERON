@@ -158,6 +158,7 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
   assert.ok(stored.rows[0]?.storage_key);
   createdStorageKeys.push(stored.rows[0]!.storage_key);
 
+  let messageId = '';
   const socket = await connectSocket(token);
   try {
     const sent = await emitWithAck(socket, 'averon:dm:send', {
@@ -173,6 +174,7 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
       [attachmentId]
     );
     assert.equal(linked.rows[0]?.message_id, sent.message!.id);
+    messageId = linked.rows[0]!.message_id!;
 
     const replay = await emitWithAck(socket, 'averon:dm:send', {
       recipientId,
@@ -217,7 +219,7 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
   assert.equal(privateDownload.statusCode, 404);
 
   await db.query('UPDATE users SET dm_privacy=\'friends\' WHERE id=$1', [recipientId]);
-  const messageId = sentMessageIdFromAttachment(linked.rows[0]?.message_id);
+  assert.ok(messageId);
   await db.query('UPDATE direct_messages SET deleted_at=now() WHERE id=$1', [messageId]);
   const deletedMessageDownload = await app.inject({
     method: 'GET',
@@ -226,11 +228,6 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
   });
   assert.equal(deletedMessageDownload.statusCode, 404);
 });
-
-function sentMessageIdFromAttachment(messageId: string | null | undefined) {
-  assert.ok(messageId);
-  return messageId;
-}
 
 test('the attachment download route rejects unauthenticated requests', async () => {
   const response = await app.inject({
