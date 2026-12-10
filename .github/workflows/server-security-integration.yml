@@ -42,6 +42,9 @@ jobs:
       - name: Typecheck server
         working-directory: server
         run: npm run typecheck
+      - name: Run server unit tests
+        working-directory: server
+        run: npm run test:unit
       - name: Run PostgreSQL attachment and API integration tests
         working-directory: server
         run: npm run test:integration
