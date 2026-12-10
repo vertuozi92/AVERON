@@ -92,7 +92,9 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
     const membership = await db.query(
       `SELECT 1 FROM community_members m JOIN community_channels c ON c.server_id=m.server_id
-       WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'`,
+       WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'
+         AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now()))`,
       [params.data.serverId,request.authUser!.id,params.data.channelId]);
     if (!membership.rowCount) return reply.code(403).send({error:'membership_or_channel_required'});
     const scan = await scanUploadedFile(bytes);
@@ -105,16 +107,34 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
     await mkdir(directory,{recursive:true,mode:0o700});
     await writeFile(join(directory,storageKey),bytes,{flag:'wx',mode:0o600});
+    const client = await db.connect();
     try {
-      const result = await db.query(
+      await client.query('BEGIN');
+      const authorized = await client.query(
+        `SELECT 1 FROM community_members m JOIN community_channels c ON c.server_id=m.server_id
+         WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'
+           AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+             AND (b.expires_at IS NULL OR b.expires_at>now()))
+         FOR SHARE OF m`,
+        [params.data.serverId,request.authUser!.id,params.data.channelId]);
+      if (!authorized.rowCount) {
+        await client.query('ROLLBACK');
+        await unlink(join(directory,storageKey)).catch(()=>undefined);
+        return reply.code(403).send({error:'membership_or_channel_required'});
+      }
+      const result = await client.query(
         `INSERT INTO community_message_attachments(server_id,channel_id,uploader_id,storage_key,original_name,mime_type,size_bytes)
          VALUES($1,$2,$3,$4,$5,$6,$7)
          RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
         [params.data.serverId,params.data.channelId,request.authUser!.id,storageKey,originalName,type,bytes.length]);
+      await client.query('COMMIT');
       return reply.code(201).send({attachment:result.rows[0]});
     } catch (error) {
+      await client.query('ROLLBACK');
       await unlink(join(directory,storageKey)).catch(()=>undefined);
       throw error;
+    } finally {
+      client.release();
     }
   });
 
