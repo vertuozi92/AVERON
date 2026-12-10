@@ -1,8 +1,9 @@
 import { unlink } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PoolClient } from 'pg';
 import { db } from '../db.js';
+import { isSafeAttachmentStorageKey } from '../attachment-policy.js';
 
 const attachmentDirectory = resolve(fileURLToPath(new URL('../../uploads/attachments/', import.meta.url)));
 const batchSize = 100;
@@ -45,12 +46,11 @@ async function removeBatch(
     // the next run tolerates ENOENT and finishes deleting the metadata row.
     for (const row of selected.rows) {
       const key = row.storage_key;
-      const filePath = join(attachmentDirectory, key);
-      if (basename(key) !== key || dirname(filePath) !== attachmentDirectory) {
+      if (!isSafeAttachmentStorageKey(key, attachmentDirectory)) {
         throw new Error(`Refusing unsafe attachment storage key for row ${row.id}`);
       }
       try {
-        await unlink(filePath);
+        await unlink(resolve(attachmentDirectory, key));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
