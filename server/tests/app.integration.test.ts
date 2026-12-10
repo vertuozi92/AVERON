@@ -843,7 +843,8 @@ test('parallel account-deletion requests remove the account only once', async ()
   const request = () => app.inject({
     method: 'DELETE', url: '/auth/account',
     headers: { authorization: `Bearer ${credentials.accessToken}` },
-    payload: { password }
+    payload: { password },
+    remoteAddress: '127.0.0.21'
   });
 
   const responses = await Promise.all([request(), request()]);
