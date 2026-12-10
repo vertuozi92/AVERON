@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFile, readdir, unlink } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { SignJWT } from 'jose';
 import { io as createSocketClient } from 'socket.io-client';
@@ -272,6 +273,108 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
   assert.equal(deletedMessageDownload.statusCode, 404);
 });
 
+
+
+test('real upload endpoints reject malformed files, enforce the size limit and fail closed when scanning fails', {
+  skip: process.platform === 'win32'
+}, async () => {
+  const uploaderId = await createUser('file_safety_sender', 'file_safety_sender@example.test');
+  const recipientId = await createUser('file_safety_receiver', 'file_safety_receiver@example.test');
+  await db.query('INSERT INTO friendships(user_id,friend_id) VALUES($1,$2)', [uploaderId, recipientId]);
+  const token = await createAccessToken(uploaderId, 'file_safety_sender@example.test');
+  const url = `/api/messages/${recipientId}/attachments`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/octet-stream',
+    'x-file-type': 'text/plain',
+    'x-file-name': 'payload.txt'
+  };
+  const upload = (payload: Buffer, overrides: Record<string, string> = {}) => app.inject({
+    method: 'POST',
+    url,
+    headers: { ...headers, ...overrides },
+    payload
+  });
+
+  const unsupportedMime = await upload(Buffer.from('plain text'), {
+    'x-file-type': 'application/x-msdownload',
+    'x-file-name': 'payload.exe'
+  });
+  assert.equal(unsupportedMime.statusCode, 400);
+
+  const mismatchedExtension = await upload(Buffer.from('plain text'), {
+    'x-file-name': 'payload.png'
+  });
+  assert.equal(mismatchedExtension.statusCode, 400);
+
+  const invalidUtf8 = await upload(Buffer.from([0xff, 0xfe, 0xfd]));
+  assert.equal(invalidUtf8.statusCode, 400);
+
+  const embeddedControl = await upload(Buffer.from('safe\u0000text'));
+  assert.equal(embeddedControl.statusCode, 400);
+
+  const oversized = await upload(Buffer.alloc(10 * 1024 * 1024 + 1, 0x61));
+  assert.equal(oversized.statusCode, 413);
+
+  const before = await db.query<{ total: string }>(
+    'SELECT count(*)::text AS total FROM direct_message_attachments WHERE uploader_id=$1',
+    [uploaderId]
+  );
+  const directory = await mkdtemp(join(tmpdir(), 'averon-file-scanner-'));
+  const originalScannerConfig = {
+    enabled: config.AV_SCAN_ENABLED,
+    path: config.CLAMSCAN_PATH,
+    timeout: config.AV_SCAN_TIMEOUT_MS
+  };
+  const scanner = join(directory, 'fake-clamscan');
+  try {
+    config.AV_SCAN_ENABLED = true;
+    config.AV_SCAN_TIMEOUT_MS = 1000;
+
+    config.CLAMSCAN_PATH = join(directory, 'missing-clamscan');
+    const unavailable = await upload(Buffer.from('scanner unavailable'));
+    assert.equal(unavailable.statusCode, 503);
+    assert.equal(unavailable.json().error, 'file_scanner_unavailable');
+
+    await writeFile(scanner, '#!/usr/bin/env node\nprocess.stdin.resume(); process.stdin.on("end", () => process.exit(1));\n');
+    await chmod(scanner, 0o700);
+    config.CLAMSCAN_PATH = scanner;
+    const infected = await upload(Buffer.from('scanner detects malware'));
+    assert.equal(infected.statusCode, 422);
+    assert.equal(infected.json().error, 'malware_detected');
+
+    await writeFile(scanner, '#!/usr/bin/env node\nprocess.stdin.resume(); process.stdin.on("end", () => process.exit(0));\n');
+    config.CLAMSCAN_PATH = scanner;
+    const clean = await upload(Buffer.from('scanner approved this file'), {
+      'x-file-name': '..%2f..%2fscanner-approved.txt'
+    });
+    assert.equal(clean.statusCode, 201, clean.body);
+    assert.equal(clean.json().attachment.originalName, 'scanner-approved.txt');
+    const stored = await db.query<{ storage_key: string }>(
+      'SELECT storage_key FROM direct_message_attachments WHERE id=$1',
+      [clean.json().attachment.id]
+    );
+    assert.ok(stored.rows[0]?.storage_key);
+    createdStorageKeys.push(stored.rows[0]!.storage_key);
+
+    await writeFile(scanner, '#!/usr/bin/env node\nprocess.stdin.resume(); setTimeout(() => process.exit(0), 5000);\n');
+    config.CLAMSCAN_PATH = scanner;
+    const timedOut = await upload(Buffer.from('scanner timeout'));
+    assert.equal(timedOut.statusCode, 503);
+    assert.equal(timedOut.json().error, 'file_scanner_unavailable');
+
+    const after = await db.query<{ total: string }>(
+      'SELECT count(*)::text AS total FROM direct_message_attachments WHERE uploader_id=$1',
+      [uploaderId]
+    );
+    assert.equal(Number(after.rows[0]?.total), Number(before.rows[0]?.total) + 1);
+  } finally {
+    config.AV_SCAN_ENABLED = originalScannerConfig.enabled;
+    config.CLAMSCAN_PATH = originalScannerConfig.path;
+    config.AV_SCAN_TIMEOUT_MS = originalScannerConfig.timeout;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('real community HTTP upload, Socket.IO delivery and download enforce membership and bans', async () => {
   const ownerId = await createUser('community_owner', 'community_owner@example.test');
