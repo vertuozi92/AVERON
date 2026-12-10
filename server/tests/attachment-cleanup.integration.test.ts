@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { after, before, test } from 'node:test';
+import { removeAttachmentBatch } from '../src/attachment-cleanup.js';
+
+const { Pool } = pg;
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error('DATABASE_URL is required for PostgreSQL integration tests');
+
+const pool = new Pool({ connectionString: databaseUrl, max: 5 });
+const schema = `averon_cleanup_test_${randomUUID().replaceAll('-', '')}`;
+const directory = await mkdtemp(join(tmpdir(), 'averon-attachments-'));
+const messages = `"${schema}".direct_messages`;
+const attachments = `"${schema}".direct_message_attachments`;
+
+async function clientWithSchema() {
+  const client = await pool.connect();
+  await client.query(`SET search_path TO "${schema}"`);
+  return client;
+}
+
+async function addAttachment(options: { messageId?: string; deletedAt?: string | null; ageHours?: number }) {
+  const id = randomUUID();
+  const storageKey = `${randomUUID()}.png`;
+  let messageId = options.messageId ?? null;
+  if (messageId) {
+    await pool.query(
+      `INSERT INTO ${messages}(id,deleted_at) VALUES($1,$2)`,
+      [messageId,options.deletedAt ?? null]
+    );
+  }
+  await pool.query(
+    `INSERT INTO ${attachments}(id,message_id,storage_key,created_at)
+     VALUES($1,$2,$3,now()-($4::text || ' hours')::interval)`,
+    [id,messageId,storageKey,String(options.ageHours ?? 48)]
+  );
+  await writeFile(join(directory,storageKey),'test attachment');
+  return { id, storageKey };
+}
+
+async function exists(path: string) {
+  try { await access(path); return true; } catch { return false; }
+}
+
+before(async () => {
+  await pool.query(`CREATE SCHEMA "${schema}"`);
+  await pool.query(`CREATE TABLE ${messages} (
+    id uuid PRIMARY KEY,
+    deleted_at timestamptz
+  )`);
+  await pool.query(`CREATE TABLE ${attachments} (
+    id uuid PRIMARY KEY,
+    message_id uuid REFERENCES ${messages}(id) ON DELETE CASCADE,
+    storage_key text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`);
+});
+
+after(async () => {
+  await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+  await pool.end();
+  await rm(directory,{recursive:true,force:true});
+});
+
+test('cleanup removes only old pending and long-deleted attachments', async () => {
+  const stalePending = await addAttachment({ageHours:48});
+  const recentlyPending = await addAttachment({ageHours:2});
+  const deletedOld = await addAttachment({messageId:randomUUID(),deletedAt:'2000-01-01T00:00:00Z',ageHours:48});
+  const deletedRecent = await addAttachment({messageId:randomUUID(),deletedAt:new Date().toISOString(),ageHours:48});
+  const activeMessage = await addAttachment({messageId:randomUUID(),deletedAt:null,ageHours:48});
+
+  const client = await clientWithSchema();
+  try {
+    const removed = await removeAttachmentBatch(client,'direct_message_attachments',directory);
+    assert.equal(removed,2);
+  } finally { client.release(); }
+
+  const rows = await pool.query(`SELECT id FROM ${attachments}`);
+  const remaining = new Set(rows.rows.map((row) => row.id));
+  assert.equal(remaining.has(stalePending.id),false);
+  assert.equal(remaining.has(deletedOld.id),false);
+  assert.equal(remaining.has(recentlyPending.id),true);
+  assert.equal(remaining.has(deletedRecent.id),true);
+  assert.equal(remaining.has(activeMessage.id),true);
+  assert.equal(await exists(join(directory,stalePending.storageKey)),false);
+  assert.equal(await exists(join(directory,deletedOld.storageKey)),false);
+  assert.equal(await exists(join(directory,recentlyPending.storageKey)),true);
+});
+
+test('SKIP LOCKED prevents two cleanup workers from claiming the same attachment', async () => {
+  const stale = await addAttachment({ageHours:48});
+  const holder = await clientWithSchema();
+  const worker = await clientWithSchema();
+  try {
+    await holder.query('BEGIN');
+    await holder.query(`SELECT id FROM ${attachments} WHERE id=$1 FOR UPDATE`,[stale.id]);
+    const skipped = await removeAttachmentBatch(worker,'direct_message_attachments',directory);
+    assert.equal(skipped,0);
+    assert.equal(await exists(join(directory,stale.storageKey)),true);
+    await holder.query('COMMIT');
+    const removed = await removeAttachmentBatch(worker,'direct_message_attachments',directory);
+    assert.equal(removed,1);
+    assert.equal(await exists(join(directory,stale.storageKey)),false);
+  } finally {
+    await holder.query('ROLLBACK').catch(()=>undefined);
+    holder.release();
+    worker.release();
+  }
+});
+
+test('a failed batch rolls back metadata and a retry safely completes after ENOENT', async () => {
+  const first = await addAttachment({ageHours:48});
+  const second = await addAttachment({ageHours:48});
+  const client = await clientWithSchema();
+  try {
+    let calls = 0;
+    await assert.rejects(
+      removeAttachmentBatch(client,'direct_message_attachments',directory,async (path) => {
+        calls += 1;
+        if (calls === 2) throw Object.assign(new Error('simulated storage failure'),{code:'EIO'});
+        const { unlink } = await import('node:fs/promises');
+        await unlink(path);
+      }),
+      /simulated storage failure/
+    );
+    const retained = await pool.query(`SELECT id FROM ${attachments} WHERE id=ANY($1::uuid[])`,[[first.id,second.id]]);
+    assert.equal(retained.rowCount,2);
+    assert.equal(await exists(join(directory,first.storageKey)),false);
+    assert.equal(await exists(join(directory,second.storageKey)),true);
+
+    const retried = await removeAttachmentBatch(client,'direct_message_attachments',directory);
+    assert.equal(retried,2);
+    const remaining = await pool.query(`SELECT id FROM ${attachments} WHERE id=ANY($1::uuid[])`,[[first.id,second.id]]);
+    assert.equal(remaining.rowCount,0);
+    assert.equal(await exists(join(directory,second.storageKey)),false);
+  } finally { client.release(); }
+});
+
+test('unsafe storage keys abort cleanup without deleting metadata', async () => {
+  const stale = await addAttachment({ageHours:48});
+  await pool.query(`UPDATE ${attachments} SET storage_key=$1 WHERE id=$2`,['../../outside.png',stale.id]);
+  const client = await clientWithSchema();
+  try {
+    await assert.rejects(
+      removeAttachmentBatch(client,'direct_message_attachments',directory),
+      /Refusing unsafe attachment storage key/
+    );
+    const retained = await pool.query(`SELECT id FROM ${attachments} WHERE id=$1`,[stale.id]);
+    assert.equal(retained.rowCount,1);
+  } finally { client.release(); }
+});
