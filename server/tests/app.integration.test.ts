@@ -342,7 +342,7 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
       attachmentId
     });
     assert.equal(crossChannelReplay.ok, false);
-    assert.equal(crossChannelReplay.error, 'attachment_not_found');
+    assert.equal(crossChannelReplay.error, 'text_channel_not_found');
 
     const sent = await emitWithAck(uploaderSocket, 'averon:message:send', {
       serverId,
