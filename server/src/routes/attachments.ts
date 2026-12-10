@@ -176,6 +176,11 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
        FROM community_message_attachments a JOIN community_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
        JOIN community_members cm ON cm.server_id=a.server_id AND cm.user_id=$2
        WHERE a.id=$1
+         AND NOT EXISTS (
+           SELECT 1 FROM community_bans b
+           WHERE b.server_id=a.server_id AND b.user_id=$2
+             AND (b.expires_at IS NULL OR b.expires_at>now())
+         )
        LIMIT 1`,
       [params.data.attachmentId,request.authUser!.id]);
     if (!result.rows[0]) return reply.code(404).send({error:'not_found'});
