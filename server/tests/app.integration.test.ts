@@ -832,6 +832,34 @@ test('account deletion is blocked while the user owns a community', async () => 
   assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [ownerId])).rowCount, 1);
 });
 
+test('account deletion preserves suspicious activity audit events while anonymizing user references', async () => {
+  const userId = await createUser('delete_account_audit', 'delete_account_audit@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const token = await createAccessToken(userId, 'delete_account_audit@example.test');
+  const event = await db.query<{id:string}>(
+    "INSERT INTO suspicious_activity_events(actor_id,signal_type,risk_points,details) VALUES($1,'login_attack_target',35,'{}'::jsonb) RETURNING id",
+    [userId]
+  );
+
+  const response = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password },
+    remoteAddress: '127.0.0.15'
+  });
+
+  assert.equal(response.statusCode, 200, response.body);
+  const preserved = await db.query<{actor_id:string|null;actor_deleted:boolean;subject_user_deleted:boolean}>(
+    'SELECT actor_id,actor_deleted,subject_user_deleted FROM suspicious_activity_events WHERE id=$1',
+    [event.rows[0]!.id]
+  );
+  assert.equal(preserved.rowCount, 1);
+  assert.equal(preserved.rows[0]?.actor_id, null);
+  assert.equal(preserved.rows[0]?.actor_deleted, true);
+  assert.equal(preserved.rows[0]?.subject_user_deleted, false);
+});
+
 test('account deletion rolls back when the database rejects user removal', async () => {
   const userId = await createUser('delete_account_rollback', 'delete_account_rollback@example.test');
   const password = 'Integration-Delete-Password-2026!';
