@@ -220,16 +220,16 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
 
   const privateHistory = await app.inject({
     method: 'GET',
-    url: \`/api/messages/\${recipientId}\`,
-    headers: { authorization: \`Bearer \${token}\` }
+    url: `/api/messages/${recipientId}`,
+    headers: { authorization: `Bearer ${token}` }
   });
   assert.equal(privateHistory.statusCode, 403);
 
   await db.query('UPDATE users SET dm_privacy=\'friends\' WHERE id=$1', [recipientId]);
   const friendHistory = await app.inject({
     method: 'GET',
-    url: \`/api/messages/\${recipientId}\`,
-    headers: { authorization: \`Bearer \${token}\` }
+    url: `/api/messages/${recipientId}`,
+    headers: { authorization: `Bearer ${token}` }
   });
   assert.equal(friendHistory.statusCode, 200);
   assert.ok(messageId);
