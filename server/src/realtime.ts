@@ -118,12 +118,12 @@ export function attachRealtime(httpServer: HttpServer) {
       const window = packetWindows.get(group);
       if (!window || now - window.startedAt >= 10_000) {
         packetWindows.set(group, { startedAt: now, count: 1 });
-        return next();
-      }
-      window.count += 1;
-      if (window.count > limit) {
-        socket.emit('averon:rate-limited', { event, retryAfterSeconds: Math.max(1, Math.ceil((window.startedAt + 10_000 - now) / 1000)) });
-        return next(new Error('rate_limited'));
+      } else {
+        window.count += 1;
+        if (window.count > limit) {
+          socket.emit('averon:rate-limited', { event, retryAfterSeconds: Math.max(1, Math.ceil((window.startedAt + 10_000 - now) / 1000)) });
+          return next(new Error('rate_limited'));
+        }
       }
 
       // Revalidate the backing session before every client packet. The 15-second
