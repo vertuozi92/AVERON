@@ -860,6 +860,82 @@ test('account deletion preserves suspicious activity audit events while anonymiz
   assert.equal(preserved.rows[0]?.subject_user_deleted, false);
 });
 
+test('account deletion preserves moderation reports and anonymizes reporter and target identities', async () => {
+  const reporterId = await createUser('delete_report_reporter', 'delete_report_reporter@example.test');
+  const firstTargetId = await createUser('delete_report_first_target', 'delete_report_first_target@example.test');
+  const secondReporterId = await createUser('delete_report_second_reporter', 'delete_report_second_reporter@example.test');
+  const deletedTargetId = await createUser('delete_report_deleted_target', 'delete_report_deleted_target@example.test');
+  const adminId = await createUser('delete_report_admin', 'delete_report_admin@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  for (const id of [reporterId, deletedTargetId]) {
+    await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [id, await argon2.hash(password)]);
+  }
+  await db.query('UPDATE users SET is_platform_admin=true WHERE id=$1', [adminId]);
+
+  const reporterToken = await createAccessToken(reporterId, 'delete_report_reporter@example.test');
+  const targetToken = await createAccessToken(deletedTargetId, 'delete_report_deleted_target@example.test');
+  const adminToken = await createAccessToken(adminId, 'delete_report_admin@example.test');
+
+  const reporterReport = await db.query<{id:string}>(
+    "INSERT INTO user_reports(reporter_id,target_user_id,category,description) VALUES($1,$2,'spam','report from deleted reporter') RETURNING id",
+    [reporterId, firstTargetId]
+  );
+  const targetReport = await db.query<{id:string}>(
+    "INSERT INTO user_reports(reporter_id,target_user_id,category,description) VALUES($1,$2,'harassment','report about deleted target') RETURNING id",
+    [secondReporterId, deletedTargetId]
+  );
+
+  const deletedReporterResponse = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${reporterToken}` },
+    payload: { password },
+    remoteAddress: '127.0.0.16'
+  });
+  assert.equal(deletedReporterResponse.statusCode, 200, deletedReporterResponse.body);
+
+  const deletedTargetResponse = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${targetToken}` },
+    payload: { password },
+    remoteAddress: '127.0.0.17'
+  });
+  assert.equal(deletedTargetResponse.statusCode, 200, deletedTargetResponse.body);
+
+  const rows = await db.query<{
+    id:string;reporter_id:string|null;target_user_id:string|null;reporter_deleted:boolean;target_deleted:boolean;
+  }>(
+    'SELECT id,reporter_id,target_user_id,reporter_deleted,target_deleted FROM user_reports WHERE id=ANY($1::uuid[])',
+    [[reporterReport.rows[0]!.id,targetReport.rows[0]!.id]]
+  );
+  assert.equal(rows.rowCount, 2);
+  const fromDeletedReporter = rows.rows.find(row => row.id === reporterReport.rows[0]!.id);
+  assert.equal(fromDeletedReporter?.reporter_id, null);
+  assert.equal(fromDeletedReporter?.reporter_deleted, true);
+  assert.equal(fromDeletedReporter?.target_user_id, firstTargetId);
+  const aboutDeletedTarget = rows.rows.find(row => row.id === targetReport.rows[0]!.id);
+  assert.equal(aboutDeletedTarget?.target_user_id, null);
+  assert.equal(aboutDeletedTarget?.target_deleted, true);
+  assert.equal(aboutDeletedTarget?.reporter_id, secondReporterId);
+
+  const listing = await app.inject({
+    method: 'GET', url: '/admin/reports',
+    headers: { authorization: `Bearer ${adminToken}` }
+  });
+  assert.equal(listing.statusCode, 200, listing.body);
+  const reports = listing.json().reports as Array<{id:string;reporterUsername:string;targetUsername:string}>;
+  assert.equal(reports.length, 2);
+  assert.ok(reports.every(report => report.reporterUsername === 'Удалённый пользователь' || report.targetUsername === 'Удалённый пользователь'));
+
+  const finding = await app.inject({
+    method: 'PATCH', url: `/admin/reports/${targetReport.rows[0]!.id}`,
+    headers: { authorization: `Bearer ${adminToken}` },
+    payload: { status: 'resolved', resolutionNote: 'Target account was deleted', finding: 'substantiated' }
+  });
+  assert.equal(finding.statusCode, 409);
+  assert.equal(finding.json().error, 'reported_account_deleted');
+  assert.equal((await db.query('SELECT status FROM user_reports WHERE id=$1',[targetReport.rows[0]!.id])).rows[0]?.status, 'open');
+});
+
 test('account deletion rolls back when the database rejects user removal', async () => {
   const userId = await createUser('delete_account_rollback', 'delete_account_rollback@example.test');
   const password = 'Integration-Delete-Password-2026!';
