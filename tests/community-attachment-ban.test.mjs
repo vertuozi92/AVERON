@@ -35,6 +35,12 @@ test('community realtime join and send reject active bans', () => {
   assert.match(realtime, /community_membership_required/);
 });
 
+test('community events are sent only to current non-banned channel members', () => {
+  assert.match(realtime, /channel:\$\{parsed\.data\.channelId\}:user:\$\{user\.id\}/);
+  assert.match(realtime, /channel:\$\{channelId\}:user:\$\{member\.user_id\}/);
+  assert.match(realtime, /emitToCommunityMembers\(parsed\.data\.serverId,parsed\.data\.channelId/);
+});
+
 test('community attachment download requires current membership and rejects active bans', () => {
   assert.match(attachments, /JOIN community_members cm ON cm\.server_id=a\.server_id AND cm\.user_id=\$2/);
   assert.match(attachments, /SELECT 1 FROM community_bans b/);
