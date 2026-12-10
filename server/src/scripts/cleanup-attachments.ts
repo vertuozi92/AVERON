@@ -7,7 +7,7 @@ import { db } from '../db.js';
 const attachmentDirectory = resolve(fileURLToPath(new URL('../../uploads/attachments/', import.meta.url)));
 const batchSize = 100;
 const retention = '24 hours';
-const lockKey = '415645524f4e4154';
+const lockKey = '4708026680282595668';
 
 type AttachmentRow = { id: string; storage_key: string };
 
