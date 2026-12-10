@@ -78,7 +78,10 @@ export async function removeOrphanedAttachmentFiles(
   now = Date.now(),
   unlinkFile: (path: string) => Promise<void> = unlink
 ): Promise<number> {
-  const entries = await readdir(attachmentDirectory, { withFileTypes: true });
+  const entries = await readdir(attachmentDirectory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
   let removed = 0;
 
   for (const entry of entries) {
