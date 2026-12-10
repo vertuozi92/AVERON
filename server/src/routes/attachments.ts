@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { jwtVerify } from 'jose';
 import { createReadStream } from 'node:fs';
-import { stat, unlink } from 'node:fs/promises';
+import { open, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -145,51 +145,92 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
   app.get('/attachments/:attachmentId', { preHandler: requireAuth }, async (request,reply) => {
     const params = z.object({attachmentId:z.string().uuid()}).safeParse(request.params);
     if (!params.success) return reply.code(404).send({error:'not_found'});
-    const result = await db.query(
-      `SELECT a.storage_key AS "storageKey",a.original_name AS "originalName",a.mime_type AS "mimeType"
-       FROM direct_message_attachments a JOIN direct_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
-       WHERE a.id=$1 AND (a.uploader_id=$2 OR a.recipient_id=$2)
-         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END) OR (b.blocker_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND b.blocked_id=$2))
-         AND EXISTS (
-           SELECT 1 FROM users u
-           WHERE u.id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END
-             AND (
-               u.dm_privacy='everyone'
-               OR (
-                 u.dm_privacy='friends'
-                 AND EXISTS (
-                   SELECT 1 FROM friendships f
-                   WHERE (f.user_id=$2 AND f.friend_id=u.id)
-                      OR (f.user_id=u.id AND f.friend_id=$2)
+
+    const client = await db.connect();
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let committed = false;
+    try {
+      await client.query('BEGIN');
+      const values = [params.data.attachmentId,request.authUser!.id];
+      const directMessage = await client.query<{ storageKey: string; originalName: string; mimeType: string }>(
+        `SELECT a.storage_key AS "storageKey",a.original_name AS "originalName",a.mime_type AS "mimeType"
+         FROM direct_message_attachments a
+         JOIN direct_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
+         WHERE a.id=$1 AND (a.uploader_id=$2 OR a.recipient_id=$2)
+           AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END) OR (b.blocker_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND b.blocked_id=$2))
+           AND EXISTS (
+             SELECT 1 FROM users u
+             WHERE u.id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END
+               AND (
+                 u.dm_privacy='everyone'
+                 OR (
+                   u.dm_privacy='friends'
+                   AND EXISTS (
+                     SELECT 1 FROM friendships f
+                     WHERE (f.user_id=$2 AND f.friend_id=u.id)
+                        OR (f.user_id=u.id AND f.friend_id=$2)
+                   )
                  )
                )
-             )
-         )
-       UNION ALL
-       SELECT a.storage_key,a.original_name,a.mime_type
-       FROM community_message_attachments a JOIN community_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
-       JOIN community_members cm ON cm.server_id=a.server_id AND cm.user_id=$2
-       WHERE a.id=$1
-         AND NOT EXISTS (
-           SELECT 1 FROM community_bans b
-           WHERE b.server_id=a.server_id AND b.user_id=$2
-             AND (b.expires_at IS NULL OR b.expires_at>now())
-         )
-       LIMIT 1`,
-      [params.data.attachmentId,request.authUser!.id]);
-    if (!result.rows[0]) return reply.code(404).send({error:'not_found'});
-    if (!isSafeAttachmentStorageKey(result.rows[0].storageKey, directory)) {
-      return reply.code(404).send({error:'not_found'});
-    }
-    const filePath = join(directory,result.rows[0].storageKey);
-    try {
-      const info = await stat(filePath);
-      if (!info.isFile()) return reply.code(404).send({error:'not_found'});
-      const filename = encodeURIComponent(result.rows[0].originalName);
-      return reply.type(result.rows[0].mimeType).header('Content-Length',info.size)
+           )
+         FOR SHARE OF a,m`,
+        values
+      );
+      const attachment = directMessage.rows[0] ?? (await client.query<{ storageKey: string; originalName: string; mimeType: string }>(
+        `SELECT a.storage_key AS "storageKey",a.original_name AS "originalName",a.mime_type AS "mimeType"
+         FROM community_message_attachments a
+         JOIN community_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
+         JOIN community_members cm ON cm.server_id=a.server_id AND cm.user_id=$2
+         WHERE a.id=$1
+           AND NOT EXISTS (
+             SELECT 1 FROM community_bans b
+             WHERE b.server_id=a.server_id AND b.user_id=$2
+               AND (b.expires_at IS NULL OR b.expires_at>now())
+           )
+         FOR SHARE OF a,m`,
+        values
+      )).rows[0];
+
+      if (!attachment || !isSafeAttachmentStorageKey(attachment.storageKey, directory)) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({error:'not_found'});
+      }
+
+      const filePath = join(directory,attachment.storageKey);
+      try {
+        fileHandle = await open(filePath,'r');
+        const info = await fileHandle.stat();
+        var fileSize = info.size;
+        if (!info.isFile()) {
+          await fileHandle.close();
+          fileHandle = undefined;
+          await client.query('ROLLBACK');
+          return reply.code(404).send({error:'not_found'});
+        }
+      } catch {
+        await fileHandle?.close().catch(()=>undefined);
+        fileHandle = undefined;
+        await client.query('ROLLBACK');
+        return reply.code(404).send({error:'not_found'});
+      }
+
+      // Open the inode while the attachment and message rows are locked.
+      // Cleanup skips the locked attachment; later unlinks cannot invalidate this fd.
+      await client.query('COMMIT');
+      committed = true;
+      const stream = fileHandle.createReadStream({autoClose:true});
+      fileHandle = undefined;
+      const filename = encodeURIComponent(attachment.originalName);
+      return reply.type(attachment.mimeType).header('Content-Length',String(fileSize))
         .header('Content-Disposition',`attachment; filename*=UTF-8''${filename}`)
         .header('X-Content-Type-Options','nosniff').header('Cache-Control','private, no-store')
-        .send(createReadStream(filePath));
-    } catch { return reply.code(404).send({error:'not_found'}); }
+        .send(stream);
+    } catch (error) {
+      if (!committed) await client.query('ROLLBACK').catch(()=>undefined);
+      await fileHandle?.close().catch(()=>undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   });
 }
