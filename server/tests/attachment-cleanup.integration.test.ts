@@ -167,6 +167,33 @@ test('SKIP LOCKED prevents two cleanup workers from claiming the same attachment
   }
 });
 
+test('cleanup skips an attachment while a download holds its shared row lock', async () => {
+  const stale = await addAttachment({
+    messageId: randomUUID(),
+    deletedAt: '2000-01-01T00:00:00Z',
+    ageHours: 48
+  });
+  const downloader = await clientWithSchema();
+  const worker = await clientWithSchema();
+  try {
+    await downloader.query('BEGIN');
+    await downloader.query(`SELECT id FROM ${attachments} WHERE id=$1 FOR SHARE`, [stale.id]);
+
+    const skipped = await removeAttachmentBatch(worker, 'direct_message_attachments', directory);
+    assert.equal(skipped, 0);
+    assert.equal(await exists(join(directory, stale.storageKey)), true);
+
+    await downloader.query('COMMIT');
+    const removed = await removeAttachmentBatch(worker, 'direct_message_attachments', directory);
+    assert.equal(removed, 1);
+    assert.equal(await exists(join(directory, stale.storageKey)), false);
+  } finally {
+    await downloader.query('ROLLBACK').catch(() => undefined);
+    downloader.release();
+    worker.release();
+  }
+});
+
 test('a failed batch rolls back metadata and a retry safely completes after ENOENT', async () => {
   const first = await addAttachment({ageHours:48});
   const second = await addAttachment({ageHours:47});
