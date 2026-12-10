@@ -8,21 +8,22 @@ const [socialRoutes, attachmentRoutes, realtime] = await Promise.all([
   readFile(new URL('../server/src/realtime.ts', import.meta.url), 'utf8')
 ]);
 
-test('DM history checks the other participant privacy, not the requester privacy', () => {
+test('DM history applies the counterpart privacy mode to friend and public access', () => {
   assert.match(
     socialRoutes,
     /participant\.id=\$2 AND participant\.dm_privacy='everyone'/
   );
+  assert.match(socialRoutes, /participant\.dm_privacy='friends'/);
   assert.doesNotMatch(
     socialRoutes,
     /participant\.id IN \(\$1,\$2\) AND participant\.dm_privacy='everyone'/
   );
 });
 
-test('DM attachment download checks only the counterpart privacy setting', () => {
+test('DM attachment download applies the counterpart privacy mode before allowing friends', () => {
   assert.match(
     attachmentRoutes,
-    /u\.id=CASE WHEN a\.uploader_id=\$2 THEN a\.recipient_id ELSE a\.uploader_id END AND u\.dm_privacy='everyone'/
+    /u\.id=CASE WHEN a\.uploader_id=\$2 THEN a\.recipient_id ELSE a\.uploader_id END\s+AND\s+\(\s+u\.dm_privacy='everyone'\s+OR\s+\(\s+u\.dm_privacy='friends'/
   );
   assert.doesNotMatch(
     attachmentRoutes,
