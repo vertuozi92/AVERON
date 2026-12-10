@@ -1,4 +1,4 @@
-import { unlink } from 'node:fs/promises';
+import { readdir, stat, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
 import { isSafeAttachmentStorageKey } from './attachment-policy.js';
@@ -62,4 +62,54 @@ export async function removeAttachmentBatch(
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
   }
+}
+
+const orphanRetentionMs = 24 * 60 * 60 * 1000;
+
+/**
+ * Remove old files that no longer have metadata in either attachment table.
+ * The age guard avoids racing uploads between exclusive file creation and DB insert.
+ * Storage keys are random and never reused, so a missing reference cannot become
+ * a valid reference to this existing file later.
+ */
+export async function removeOrphanedAttachmentFiles(
+  client: PoolClient,
+  attachmentDirectory: string,
+  now = Date.now(),
+  unlinkFile: (path: string) => Promise<void> = unlink
+): Promise<number> {
+  const entries = await readdir(attachmentDirectory, { withFileTypes: true });
+  let removed = 0;
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !isSafeAttachmentStorageKey(entry.name, attachmentDirectory)) continue;
+    const filePath = resolve(attachmentDirectory, entry.name);
+    let info;
+    try {
+      info = await stat(filePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    if (!info.isFile() || now - info.mtimeMs < orphanRetentionMs) continue;
+
+    const referenced = await client.query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM direct_message_attachments WHERE storage_key=$1
+         UNION ALL
+         SELECT 1 FROM community_message_attachments WHERE storage_key=$1
+       ) AS present`,
+      [entry.name]
+    );
+    if (referenced.rows[0]?.present) continue;
+
+    try {
+      await unlinkFile(filePath);
+      removed += 1;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
+  return removed;
 }
