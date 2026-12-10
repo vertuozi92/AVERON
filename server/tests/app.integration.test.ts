@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
 import { removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
 import { join } from 'node:path';
@@ -26,7 +27,6 @@ const { db } = await import('../src/db.js');
 const { config } = await import('../src/config.js');
 const { attachRealtime } = await import('../src/realtime.js');
 const app = await buildApp();
-const migrationDirectory = new URL('../migrations/', import.meta.url);
 const attachmentDirectory = fileURLToPath(new URL('../uploads/attachments/', import.meta.url));
 const createdUserIds: string[] = [];
 const createdStorageKeys: string[] = [];
@@ -131,13 +131,10 @@ function emitWithAck(socket: ReturnType<typeof createSocketClient>, event: strin
 }
 
 before(async () => {
-  const migrations = (await readdir(migrationDirectory))
-    .filter((name) => /^\d+_.+\.sql$/.test(name))
-    .sort();
-  assert.ok(migrations.length >= 30, 'expected the complete server migration set');
-  for (const migration of migrations) {
-    await db.query(await readFile(new URL(migration, migrationDirectory), 'utf8'));
-  }
+  execFileSync(process.execPath, [fileURLToPath(new URL('../src/scripts/migrate.mjs', import.meta.url))], {
+    env: process.env,
+    stdio: 'inherit'
+  });
   await app.ready();
   const database = await db.query<{ ok: number }>('SELECT 1 AS ok');
   assert.equal(database.rows[0]?.ok, 1);
