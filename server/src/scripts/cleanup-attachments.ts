@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { db } from '../db.js';
-import { ATTACHMENT_CLEANUP_BATCH_SIZE, removeAttachmentBatch } from '../attachment-cleanup.js';
+import { ATTACHMENT_CLEANUP_BATCH_SIZE, removeAttachmentBatch, removeOrphanedAttachmentFiles } from '../attachment-cleanup.js';
 
 const lockKey = '4708026680282595668';
 
@@ -27,7 +27,8 @@ async function main(): Promise<void> {
         total += removed;
       } while (removed === ATTACHMENT_CLEANUP_BATCH_SIZE);
     }
-    console.info(`Attachment cleanup completed. Removed ${total} expired attachment(s).`);
+    const orphaned = await removeOrphanedAttachmentFiles(client, attachmentDirectory);
+    console.info(`Attachment cleanup completed. Removed ${total} expired attachment(s) and ${orphaned} orphaned file(s).`);
   } finally {
     if (locked) {
       await client.query('SELECT pg_advisory_unlock($1::bigint)', [lockKey]).catch(() => undefined);
