@@ -33,6 +33,7 @@ type Page<T> = { messages: T[]; hasMore: boolean; total?: number; page?: number;
 
 let accessToken: string | null = null;
 let realtime: Socket | null = null;
+let sessionRevokedHandler: (() => void | Promise<void>) | null = null;
 
 type RealtimeAck<T> = {
   ok: boolean;
@@ -95,6 +96,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const averon = {
   setAccessToken(token: string | null): void {
     accessToken = token;
+  },
+
+  setSessionRevokedHandler(handler: (() => void | Promise<void>) | null): void {
+    sessionRevokedHandler = handler;
   },
 
   async register(input: { username: string; email: string; password: string; website?: string }) {
@@ -840,8 +845,15 @@ export const averon = {
     });
     realtime.on('averon:session:revoked', () => {
       accessToken = null;
-      realtime?.disconnect();
-      if (typeof window !== 'undefined') window.location.href = '/auth';
+      const revokedSocket = realtime;
+      realtime = null;
+      revokedSocket?.disconnect();
+
+      // The session layer clears the AVERON refresh token and remembered user ID.
+      // Disconnecting this socket also prevents Socket.IO from reconnecting with stale credentials.
+      void Promise.resolve(sessionRevokedHandler?.()).finally(() => {
+        if (typeof window !== 'undefined') window.location.href = '/auth';
+      });
     });
     return realtime;
   },
