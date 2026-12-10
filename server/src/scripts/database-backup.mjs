@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm, stat } from 'node:fs/promises';
@@ -98,11 +98,13 @@ async function main() {
       await rename(encryptedTemp, finalPath);
       const keep = Math.max(1, Math.min(90, Number(process.env.BACKUP_RETENTION_DAYS || 14)));
       const cutoff = Date.now() - keep * 86400000;
-      const archives = (await readdir(dir)).filter(name => /^averon-.*\\.avbak$/.test(name)).sort();
+      const archives = (await readdir(dir)).filter(name => /^averon-.*\.avbak$/.test(name)).sort();
+      const newestArchive = archives.at(-1);
       for (const name of archives) {
+        if (name === newestArchive) continue;
         const file = path.join(dir, name);
         const info = await lstat(file);
-        if (info.isFile() && info.mtimeMs < cutoff && archives.length > 1) await rm(file);
+        if (info.isFile() && !info.isSymbolicLink() && info.mtimeMs < cutoff) await rm(file);
       }
       console.log(`Encrypted backup created: ${finalPath}`);
     } finally {
