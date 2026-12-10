@@ -77,12 +77,16 @@ test('an in-flight upload membership lock completes before a concurrent ban', as
   const { serverId, channelId, userId } = await seedMember();
   const upload = await pool.connect();
   const ban = await pool.connect();
+  let uploadInTransaction = false;
+  let banInTransaction = false;
   try {
     await upload.query('BEGIN');
+    uploadInTransaction = true;
     const authorized = await upload.query(membershipSql, [serverId,userId,channelId]);
     assert.equal(authorized.rowCount, 1);
 
     await ban.query('BEGIN');
+    banInTransaction = true;
     await ban.query(`INSERT INTO ${bans}(server_id,user_id,expires_at) VALUES($1,$2,NULL)`, [serverId,userId]);
     let deletionFinished = false;
     const deletion = ban.query(`DELETE FROM ${members} WHERE server_id=$1 AND user_id=$2`, [serverId,userId])
@@ -91,12 +95,14 @@ test('an in-flight upload membership lock completes before a concurrent ban', as
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(deletionFinished, false, 'ban must wait for the in-flight authorized upload');
     await upload.query('COMMIT');
+    uploadInTransaction = false;
     const removed = await deletion;
     assert.equal(removed.rowCount, 1);
     await ban.query('COMMIT');
+    banInTransaction = false;
   } finally {
-    await upload.query('ROLLBACK').catch(() => undefined);
-    await ban.query('ROLLBACK').catch(() => undefined);
+    if (uploadInTransaction) await upload.query('ROLLBACK').catch(() => undefined);
+    if (banInTransaction) await ban.query('ROLLBACK').catch(() => undefined);
     upload.release();
     ban.release();
   }
@@ -106,20 +112,22 @@ test('an upload authorization waiting behind a ban is denied after the ban commi
   const { serverId, channelId, userId } = await seedMember();
   const ban = await pool.connect();
   const upload = await pool.connect();
+  let banInTransaction = false;
   try {
     await ban.query('BEGIN');
+    banInTransaction = true;
     await ban.query(`INSERT INTO ${bans}(server_id,user_id,expires_at) VALUES($1,$2,NULL)`, [serverId,userId]);
     await ban.query(`DELETE FROM ${members} WHERE server_id=$1 AND user_id=$2`, [serverId,userId]);
 
     const authorization = upload.query(membershipSql, [serverId,userId,channelId]);
     await new Promise((resolve) => setTimeout(resolve, 100));
     await ban.query('COMMIT');
+    banInTransaction = false;
 
     const denied = await authorization;
     assert.equal(denied.rowCount, 0);
   } finally {
-    await ban.query('ROLLBACK').catch(() => undefined);
-    await upload.query('ROLLBACK').catch(() => undefined);
+    if (banInTransaction) await ban.query('ROLLBACK').catch(() => undefined);
     ban.release();
     upload.release();
   }
