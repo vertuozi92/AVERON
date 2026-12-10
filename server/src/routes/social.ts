@@ -247,7 +247,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     if (restriction) return reply.code(403).send(restriction);
     const access = await db.query(`SELECT
       EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
-      EXISTS(SELECT 1 FROM users participant WHERE participant.id IN ($1,$2) AND participant.dm_privacy='everyone') AS public_conversation,
+      EXISTS(SELECT 1 FROM users participant WHERE participant.id=$2 AND participant.dm_privacy='everyone') AS public_conversation,
       EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked`, [me, other]);
     const policy = access.rows[0];
     if (!policy || policy.blocked || !(policy.friends || policy.public_conversation)) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
