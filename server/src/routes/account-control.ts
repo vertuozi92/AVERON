@@ -3,6 +3,9 @@ import { createHash, createDecipheriv, createHmac, randomBytes, timingSafeEqual 
 import argon2 from 'argon2';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
+import { unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { db } from '../db.js';
 type AuthUser = { id: string; email: string; sessionId: string };
@@ -112,4 +115,67 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
     } catch(error) { await client.query('ROLLBACK');throw error; }
     finally { client.release(); }
   });
+
+  app.delete('/account',{preHandler:authenticate,config:{rateLimit:{max:2,timeWindow:'1 hour'}}},async(request,reply)=>{
+    const parsed=z.object({password:z.string().min(1).max(128),code:z.string().max(32).optional()}).strict().safeParse(request.body);
+    if(!parsed.success) return reply.code(400).send({error:'invalid_input'});
+    const userId=request.accountControlUser!.id;
+    const client=await db.connect();
+    let avatarFilename:string|null=null;
+    try {
+      await client.query('BEGIN');
+      // Match the 2FA login lock order and serialize against new refresh sessions.
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
+      const locked=await client.query<{
+        password_hash:string;two_factor_enabled:boolean;two_factor_secret:string|null;
+        avatar_url:string|null;is_platform_admin:boolean
+      }>('SELECT password_hash,two_factor_enabled,two_factor_secret,avatar_url,is_platform_admin FROM users WHERE id=$1 FOR UPDATE',[userId]);
+      const account=locked.rows[0];
+      if(!account){await client.query('ROLLBACK');return reply.code(404).send({error:'account_not_found'});}
+      let passwordValid=false;
+      try { passwordValid=await argon2.verify(account.password_hash,parsed.data.password); } catch { passwordValid=false; }
+      if(!passwordValid){await client.query('ROLLBACK');return reply.code(401).send({error:'invalid_credentials'});}
+      if(account.two_factor_enabled){
+        let codeValid=false;
+        try { codeValid=!!parsed.data.code&&!!account.two_factor_secret&&verifyTotp(decryptSecret(account.two_factor_secret),parsed.data.code); } catch { codeValid=false; }
+        if(!codeValid){await client.query('ROLLBACK');return reply.code(401).send({error:'invalid_two_factor_code'});}
+      }
+      const owned=await client.query<{id:string}>('SELECT id FROM community_servers WHERE owner_id=$1 FOR UPDATE',[userId]);
+      if(owned.rowCount){
+        await client.query('ROLLBACK');
+        return reply.code(409).send({error:'community_ownership_transfer_required',ownedCommunities:owned.rowCount});
+      }
+      if(account.is_platform_admin){
+        const admins=await client.query<{id:string}>('SELECT id FROM users WHERE is_platform_admin=true FOR UPDATE');
+        if(admins.rowCount<=1){
+          await client.query('ROLLBACK');
+          return reply.code(409).send({error:'last_platform_admin'});
+        }
+      }
+      if(account.avatar_url){
+        try {
+          const avatarUrl=new URL(account.avatar_url);
+          const apiUrl=new URL(config.PUBLIC_API_URL);
+                    const avatarPrefix=(apiUrl.pathname.replace(/\/+$/,'')+'/api/avatars/');
+          if(avatarUrl.origin===apiUrl.origin&&avatarUrl.pathname.startsWith(avatarPrefix)){
+            const filename=decodeURIComponent(avatarUrl.pathname.slice(avatarPrefix.length));
+            if(/^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(filename)) avatarFilename=filename;
+          }
+        } catch { /* External or malformed avatar URLs are not local files. */ }
+      }
+      await client.query('DELETE FROM users WHERE id=$1',[userId]);
+      await client.query('COMMIT');
+    } catch(error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally { client.release(); }
+    if(avatarFilename){
+      const avatarDirectory=fileURLToPath(new URL('../../uploads/avatars/',import.meta.url));
+      await unlink(join(avatarDirectory,avatarFilename)).catch((error:NodeJS.ErrnoException)=>{
+        if(error.code!=='ENOENT') app.log.warn({err:error},'Deleted account avatar cleanup failed');
+      });
+    }
+    return {deleted:true};
+  });
+
 }

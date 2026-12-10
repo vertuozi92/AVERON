@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import argon2 from 'argon2';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
 import { removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
@@ -748,4 +749,105 @@ test('the attachment download route rejects unauthenticated requests', async () 
 
   assert.equal(response.statusCode, 401);
   assert.equal(response.json().error, 'unauthorized');
+});
+
+test('account deletion requires the current password and revokes the active session', async () => {
+  const userId = await createUser('delete_account_user', 'delete_account_user@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const token = await createAccessToken(userId, 'delete_account_user@example.test');
+
+  const rejected = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password: 'wrong-password' }
+  });
+  assert.equal(rejected.statusCode, 401);
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
+
+  const deleted = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password }
+  });
+  assert.equal(deleted.statusCode, 200, deleted.body);
+  assert.deepEqual(deleted.json(), { deleted: true });
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 0);
+
+  const staleToken = await app.inject({
+    method: 'GET', url: '/api/me',
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(staleToken.statusCode, 401);
+});
+
+test('account deletion requires a valid second factor', async () => {
+  const userId = await createUser('delete_account_2fa', 'delete_account_2fa@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query(
+    'UPDATE users SET password_hash=$2,two_factor_enabled=true,two_factor_secret=$3 WHERE id=$1',
+    [userId, await argon2.hash(password), 'invalid-encrypted-secret']
+  );
+  const token = await createAccessToken(userId, 'delete_account_2fa@example.test');
+
+  const noCode = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password }
+  });
+  assert.equal(noCode.statusCode, 401);
+  assert.equal(noCode.json().error, 'invalid_two_factor_code');
+
+  const invalidCode = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password, code: '000000' }
+  });
+  assert.equal(invalidCode.statusCode, 401);
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
+});
+
+test('account deletion is blocked while the user owns a community', async () => {
+  const ownerId = await createUser('delete_account_owner', 'delete_account_owner@example.test');
+  const memberId = await createUser('delete_account_owner_member', 'delete_account_owner_member@example.test');
+  const bannedMemberId = await createUser('delete_account_owner_banned', 'delete_account_owner_banned@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [ownerId, await argon2.hash(password)]);
+  const token = await createAccessToken(ownerId, 'delete_account_owner@example.test');
+  const { serverId } = await createCommunity(ownerId, memberId, bannedMemberId);
+
+  const response = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password }
+  });
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().error, 'community_ownership_transfer_required');
+  assert.equal((await db.query('SELECT owner_id FROM community_servers WHERE id=$1', [serverId])).rows[0]?.owner_id, ownerId);
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [ownerId])).rowCount, 1);
+});
+
+test('account deletion rolls back when the database rejects user removal', async () => {
+  const userId = await createUser('delete_account_rollback', 'delete_account_rollback@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const token = await createAccessToken(userId, 'delete_account_rollback@example.test');
+  const suffix = randomUUID().replace(/-/g, '');
+  const functionName = 'reject_account_delete_' + suffix;
+  const triggerName = 'reject_account_delete_' + suffix;
+  await db.query(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'integration delete blocked'; END $$`);
+  await db.query(`CREATE TRIGGER ${triggerName} BEFORE DELETE ON users FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
+  try {
+    const response = await app.inject({
+      method: 'DELETE', url: '/auth/account',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { password }
+    });
+    assert.equal(response.statusCode, 500);
+    assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
+    assert.equal((await db.query('SELECT revoked_at FROM refresh_sessions WHERE user_id=$1', [userId])).rows[0]?.revoked_at, null);
+  } finally {
+    await db.query(`DROP TRIGGER IF EXISTS ${triggerName} ON users`);
+    await db.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
+  }
 });
