@@ -534,6 +534,84 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
 });
 
 
+
+test('database insert failures roll back metadata and remove newly-written DM and community files', async () => {
+  const ownerId = await createUser('storage_failure_owner', 'storage_failure_owner@example.test');
+  const uploaderId = await createUser('storage_failure_uploader', 'storage_failure_uploader@example.test');
+  const recipientId = await createUser('storage_failure_recipient', 'storage_failure_recipient@example.test');
+  const bannedId = await createUser('storage_failure_banned', 'storage_failure_banned@example.test');
+  const { serverId, channelId } = await createCommunity(ownerId, uploaderId, bannedId);
+  await db.query('INSERT INTO friendships(user_id,friend_id) VALUES($1,$2)', [uploaderId, recipientId]);
+  const token = await createAccessToken(uploaderId, 'storage_failure_uploader@example.test');
+  const suffix = randomUUID().replaceAll('-', '');
+  const functionName = `averon_fail_attachment_insert_${suffix}`;
+  const dmTrigger = `averon_fail_dm_insert_${suffix}`;
+  const communityTrigger = `averon_fail_community_insert_${suffix}`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/octet-stream',
+    'x-file-type': 'text/plain',
+    'x-file-name': 'database-failure.txt'
+  };
+  const bytes = Buffer.from('metadata insert must fail');
+  const filesBefore = await readdir(attachmentDirectory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const dmRowsBefore = await db.query<{ total: string }>(
+    'SELECT count(*)::text AS total FROM direct_message_attachments WHERE uploader_id=$1',
+    [uploaderId]
+  );
+  const communityRowsBefore = await db.query<{ total: string }>(
+    'SELECT count(*)::text AS total FROM community_message_attachments WHERE uploader_id=$1',
+    [uploaderId]
+  );
+
+  try {
+    await db.query(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $
+      BEGIN RAISE EXCEPTION 'forced attachment metadata insert failure'; END;
+    $`);
+    await db.query(`CREATE TRIGGER ${dmTrigger} BEFORE INSERT ON direct_message_attachments
+      FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
+    await db.query(`CREATE TRIGGER ${communityTrigger} BEFORE INSERT ON community_message_attachments
+      FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
+
+    const dmUpload = await app.inject({
+      method: 'POST',
+      url: `/api/messages/${recipientId}/attachments`,
+      headers,
+      payload: bytes
+    });
+    assert.equal(dmUpload.statusCode, 500);
+
+    const communityUpload = await app.inject({
+      method: 'POST',
+      url: `/api/servers/${serverId}/channels/${channelId}/attachments`,
+      headers,
+      payload: bytes
+    });
+    assert.equal(communityUpload.statusCode, 500);
+
+    const dmRowsAfter = await db.query<{ total: string }>(
+      'SELECT count(*)::text AS total FROM direct_message_attachments WHERE uploader_id=$1',
+      [uploaderId]
+    );
+    const communityRowsAfter = await db.query<{ total: string }>(
+      'SELECT count(*)::text AS total FROM community_message_attachments WHERE uploader_id=$1',
+      [uploaderId]
+    );
+    assert.equal(dmRowsAfter.rows[0]?.total, dmRowsBefore.rows[0]?.total);
+    assert.equal(communityRowsAfter.rows[0]?.total, communityRowsBefore.rows[0]?.total);
+
+    const filesAfter = await readdir(attachmentDirectory);
+    assert.deepEqual(filesAfter.sort(), filesBefore.sort());
+  } finally {
+    await db.query(`DROP TRIGGER IF EXISTS ${dmTrigger} ON direct_message_attachments`).catch(() => undefined);
+    await db.query(`DROP TRIGGER IF EXISTS ${communityTrigger} ON community_message_attachments`).catch(() => undefined);
+    await db.query(`DROP FUNCTION IF EXISTS ${functionName}()`).catch(() => undefined);
+  }
+});
+
 test('attachment downloads reject database storage keys that escape the private upload directory', async () => {
   const uploaderId = await createUser('path_guard_sender', 'path_guard_sender@example.test');
   const recipientId = await createUser('path_guard_receiver', 'path_guard_receiver@example.test');
