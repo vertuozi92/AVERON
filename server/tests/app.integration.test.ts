@@ -883,6 +883,55 @@ test('parallel account-deletion requests remove the account only once', async ()
   assert.equal((await db.query('SELECT 1 FROM refresh_sessions WHERE user_id=$1', [userId])).rowCount, 0);
 });
 
+test('account deletion removes community attachment files linked to the deleted user messages', async () => {
+  const ownerId = await createUser('delete_attachment_owner', 'delete_attachment_owner@example.test');
+  const targetId = await createUser('delete_attachment_target', 'delete_attachment_target@example.test');
+  const uploaderId = await createUser('delete_attachment_uploader', 'delete_attachment_uploader@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [targetId, await argon2.hash(password)]);
+
+  const server = await db.query<{ id: string }>(
+    'INSERT INTO community_servers(owner_id,name) VALUES($1,$2) RETURNING id',
+    [ownerId, 'Deletion attachment test']
+  );
+  const serverId = server.rows[0]!.id;
+  const channel = await db.query<{ id: string }>(
+    "INSERT INTO community_channels(server_id,name,kind) VALUES($1,$2,'text') RETURNING id",
+    [serverId, 'general']
+  );
+  const channelId = channel.rows[0]!.id;
+  await db.query(
+    'INSERT INTO community_members(server_id,user_id,role) VALUES($1,$2,$3),($1,$4,$5)',
+    [serverId, targetId, 'member', uploaderId, 'member']
+  );
+  const message = await db.query<{ id: string }>(
+    'INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4) RETURNING id',
+    [channelId, serverId, targetId, 'Message owned by account being deleted']
+  );
+  const storageKey = randomUUID() + '.txt';
+  const attachment = await db.query<{ id: string }>(
+    `INSERT INTO community_message_attachments(
+       message_id,server_id,channel_id,uploader_id,storage_key,original_name,mime_type,size_bytes
+     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [message.rows[0]!.id, serverId, channelId, uploaderId, storageKey, 'community-note.txt', 'text/plain', 18]
+  );
+  createdStorageKeys.push(storageKey);
+  await mkdir(attachmentDirectory, { recursive: true });
+  await writeFile(join(attachmentDirectory, storageKey), 'community file body');
+  const token = await createAccessToken(targetId, 'delete_attachment_target@example.test');
+
+  const deleted = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password },
+    remoteAddress: '127.0.0.31'
+  });
+
+  assert.equal(deleted.statusCode, 200, deleted.body);
+  assert.equal((await db.query('SELECT 1 FROM community_message_attachments WHERE id=$1', [attachment.rows[0]!.id])).rowCount, 0);
+  await assert.rejects(readFile(join(attachmentDirectory, storageKey)));
+});
+
 test('account deletion requires the current password and revokes the active session', async () => {
   const userId = await createUser('delete_account_user', 'delete_account_user@example.test');
   const password = 'Integration-Delete-Password-2026!';
