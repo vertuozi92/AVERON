@@ -760,7 +760,8 @@ test('account deletion requires the current password and revokes the active sess
   const rejected = await app.inject({
     method: 'DELETE', url: '/auth/account',
     headers: { authorization: `Bearer ${token}` },
-    payload: { password: 'wrong-password' }
+    payload: { password: 'wrong-password' },
+    remoteAddress: '127.0.0.11'
   });
   assert.equal(rejected.statusCode, 401);
   assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
@@ -768,7 +769,8 @@ test('account deletion requires the current password and revokes the active sess
   const deleted = await app.inject({
     method: 'DELETE', url: '/auth/account',
     headers: { authorization: `Bearer ${token}` },
-    payload: { password }
+    payload: { password },
+    remoteAddress: '127.0.0.11'
   });
   assert.equal(deleted.statusCode, 200, deleted.body);
   assert.deepEqual(deleted.json(), { deleted: true });
@@ -793,7 +795,8 @@ test('account deletion requires a valid second factor', async () => {
   const noCode = await app.inject({
     method: 'DELETE', url: '/auth/account',
     headers: { authorization: `Bearer ${token}` },
-    payload: { password }
+    payload: { password },
+    remoteAddress: '127.0.0.12'
   });
   assert.equal(noCode.statusCode, 401);
   assert.equal(noCode.json().error, 'invalid_two_factor_code');
@@ -801,7 +804,8 @@ test('account deletion requires a valid second factor', async () => {
   const invalidCode = await app.inject({
     method: 'DELETE', url: '/auth/account',
     headers: { authorization: `Bearer ${token}` },
-    payload: { password, code: '000000' }
+    payload: { password, code: '000000' },
+    remoteAddress: '127.0.0.12'
   });
   assert.equal(invalidCode.statusCode, 401);
   assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
@@ -819,7 +823,8 @@ test('account deletion is blocked while the user owns a community', async () => 
   const response = await app.inject({
     method: 'DELETE', url: '/auth/account',
     headers: { authorization: `Bearer ${token}` },
-    payload: { password }
+    payload: { password },
+    remoteAddress: '127.0.0.13'
   });
   assert.equal(response.statusCode, 409);
   assert.equal(response.json().error, 'community_ownership_transfer_required');
@@ -841,7 +846,8 @@ test('account deletion rolls back when the database rejects user removal', async
     const response = await app.inject({
       method: 'DELETE', url: '/auth/account',
       headers: { authorization: `Bearer ${token}` },
-      payload: { password }
+      payload: { password },
+      remoteAddress: '127.0.0.14'
     });
     assert.equal(response.statusCode, 500);
     assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
