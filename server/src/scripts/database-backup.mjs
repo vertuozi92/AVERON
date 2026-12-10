@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { constants as fsConstants, createReadStream, createWriteStream } from 'node:fs';
+import { constants as fsConstants, createWriteStream } from 'node:fs';
 import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
