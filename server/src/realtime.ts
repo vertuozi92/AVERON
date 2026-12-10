@@ -143,7 +143,9 @@ export function attachRealtime(httpServer: HttpServer) {
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
         if(await rejectRestrictedMessaging(user.id)){ack?.({ok:false,error:'messaging_restricted'});return;}
-        const membership=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        const membership=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+          AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+            AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
         if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
         if(!channel.rowCount){ack?.({ok:false,error:'text_channel_not_found'});return;}
@@ -164,7 +166,9 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=channelMessageSchema.safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const membership=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        const membership=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+          AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+            AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
         if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
         if(!channel.rowCount){ack?.({ok:false,error:'text_channel_not_found'});return;}
@@ -174,6 +178,13 @@ export function attachRealtime(httpServer: HttpServer) {
           if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
         }
         const limited=await withMessageRateLimit(user.id,'community',parsed.data.content,async(client)=>{
+          const authorized=await client.query(
+            `SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+             AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+               AND (b.expires_at IS NULL OR b.expires_at>now()))
+             FOR SHARE OF m`,
+            [parsed.data.serverId,user.id]);
+          if(!authorized.rowCount) throw new Error('community_membership_required');
           const inserted=await client.query(
             `INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4)
              RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
@@ -194,7 +205,8 @@ export function attachRealtime(httpServer: HttpServer) {
         io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message:limited.value});
         ack?.({ok:true,message:limited.value});
       }catch(error){
-        ack?.({ok:false,error:error instanceof Error && error.message==='attachment_not_found'?'attachment_not_found':'internal_error'});
+        const reason=error instanceof Error?error.message:'';
+        ack?.({ok:false,error:reason==='attachment_not_found'?'attachment_not_found':reason==='community_membership_required'?'membership_required':'internal_error'});
       }
     });
 
