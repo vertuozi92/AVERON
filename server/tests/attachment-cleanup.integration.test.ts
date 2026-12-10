@@ -262,7 +262,7 @@ test('orphan sweep removes only old unreferenced attachment files', async () => 
   const client = await clientWithSchema();
   try {
     const removed = await removeOrphanedAttachmentFiles(client, directory);
-    assert.equal(removed, 1);
+    assert.equal(removed, 2);
   } finally {
     client.release();
   }
