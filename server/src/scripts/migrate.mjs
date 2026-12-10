@@ -47,15 +47,20 @@ export async function runMigrations(pool, migrations) {
       'SELECT migration_name, checksum FROM averon_schema_migrations ORDER BY migration_name'
     );
     const appliedByName = new Map(applied.rows.map(row => [row.migration_name, row.checksum.trim()]));
+    const knownNames = new Set(migrationList.map(migration => migration.name));
+
+    for (const [name, checksum] of appliedByName) {
+      if (!knownNames.has(name)) {
+        throw new Error(`Database contains a migration missing from this build: ${name}`);
+      }
+      const current = migrationList.find(migration => migration.name === name);
+      if (current.checksum !== checksum) {
+        throw new Error(`Applied migration was modified: ${name}. Create a new migration instead.`);
+      }
+    }
 
     for (const migration of migrationList) {
-      const previousChecksum = appliedByName.get(migration.name);
-      if (previousChecksum) {
-        if (previousChecksum !== migration.checksum) {
-          throw new Error(`Applied migration was modified: ${migration.name}. Create a new migration instead.`);
-        }
-        continue;
-      }
+      if (appliedByName.has(migration.name)) continue;
 
       await client.query('BEGIN');
       try {
@@ -72,12 +77,6 @@ export async function runMigrations(pool, migrations) {
       }
     }
 
-    const knownNames = new Set(migrationList.map(migration => migration.name));
-    for (const name of appliedByName.keys()) {
-      if (!knownNames.has(name)) {
-        throw new Error(`Database contains a migration missing from this build: ${name}`);
-      }
-    }
   } finally {
     if (locked) {
       await client.query('SELECT pg_advisory_unlock($1, $2)', [MIGRATION_LOCK_CLASS, MIGRATION_LOCK_ID]).catch(() => undefined);
