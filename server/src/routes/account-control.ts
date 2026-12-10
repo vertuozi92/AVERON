@@ -5,6 +5,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isSafeAttachmentStorageKey } from '../attachment-policy.js';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { db } from '../db.js';
@@ -122,6 +123,7 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
     const userId=request.accountControlUser!.id;
     const client=await db.connect();
     let avatarFilename:string|null=null;
+    let attachmentStorageKeys:string[]=[];
     try {
       await client.query('BEGIN');
       // Match the 2FA login lock order and serialize against new refresh sessions.
@@ -152,6 +154,13 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
           return reply.code(409).send({error:'last_platform_admin'});
         }
       }
+      const ownedAttachments=await client.query<{storage_key:string}>(
+        `SELECT storage_key FROM direct_message_attachments WHERE uploader_id=$1 OR recipient_id=$1
+         UNION
+         SELECT storage_key FROM community_message_attachments WHERE uploader_id=$1`,
+        [userId]
+      );
+      attachmentStorageKeys=ownedAttachments.rows.map(row=>row.storage_key);
       if(account.avatar_url){
         try {
           const avatarUrl=new URL(account.avatar_url);
@@ -169,6 +178,18 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
       await client.query('ROLLBACK').catch(()=>undefined);
       throw error;
     } finally { client.release(); }
+    if(attachmentStorageKeys.length){
+      const attachmentDirectory=fileURLToPath(new URL('../../uploads/attachments/',import.meta.url));
+      for(const storageKey of attachmentStorageKeys){
+        if(!isSafeAttachmentStorageKey(storageKey,attachmentDirectory)){
+          app.log.warn({storageKey},'Deleted account attachment cleanup skipped an unsafe storage key');
+          continue;
+        }
+        await unlink(join(attachmentDirectory,storageKey)).catch((error:NodeJS.ErrnoException)=>{
+          if(error.code!=='ENOENT') app.log.warn({err:error},'Deleted account attachment cleanup failed');
+        });
+      }
+    }
     if(avatarFilename){
       const avatarDirectory=fileURLToPath(new URL('../../uploads/avatars/',import.meta.url));
       await unlink(join(avatarDirectory,avatarFilename)).catch((error:NodeJS.ErrnoException)=>{
