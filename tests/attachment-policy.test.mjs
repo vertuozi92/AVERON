@@ -64,6 +64,7 @@ test('plain text must be valid UTF-8 and contain no forbidden control bytes', ()
 test('storage keys must be a single safe filename inside the attachment directory', () => {
   const directory = join('/var', 'lib', 'averon', 'attachments');
   assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000.jpg', directory), true);
+  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000.jpg', directory + '/'), true);
   assert.equal(isSafeAttachmentStorageKey('../secret.txt', directory), false);
   assert.equal(isSafeAttachmentStorageKey('nested/file.jpg', directory), false);
   assert.equal(isSafeAttachmentStorageKey('/etc/passwd', directory), false);
