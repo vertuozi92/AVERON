@@ -12,6 +12,7 @@ const schema = `averon_attachment_test_${randomUUID().replaceAll('-', '')}`;
 const members = `"${schema}".community_members`;
 const bans = `"${schema}".community_bans`;
 const channels = `"${schema}".community_channels`;
+const attachments = `"${schema}".community_message_attachments`;
 
 const membershipSql = `
   SELECT 1 FROM ${members} m
@@ -51,6 +52,11 @@ before(async () => {
     id uuid PRIMARY KEY,
     server_id uuid NOT NULL,
     kind text NOT NULL
+  )`);
+  await pool.query(`CREATE TABLE ${attachments} (
+    id uuid PRIMARY KEY,
+    uploader_id uuid NOT NULL,
+    message_id uuid
   )`);
 });
 
@@ -148,5 +154,77 @@ test('a failed ban transaction restores membership and removes its uncommitted b
     assert.equal(ban.rowCount, 0);
   } finally {
     client.release();
+  }
+});
+test('only the uploader can bind an attachment and it can be bound once', async () => {
+  const attachmentId = randomUUID();
+  const uploaderId = randomUUID();
+  const otherUserId = randomUUID();
+  const messageId = randomUUID();
+  await pool.query(`INSERT INTO ${attachments}(id,uploader_id,message_id) VALUES($1,$2,NULL)`, [attachmentId,uploaderId]);
+
+  const unauthorized = await pool.query(
+    `UPDATE ${attachments} SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL RETURNING id`,
+    [randomUUID(),attachmentId,otherUserId]
+  );
+  assert.equal(unauthorized.rowCount, 0);
+
+  const first = await pool.query(
+    `UPDATE ${attachments} SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL RETURNING id`,
+    [messageId,attachmentId,uploaderId]
+  );
+  assert.equal(first.rowCount, 1);
+
+  const replay = await pool.query(
+    `UPDATE ${attachments} SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL RETURNING id`,
+    [randomUUID(),attachmentId,uploaderId]
+  );
+  assert.equal(replay.rowCount, 0);
+});
+
+test('two concurrent messages cannot claim the same attachment', async () => {
+  const attachmentId = randomUUID();
+  const uploaderId = randomUUID();
+  const firstMessageId = randomUUID();
+  const secondMessageId = randomUUID();
+  await pool.query(`INSERT INTO ${attachments}(id,uploader_id,message_id) VALUES($1,$2,NULL)`, [attachmentId,uploaderId]);
+
+  const first = await pool.connect();
+  const second = await pool.connect();
+  let firstInTransaction = false;
+  let secondInTransaction = false;
+  try {
+    await first.query('BEGIN');
+    firstInTransaction = true;
+    const claimed = await first.query(
+      `UPDATE ${attachments} SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL RETURNING id`,
+      [firstMessageId,attachmentId,uploaderId]
+    );
+    assert.equal(claimed.rowCount, 1);
+
+    await second.query('BEGIN');
+    secondInTransaction = true;
+    let secondFinished = false;
+    const replay = second.query(
+      `UPDATE ${attachments} SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL RETURNING id`,
+      [secondMessageId,attachmentId,uploaderId]
+    ).then((result) => { secondFinished = true; return result; });
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(secondFinished, false, 'the second claim must wait for the first transaction');
+    await first.query('COMMIT');
+    firstInTransaction = false;
+    const rejected = await replay;
+    assert.equal(rejected.rowCount, 0);
+    await second.query('COMMIT');
+    secondInTransaction = false;
+
+    const stored = await pool.query(`SELECT message_id FROM ${attachments} WHERE id=$1`, [attachmentId]);
+    assert.equal(stored.rows[0]?.message_id, firstMessageId);
+  } finally {
+    if (firstInTransaction) await first.query('ROLLBACK').catch(() => undefined);
+    if (secondInTransaction) await second.query('ROLLBACK').catch(() => undefined);
+    first.release();
+    second.release();
   }
 });
