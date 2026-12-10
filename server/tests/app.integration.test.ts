@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { readFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SignJWT } from 'jose';
+import { io as createSocketClient } from 'socket.io-client';
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET ??= 'averon-integration-test-secret-only-not-for-production';
@@ -19,11 +21,15 @@ if (!databaseName.endsWith('_test')) {
 const { buildApp } = await import('../src/index.js');
 const { db } = await import('../src/db.js');
 const { config } = await import('../src/config.js');
+const { attachRealtime } = await import('../src/realtime.js');
 const app = await buildApp();
 const migrationDirectory = new URL('../migrations/', import.meta.url);
 const attachmentDirectory = fileURLToPath(new URL('../uploads/attachments/', import.meta.url));
 const createdUserIds: string[] = [];
 const createdStorageKeys: string[] = [];
+const socketHttpServer = createServer();
+let socketUrl = '';
+let closeRealtime: (() => Promise<void>) | undefined;
 
 async function createUser(username: string, email: string) {
   const id = randomUUID();
@@ -50,6 +56,29 @@ async function createAccessToken(userId: string, email: string) {
     .sign(config.jwtSecret);
 }
 
+async function connectSocket(token: string) {
+  const socket = createSocketClient(socketUrl, {
+    transports: ['websocket'],
+    auth: { token },
+    reconnection: false,
+    timeout: 5000
+  });
+  await new Promise<void>((resolve, reject) => {
+    socket.once('averon:ready', () => resolve());
+    socket.once('connect_error', reject);
+  });
+  return socket;
+}
+
+function emitWithAck(socket: ReturnType<typeof createSocketClient>, event: string, payload: unknown) {
+  return new Promise<{ ok: boolean; error?: string; message?: { id?: string } }>((resolve, reject) => {
+    socket.timeout(5000).emit(event, payload, (error: Error | null, response: { ok: boolean; error?: string; message?: { id?: string } }) => {
+      if (error) reject(error);
+      else resolve(response);
+    });
+  });
+}
+
 before(async () => {
   const migrations = (await readdir(migrationDirectory))
     .filter((name) => /^\d+_.+\.sql$/.test(name))
@@ -61,9 +90,23 @@ before(async () => {
   await app.ready();
   const database = await db.query<{ ok: number }>('SELECT 1 AS ok');
   assert.equal(database.rows[0]?.ok, 1);
+
+  const realtime = attachRealtime(socketHttpServer);
+  await new Promise<void>((resolve, reject) => {
+    socketHttpServer.once('error', reject);
+    socketHttpServer.listen(0, '127.0.0.1', () => {
+      socketHttpServer.off('error', reject);
+      resolve();
+    });
+  });
+  const address = socketHttpServer.address();
+  assert.ok(address && typeof address !== 'string');
+  socketUrl = `http://127.0.0.1:${address.port}`;
+  closeRealtime = () => new Promise((resolve) => realtime.close(() => resolve()));
 });
 
 after(async () => {
+  await closeRealtime?.();
   await app.close();
   if (createdUserIds.length) {
     await db.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [createdUserIds]);
@@ -84,7 +127,7 @@ test('the real Fastify API boots against the complete PostgreSQL schema', async 
   });
 });
 
-test('the real attachment API uploads, downloads and rechecks DM privacy', async () => {
+test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', async () => {
   const uploaderId = await createUser('upload_sender', 'upload_sender@example.test');
   const recipientId = await createUser('upload_receiver', 'upload_receiver@example.test');
   await db.query(
@@ -115,14 +158,36 @@ test('the real attachment API uploads, downloads and rechecks DM privacy', async
   assert.ok(stored.rows[0]?.storage_key);
   createdStorageKeys.push(stored.rows[0]!.storage_key);
 
-  const message = await db.query<{ id: string }>(
-    'INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3) RETURNING id',
-    [uploaderId, recipientId, 'Attachment integration test']
-  );
-  await db.query(
-    'UPDATE direct_message_attachments SET message_id=$1 WHERE id=$2',
-    [message.rows[0]!.id, attachmentId]
-  );
+  const socket = await connectSocket(token);
+  try {
+    const sent = await emitWithAck(socket, 'averon:dm:send', {
+      recipientId,
+      content: 'Send this file through the real Socket.IO route',
+      attachmentId
+    });
+    assert.equal(sent.ok, true, sent.error);
+    assert.ok(sent.message?.id);
+
+    const linked = await db.query<{ message_id: string | null }>(
+      'SELECT message_id FROM direct_message_attachments WHERE id=$1',
+      [attachmentId]
+    );
+    assert.equal(linked.rows[0]?.message_id, sent.message!.id);
+
+    const replay = await emitWithAck(socket, 'averon:dm:send', {
+      recipientId,
+      content: 'Try to reuse the same attachment',
+      attachmentId
+    });
+    assert.equal(replay.ok, false);
+    assert.equal(replay.error, 'attachment_not_found');
+  } finally {
+    await new Promise<void>((resolve) => {
+      if (!socket.connected) return resolve();
+      socket.once('disconnect', () => resolve());
+      socket.disconnect();
+    });
+  }
 
   const download = await app.inject({
     method: 'GET',
@@ -152,7 +217,8 @@ test('the real attachment API uploads, downloads and rechecks DM privacy', async
   assert.equal(privateDownload.statusCode, 404);
 
   await db.query('UPDATE users SET dm_privacy=\'friends\' WHERE id=$1', [recipientId]);
-  await db.query('UPDATE direct_messages SET deleted_at=now() WHERE id=$1', [message.rows[0]!.id]);
+  const messageId = sentMessageIdFromAttachment(linked.rows[0]?.message_id);
+  await db.query('UPDATE direct_messages SET deleted_at=now() WHERE id=$1', [messageId]);
   const deletedMessageDownload = await app.inject({
     method: 'GET',
     url: `/api/attachments/${attachmentId}`,
@@ -160,6 +226,11 @@ test('the real attachment API uploads, downloads and rechecks DM privacy', async
   });
   assert.equal(deletedMessageDownload.statusCode, 404);
 });
+
+function sentMessageIdFromAttachment(messageId: string | null | undefined) {
+  assert.ok(messageId);
+  return messageId;
+}
 
 test('the attachment download route rejects unauthenticated requests', async () => {
   const response = await app.inject({
