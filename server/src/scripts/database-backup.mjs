@@ -6,6 +6,7 @@ import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 
 const MAGIC = Buffer.from('AVERONBK1');
@@ -24,6 +25,13 @@ function keyBytes() {
     throw new Error('BACKUP_ENCRYPTION_KEY must be canonical base64 for exactly 32 random bytes');
   }
   return key;
+}
+export function retentionDays(value = process.env.BACKUP_RETENTION_DAYS || 14) {
+  const days = Number(value);
+  if (!Number.isInteger(days) || days < 1 || days > 90) {
+    throw new Error('BACKUP_RETENTION_DAYS must be a whole number from 1 to 90');
+  }
+  return days;
 }
 function connectionEnv(connectionString) {
   const url = new URL(connectionString);
@@ -50,7 +58,7 @@ async function backupDir() {
   await chmod(dir, 0o700);
   return dir;
 }
-async function encryptDump(dumpPath, outputPath, key) {
+export async function encryptDump(dumpPath, outputPath, key) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
   const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
@@ -59,7 +67,7 @@ async function encryptDump(dumpPath, outputPath, key) {
   await appendFile(outputPath, cipher.getAuthTag(), { mode: 0o600 });
   await chmod(outputPath, 0o600);
 }
-async function decryptArchive(archivePath, outputPath, key) {
+export async function decryptArchive(archivePath, outputPath, key) {
   const info = await lstat(archivePath);
   if (!info.isFile() || info.isSymbolicLink() || info.size <= HEADER_SIZE + TAG_SIZE) throw new Error('Backup archive must be a regular, non-symlink file of valid size');
   const handle = await open(archivePath, 'r');
@@ -89,6 +97,26 @@ async function decryptArchive(archivePath, outputPath, key) {
   await pipeline(createReadStream(archivePath, { start: HEADER_SIZE, end: info.size - TAG_SIZE - 1 }), decipher, output);
   await chmod(outputPath, 0o600);
 }
+export async function assertEmptyRestoreTarget(pool) {
+  const { rows } = await pool.query(`
+    SELECT
+      EXISTS (
+        SELECT 1 FROM pg_namespace
+        WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+          AND nspname NOT LIKE 'pg_toast%'
+      ) OR EXISTS (
+        SELECT 1
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%'
+      ) AS has_user_objects
+  `);
+  if (rows[0]?.has_user_objects) {
+    throw new Error('RESTORE_DATABASE_URL must point to an empty recovery database with no user schemas or relations');
+  }
+}
+
 async function main() {
   const [command, archiveArg] = process.argv.slice(2);
   const key = keyBytes();
@@ -107,11 +135,7 @@ async function main() {
       await run(process.env.PG_DUMP_PATH || 'pg_dump', ['--format=custom', '--no-owner', '--no-acl', '--file', dumpPath], dbEnv);
       await encryptDump(dumpPath, encryptedTemp, key);
       await rename(encryptedTemp, finalPath);
-      const configuredRetention = Number(process.env.BACKUP_RETENTION_DAYS || 14);
-      if (!Number.isInteger(configuredRetention) || configuredRetention < 1 || configuredRetention > 90) {
-        throw new Error('BACKUP_RETENTION_DAYS must be a whole number from 1 to 90');
-      }
-      const keep = configuredRetention;
+      const keep = retentionDays();
       const cutoff = Date.now() - keep * 86400000;
       const archives = (await readdir(dir)).filter(name => /^averon-.*\.avbak$/.test(name)).sort();
       const newestArchive = archives.at(-1);
@@ -149,23 +173,7 @@ async function main() {
     const targetEnv = connectionEnv(targetUrl);
     const pool = new Pool({ connectionString: targetUrl, max: 1, connectionTimeoutMillis: 5000 });
     try {
-      const { rows } = await pool.query(`
-        SELECT
-          EXISTS (
-            SELECT 1 FROM pg_namespace
-            WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
-              AND nspname NOT LIKE 'pg_toast%'
-          ) OR EXISTS (
-            SELECT 1
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-              AND n.nspname NOT LIKE 'pg_toast%'
-          ) AS has_user_objects
-      `);
-      if (rows[0]?.has_user_objects) {
-        throw new Error('RESTORE_DATABASE_URL must point to an empty recovery database with no user schemas or relations');
-      }
+      await assertEmptyRestoreTarget(pool);
     } finally {
       await pool.end();
     }
@@ -175,7 +183,9 @@ async function main() {
     await rm(work, { recursive: true, force: true });
   }
 }
-main().catch(error => {
-  console.error(error instanceof Error ? error.message : 'Backup operation failed');
-  process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error instanceof Error ? error.message : 'Backup operation failed');
+    process.exitCode = 1;
+  });
+}
