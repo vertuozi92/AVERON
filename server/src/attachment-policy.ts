@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 const allowedExtensions = new Map<string, string>([
   ['image/jpeg', '.jpg'],
@@ -61,6 +61,7 @@ export function isSafeAttachmentStorageKey(key: string, directory: string): bool
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|jpeg|png|webp|gif|pdf|txt|webm|ogg|m4a|mp4)$/i.test(key)) {
     return false;
   }
-  const filePath = join(directory, key);
-  return basename(key) === key && dirname(filePath) === directory;
+  const normalizedDirectory = resolve(directory);
+  const filePath = join(normalizedDirectory, key);
+  return basename(key) === key && dirname(filePath) === normalizedDirectory;
 }
