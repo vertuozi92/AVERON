@@ -107,7 +107,11 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
     await mkdir(directory,{recursive:true,mode:0o700});
     await writeFile(join(directory,storageKey),bytes,{flag:'wx',mode:0o600});
-    const client = await db.connect();
+    const client = await db.connect().catch(async (error) => {
+      await unlink(join(directory,storageKey)).catch(()=>undefined);
+      throw error;
+    });
+    let committed = false;
     try {
       await client.query('BEGIN');
       const authorized = await client.query(
@@ -128,10 +132,11 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
          RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
         [params.data.serverId,params.data.channelId,request.authUser!.id,storageKey,originalName,type,bytes.length]);
       await client.query('COMMIT');
+      committed = true;
       return reply.code(201).send({attachment:result.rows[0]});
     } catch (error) {
-      await client.query('ROLLBACK');
-      await unlink(join(directory,storageKey)).catch(()=>undefined);
+      await client.query('ROLLBACK').catch(()=>undefined);
+      if (!committed) await unlink(join(directory,storageKey)).catch(()=>undefined);
       throw error;
     } finally {
       client.release();
