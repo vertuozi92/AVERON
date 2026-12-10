@@ -119,7 +119,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const extension = allowed.get(type);
     let rawName = 'file';
     try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); } catch { return reply.code(400).send({error:'invalid_filename'}); }
-    if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
+    if (!params.success || !extension || !hasMatchingExtension(type, rawName) || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({error:'invalid_attachment',message:'Разрешены изображения, PDF и TXT размером до 10 МБ.'});
     }
     const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
