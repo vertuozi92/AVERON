@@ -637,6 +637,64 @@ test('attachment downloads reject database storage keys that escape the private 
   assert.equal(response.json().error, 'not_found');
 });
 
+test('attachment download holds message and attachment locks until the file descriptor is open', async () => {
+  const uploaderId = await createUser('download_race_sender', 'download_race_sender@example.test');
+  const recipientId = await createUser('download_race_receiver', 'download_race_receiver@example.test');
+  await db.query("UPDATE users SET dm_privacy='everyone' WHERE id=$1", [recipientId]);
+  const message = await db.query<{ id: string }>(
+    'INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3) RETURNING id',
+    [uploaderId, recipientId, 'Concurrent deletion must wait for an in-flight download to open']
+  );
+  const storageKey = randomUUID() + '.txt';
+  const attachment = await db.query<{ id: string }>(
+    `INSERT INTO direct_message_attachments(
+       uploader_id,recipient_id,storage_key,original_name,mime_type,size_bytes,message_id
+     ) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [uploaderId, recipientId, storageKey, 'race-test.txt', 'text/plain', 18, message.rows[0]!.id]
+  );
+  createdStorageKeys.push(storageKey);
+  await writeFile(join(attachmentDirectory, storageKey), 'race test file body');
+  const token = await createAccessToken(uploaderId, 'download_race_sender@example.test');
+  const holder = await db.connect();
+  let responsePromise: ReturnType<typeof app.inject>;
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT id FROM direct_messages WHERE id=$1 FOR UPDATE', [message.rows[0]!.id]);
+    responsePromise = app.inject({
+      method: 'GET',
+      url: `/api/attachments/${attachment.rows[0]!.id}`,
+      headers: { authorization: `Bearer ${token}` }
+    });
+
+    let waiting = false;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const activity = await db.query<{ waiting: boolean }>(
+        `SELECT EXISTS(
+           SELECT 1 FROM pg_stat_activity
+           WHERE datname=current_database() AND wait_event_type='Lock'
+             AND query LIKE '%FROM direct_message_attachments a%'
+         ) AS waiting`
+      );
+      if (activity.rows[0]?.waiting) {
+        waiting = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(waiting, true, 'download should wait for the message row lock');
+
+    await holder.query('UPDATE direct_messages SET deleted_at=now(),content=\'\' WHERE id=$1', [message.rows[0]!.id]);
+    await holder.query('COMMIT');
+    const response = await responsePromise;
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.json().error, 'not_found');
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+  }
+});
+
 test('the attachment download route rejects unauthenticated requests', async () => {
   const response = await app.inject({
     method: 'GET',
