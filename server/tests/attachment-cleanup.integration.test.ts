@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, access, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { after, before, test } from 'node:test';
-import { removeAttachmentBatch } from '../src/attachment-cleanup.js';
+import { removeAttachmentBatch, removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
 
 const { Pool } = pg;
 const databaseUrl = process.env.DATABASE_URL;
@@ -239,6 +239,33 @@ test('community attachment cleanup uses the same retention rules', async () => {
   assert.equal(await exists(join(directory,stalePending.storageKey)),false);
   assert.equal(await exists(join(directory,deletedOld.storageKey)),false);
   assert.equal(await exists(join(directory,active.storageKey)),true);
+});
+
+test('orphan sweep removes only old unreferenced attachment files', async () => {
+  const orphanKey = `${randomUUID()}.png`;
+  const referenced = await addAttachment({ ageHours: 48 });
+  const recentKey = `${randomUUID()}.webp`;
+  const invalidKey = 'leftover-not-a-storage-key.txt';
+  await writeFile(join(directory, orphanKey), 'orphan file');
+  await writeFile(join(directory, recentKey), 'recent upload');
+  await writeFile(join(directory, invalidKey), 'not a managed attachment');
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  await utimes(join(directory, orphanKey), old, old);
+  await utimes(join(directory, referenced.storageKey), old, old);
+  await utimes(join(directory, invalidKey), old, old);
+
+  const client = await clientWithSchema();
+  try {
+    const removed = await removeOrphanedAttachmentFiles(client, directory);
+    assert.equal(removed, 1);
+  } finally {
+    client.release();
+  }
+
+  assert.equal(await exists(join(directory, orphanKey)), false);
+  assert.equal(await exists(join(directory, referenced.storageKey)), true);
+  assert.equal(await exists(join(directory, recentKey)), true);
+  assert.equal(await exists(join(directory, invalidKey)), true);
 });
 
 test('unsafe storage keys abort cleanup without deleting metadata', async () => {
