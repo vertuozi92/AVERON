@@ -27,6 +27,8 @@ test('community attachment upload rejects active bans and locks membership throu
   assert.match(uploadRoute, /NOT EXISTS \(SELECT 1 FROM community_bans/);
   assert.match(uploadRoute, /FOR SHARE OF m/);
   assert.match(uploadRoute, /INSERT INTO community_message_attachments/);
+  assert.match(uploadRoute, /db\.connect\(\)\.catch\(async \(error\)/);
+  assert.match(uploadRoute, /if \(!committed\) await unlink/);
 });
 
 test('community realtime join and send reject active bans', () => {
