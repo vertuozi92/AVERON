@@ -1,0 +1,105 @@
+import 'dotenv/config';
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { Pool } from 'pg';
+
+const MIGRATIONS_DIR = new URL('../../migrations/', import.meta.url);
+const MIGRATION_LOCK_CLASS = 1096172882;
+const MIGRATION_LOCK_ID = 1;
+
+export function sortMigrationNames(names) {
+  return [...names].sort();
+}
+
+export function migrationChecksum(sql) {
+  return createHash('sha256').update(sql, 'utf8').digest('hex');
+}
+
+async function loadMigrations() {
+  const names = sortMigrationNames(
+    (await readdir(MIGRATIONS_DIR)).filter(name => /^\d+_.+\.sql$/.test(name))
+  );
+  if (names.length === 0) throw new Error('No SQL migrations were found');
+  return Promise.all(names.map(async name => {
+    const sql = await readFile(new URL(name, MIGRATIONS_DIR), 'utf8');
+    return { name, sql, checksum: migrationChecksum(sql) };
+  }));
+}
+
+export async function runMigrations(pool, migrations = await loadMigrations()) {
+  const client = await pool.connect();
+  let locked = false;
+  try {
+    await client.query('SELECT pg_advisory_lock($1, $2)', [MIGRATION_LOCK_CLASS, MIGRATION_LOCK_ID]);
+    locked = true;
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS averon_schema_migrations (
+        migration_name TEXT PRIMARY KEY,
+        checksum CHAR(64) NOT NULL,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+
+    const applied = await client.query(
+      'SELECT migration_name, checksum FROM averon_schema_migrations ORDER BY migration_name'
+    );
+    const appliedByName = new Map(applied.rows.map(row => [row.migration_name, row.checksum.trim()]));
+
+    for (const migration of migrations) {
+      const previousChecksum = appliedByName.get(migration.name);
+      if (previousChecksum) {
+        if (previousChecksum !== migration.checksum) {
+          throw new Error(`Applied migration was modified: ${migration.name}. Create a new migration instead.`);
+        }
+        continue;
+      }
+
+      await client.query('BEGIN');
+      try {
+        await client.query(migration.sql);
+        await client.query(
+          'INSERT INTO averon_schema_migrations(migration_name, checksum) VALUES($1, $2)',
+          [migration.name, migration.checksum]
+        );
+        await client.query('COMMIT');
+        console.log(`Applied migration: ${migration.name}`);
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw new Error(`Migration failed: ${migration.name}`, { cause: error });
+      }
+    }
+
+    const knownNames = new Set(migrations.map(migration => migration.name));
+    for (const name of appliedByName.keys()) {
+      if (!knownNames.has(name)) {
+        throw new Error(`Database contains a migration missing from this build: ${name}`);
+      }
+    }
+  } finally {
+    if (locked) {
+      await client.query('SELECT pg_advisory_unlock($1, $2)', [MIGRATION_LOCK_CLASS, MIGRATION_LOCK_ID]).catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+async function main() {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('DATABASE_URL is required');
+  const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 10000 });
+  try {
+    await runMigrations(pool);
+    console.log('Database migrations are up to date.');
+  } finally {
+    await pool.end();
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error instanceof Error ? error.message : 'Database migration failed');
+    process.exitCode = 1;
+  });
+}
