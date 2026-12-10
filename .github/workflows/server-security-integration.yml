@@ -1,0 +1,42 @@
+name: Server Security Integration
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - averon/dark-theme
+      - averon/browser-test
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  attachment-security:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: averon
+          POSTGRES_PASSWORD: averon_test_password
+          POSTGRES_DB: averon_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U averon -d averon_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://averon:averon_test_password@localhost:5432/averon_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+      - name: Install server test dependencies
+        working-directory: server
+        run: npm install --ignore-scripts --no-audit --no-fund --no-package-lock
+      - name: Run PostgreSQL attachment security tests
+        working-directory: server
+        run: npm run test:integration
