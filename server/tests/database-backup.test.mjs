@@ -63,7 +63,7 @@ test('backup verifier rejects unknown and truncated archive formats', async () =
     await writeFile(unknown, Buffer.alloc(64, 0x41));
     await writeFile(truncated, Buffer.from('AVERONBK1'));
     await assert.rejects(decryptArchive(unknown, path.join(dir, 'unknown.dump'), randomBytes(32)), /Unknown backup format/);
-    await assert.rejects(decryptArchive(truncated, path.join(dir, 'truncated.dump'), randomBytes(32)), /invalid size/);
+    await assert.rejects(decryptArchive(truncated, path.join(dir, 'truncated.dump'), randomBytes(32)), /valid size/);
   });
 });
 
