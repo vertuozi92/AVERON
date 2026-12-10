@@ -29,6 +29,7 @@ jobs:
           --health-retries 12
     env:
       DATABASE_URL: postgresql://averon:averon_test_password@localhost:5432/averon_test
+      JWT_SECRET: averon-integration-test-secret-only-not-for-production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,6 +41,6 @@ jobs:
       - name: Typecheck server
         working-directory: server
         run: npm run typecheck
-      - name: Run PostgreSQL attachment security tests
+      - name: Run PostgreSQL attachment and API integration tests
         working-directory: server
         run: npm run test:integration
