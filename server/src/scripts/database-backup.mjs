@@ -6,6 +6,7 @@ import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm, st
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { Pool } from 'pg';
 
 const MAGIC = Buffer.from('AVERONBK1');
 const HEADER_SIZE = MAGIC.length + 12;
@@ -59,8 +60,8 @@ async function encryptDump(dumpPath, outputPath, key) {
   await chmod(outputPath, 0o600);
 }
 async function decryptArchive(archivePath, outputPath, key) {
-  const info = await stat(archivePath);
-  if (!info.isFile() || info.size <= HEADER_SIZE + TAG_SIZE) throw new Error('Backup archive is invalid or too small');
+  const info = await lstat(archivePath);
+  if (!info.isFile() || info.isSymbolicLink() || info.size <= HEADER_SIZE + TAG_SIZE) throw new Error('Backup archive must be a regular, non-symlink file of valid size');
   const handle = await open(archivePath, 'r');
   const header = Buffer.alloc(HEADER_SIZE);
   const tag = Buffer.alloc(TAG_SIZE);
@@ -96,7 +97,11 @@ async function main() {
       await run(process.env.PG_DUMP_PATH || 'pg_dump', ['--format=custom', '--no-owner', '--no-acl', '--file', dumpPath], dbEnv);
       await encryptDump(dumpPath, encryptedTemp, key);
       await rename(encryptedTemp, finalPath);
-      const keep = Math.max(1, Math.min(90, Number(process.env.BACKUP_RETENTION_DAYS || 14)));
+      const configuredRetention = Number(process.env.BACKUP_RETENTION_DAYS || 14);
+      if (!Number.isInteger(configuredRetention) || configuredRetention < 1 || configuredRetention > 90) {
+        throw new Error('BACKUP_RETENTION_DAYS must be a whole number from 1 to 90');
+      }
+      const keep = configuredRetention;
       const cutoff = Date.now() - keep * 86400000;
       const archives = (await readdir(dir)).filter(name => /^averon-.*\.avbak$/.test(name)).sort();
       const newestArchive = archives.at(-1);
@@ -132,6 +137,28 @@ async function main() {
     const target = new URL(targetUrl);
     if (target.host === source.host && target.pathname === source.pathname) throw new Error('Refusing to restore over DATABASE_URL');
     const targetEnv = connectionEnv(targetUrl);
+    const pool = new Pool({ connectionString: targetUrl, max: 1, connectionTimeoutMillis: 5000 });
+    try {
+      const { rows } = await pool.query(`
+        SELECT
+          EXISTS (
+            SELECT 1 FROM pg_namespace
+            WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+              AND nspname NOT LIKE 'pg_toast%'
+          ) OR EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND n.nspname NOT LIKE 'pg_toast%'
+          ) AS has_user_objects
+      `);
+      if (rows[0]?.has_user_objects) {
+        throw new Error('RESTORE_DATABASE_URL must point to an empty recovery database with no user schemas or relations');
+      }
+    } finally {
+      await pool.end();
+    }
     await run(process.env.PG_RESTORE_PATH || 'pg_restore', ['--exit-on-error', '--no-owner', '--no-acl', '--dbname', targetEnv.PGDATABASE, dumpPath], targetEnv);
     console.log('Restore completed. Review the target database before switching application traffic.');
   } finally {
