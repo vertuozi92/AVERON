@@ -151,16 +151,20 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
        FROM direct_message_attachments a JOIN direct_messages m ON m.id=a.message_id AND m.deleted_at IS NULL
        WHERE a.id=$1 AND (a.uploader_id=$2 OR a.recipient_id=$2)
          AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END) OR (b.blocker_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND b.blocked_id=$2))
-         AND (
-           EXISTS (
-             SELECT 1 FROM friendships f
-             WHERE (f.user_id=$2 AND f.friend_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END)
-                OR (f.user_id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND f.friend_id=$2)
-           )
-           OR EXISTS (
-             SELECT 1 FROM users u
-             WHERE u.id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND u.dm_privacy='everyone'
-           )
+         AND EXISTS (
+           SELECT 1 FROM users u
+           WHERE u.id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END
+             AND (
+               u.dm_privacy='everyone'
+               OR (
+                 u.dm_privacy='friends'
+                 AND EXISTS (
+                   SELECT 1 FROM friendships f
+                   WHERE (f.user_id=$2 AND f.friend_id=u.id)
+                      OR (f.user_id=u.id AND f.friend_id=$2)
+                 )
+               )
+             )
          )
        UNION ALL
        SELECT a.storage_key,a.original_name,a.mime_type
