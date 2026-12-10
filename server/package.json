@@ -18,7 +18,8 @@
     "restore-database": "node src/scripts/database-backup.mjs restore",
     "cleanup-attachments": "tsx src/scripts/cleanup-attachments.ts",
     "test:integration": "tsx --test tests/*.integration.test.ts",
-    "test:unit": "node --test tests/*.test.mjs"
+    "test:unit": "node --test tests/*.test.mjs",
+    "migrate": "node src/scripts/migrate.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
