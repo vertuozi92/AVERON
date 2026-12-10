@@ -41,6 +41,7 @@ test('tampered encrypted backup fails authentication', async () => {
     bytes[bytes.length - 1] ^= 0xff;
     await writeFile(tampered, bytes);
     await assert.rejects(decryptArchive(tampered, restored, randomBytes(32)));
+    await assert.rejects(readFile(restored), { code: 'ENOENT' });
   });
 });
 
