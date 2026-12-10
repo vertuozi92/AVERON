@@ -335,6 +335,15 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
     const joined = await emitWithAck(uploaderSocket, 'averon:channel:join', { serverId, channelId });
     assert.equal(joined.ok, true, joined.error);
 
+    const crossChannelReplay = await emitWithAck(uploaderSocket, 'averon:message:send', {
+      serverId,
+      channelId: randomUUID(),
+      content: 'Attachment must not cross channels',
+      attachmentId
+    });
+    assert.equal(crossChannelReplay.ok, false);
+    assert.equal(crossChannelReplay.error, 'attachment_not_found');
+
     const sent = await emitWithAck(uploaderSocket, 'averon:message:send', {
       serverId,
       channelId,
