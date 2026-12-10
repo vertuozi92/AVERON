@@ -38,6 +38,33 @@ export function attachRealtime(httpServer: HttpServer) {
     for (const friend of friends.rows) io.to(`user:${friend.friend_id}`).emit('averon:presence', event);
   };
 
+  // Deliver channel events only to sockets that belong to current, non-banned members.
+  // Row locks serialize the broadcast with the ban transaction: a ban either waits
+  // for an already-authorized delivery or commits before this query and excludes the user.
+  const emitToCommunityMembers = async (serverId: string, channelId: string, event: string, payload: unknown) => {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const members = await client.query<{ user_id: string }>(
+        `SELECT m.user_id FROM community_members m
+         WHERE m.server_id=$1
+           AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+             AND (b.expires_at IS NULL OR b.expires_at>now()))
+         FOR SHARE OF m`,
+        [serverId]
+      );
+      for (const member of members.rows) {
+        io.to(`channel:${channelId}:user:${member.user_id}`).emit(event, payload);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  };
+
   io.use(async (socket, next) => {
     const address = socket.handshake.address || 'unknown';
     const now = Date.now();
@@ -149,7 +176,7 @@ export function attachRealtime(httpServer: HttpServer) {
         if(!membership.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[parsed.data.channelId,parsed.data.serverId]);
         if(!channel.rowCount){ack?.({ok:false,error:'text_channel_not_found'});return;}
-        const room=`channel:${parsed.data.channelId}`;
+        const room=`channel:${parsed.data.channelId}:user:${user.id}`;
         await socket.join(room);
         ack?.({ok:true});
       }catch{ack?.({ok:false,error:'internal_error'});}
@@ -158,7 +185,7 @@ export function attachRealtime(httpServer: HttpServer) {
     socket.on('averon:channel:leave', async (payload: unknown, ack?: Ack) => {
       const parsed=channelJoinSchema.safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
-      await socket.leave(`channel:${parsed.data.channelId}`);
+      await socket.leave(`channel:${parsed.data.channelId}:user:${user.id}`);
       ack?.({ok:true});
     });
 
@@ -202,7 +229,7 @@ export function attachRealtime(httpServer: HttpServer) {
           return {...message,attachment};
         });
         if(!limited.ok){ack?.({ok:false,error:limited.reason,retryAfterSeconds:limited.retryAfterSeconds});return;}
-        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:new',{message:limited.value});
+        await emitToCommunityMembers(parsed.data.serverId,parsed.data.channelId,'averon:message:new',{message:limited.value});
         ack?.({ok:true,message:limited.value});
       }catch(error){
         const reason=error instanceof Error?error.message:'';
@@ -274,7 +301,7 @@ export function attachRealtime(httpServer: HttpServer) {
            RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt",edited_at AS "editedAt"`,
           [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id,parsed.data.content]);
         if(!updated.rowCount){ack?.({ok:false,error:'message_not_found'});return;}
-        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:updated',{message:updated.rows[0]});
+        await emitToCommunityMembers(parsed.data.serverId,parsed.data.channelId,'averon:message:updated',{message:updated.rows[0]});
         ack?.({ok:true,message:updated.rows[0]});
       }catch{ack?.({ok:false,error:'internal_error'});}
     });
@@ -291,7 +318,7 @@ export function attachRealtime(httpServer: HttpServer) {
            RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
           [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id]);
         if(!removed.rowCount){ack?.({ok:false,error:'message_not_found'});return;}
-        io.to(`channel:${parsed.data.channelId}`).emit('averon:message:deleted',{message:removed.rows[0]});
+        await emitToCommunityMembers(parsed.data.serverId,parsed.data.channelId,'averon:message:deleted',{message:removed.rows[0]});
         ack?.({ok:true,message:removed.rows[0]});
       }catch{ack?.({ok:false,error:'internal_error'});}
     });
