@@ -108,14 +108,14 @@ export async function registerReportRoutes(app:FastifyInstance) {
     if(!p.success||!q.success)return reply.code(400).send({error:'invalid_report_query'});
     if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_reports'))return reply.code(403).send({error:'manage_reports_permission_required'});
     const result=await db.query(
-      `SELECT r.id,r.reporter_id AS "reporterId",reporter.username AS "reporterUsername",
-              r.target_user_id AS "targetUserId",target.username AS "targetUsername",
+      `SELECT r.id,r.reporter_id AS "reporterId",COALESCE(reporter.username, 'Удалённый пользователь') AS "reporterUsername",
+              r.target_user_id AS "targetUserId",COALESCE(target.username, 'Удалённый пользователь') AS "targetUsername",
               r.channel_id AS "channelId",r.community_message_id AS "communityMessageId",
               CASE WHEN r.community_message_id IS NULL THEN NULL WHEN cm.deleted_at IS NULL THEN cm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
               r.category,r.description,r.status,r.reviewed_by AS "reviewedBy",
               r.reviewed_at AS "reviewedAt",r.resolution_note AS "resolutionNote",r.created_at AS "createdAt"
-       FROM user_reports r JOIN users reporter ON reporter.id=r.reporter_id
-       JOIN users target ON target.id=r.target_user_id
+       FROM user_reports r LEFT JOIN users reporter ON reporter.id=r.reporter_id
+       LEFT JOIN users target ON target.id=r.target_user_id
        LEFT JOIN community_messages cm ON cm.id=r.community_message_id
        WHERE r.server_id=$1 AND ($2::text IS NULL OR r.status=$2)
        ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.created_at DESC LIMIT 200`,
