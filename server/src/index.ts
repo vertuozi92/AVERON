@@ -1,4 +1,6 @@
 import Fastify from 'fastify';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
@@ -23,9 +25,7 @@ import { registerSuspiciousActivityRoutes } from './routes/suspicious-activity.j
 import { registerPlatformAdminAccessRoutes } from './routes/platform-admin-access.js';
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
-import { recordApiRequestAnomaly } from './api-request-anomaly.js';
-import { checkCsrfRequest } from './csrf-protection.js';
-
+import { recordApiRequestAnomaly } from './api-export async function buildApp() {
 const app = Fastify({
   logger: {
     redact: {
@@ -161,22 +161,32 @@ app.setErrorHandler((error, _request, reply) => {
   });
 });
 
-const shutdown = async (signal: string) => {
-  app.log.info({ signal }, 'Shutting down AVERON API');
-  await app.close();
-  await closeVoiceWorker();
-  await db.end();
-  process.exit(0);
-};
+  return app;
+}
 
-process.once('SIGINT', () => void shutdown('SIGINT'));
-process.once('SIGTERM', () => void shutdown('SIGTERM'));
+async function main() {
+  const app = await buildApp();
+  const shutdown = async (signal: string) => {
+    app.log.info({ signal }, 'Shutting down AVERON API');
+    await app.close();
+    await closeVoiceWorker();
+    await db.end();
+    process.exit(0);
+  };
 
-try {
-  await app.listen({ host: config.HOST, port: config.PORT });
-  attachRealtime(app.server);
-} catch (error) {
-  app.log.error(error);
-  await db.end();
-  process.exit(1);
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+
+  try {
+    await app.listen({ host: config.HOST, port: config.PORT });
+    attachRealtime(app.server);
+  } catch (error) {
+    app.log.error(error);
+    await db.end();
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  void main();
 }
