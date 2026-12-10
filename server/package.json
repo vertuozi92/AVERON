@@ -16,7 +16,8 @@
     "backup-database": "node src/scripts/database-backup.mjs backup",
     "verify-database-backup": "node src/scripts/database-backup.mjs verify",
     "restore-database": "node src/scripts/database-backup.mjs restore",
-    "cleanup-attachments": "tsx src/scripts/cleanup-attachments.ts"
+    "cleanup-attachments": "tsx src/scripts/cleanup-attachments.ts",
+    "test:integration": "tsx --test tests/*.integration.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
