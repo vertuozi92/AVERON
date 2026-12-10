@@ -936,6 +936,37 @@ test('account deletion preserves moderation reports and anonymizes reporter and 
   assert.equal((await db.query('SELECT status FROM user_reports WHERE id=$1',[targetReport.rows[0]!.id])).rows[0]?.status, 'open');
 });
 
+test('account deletion preserves community bans issued by the deleted moderator', async () => {
+  const ownerId = await createUser('delete_ban_owner', 'delete_ban_owner@example.test');
+  const moderatorId = await createUser('delete_ban_moderator', 'delete_ban_moderator@example.test');
+  const bannedUserId = await createUser('delete_ban_target', 'delete_ban_target@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [moderatorId, await argon2.hash(password)]);
+  const token = await createAccessToken(moderatorId, 'delete_ban_moderator@example.test');
+  const { serverId } = await createCommunity(ownerId, moderatorId, bannedUserId);
+  await db.query(
+    'INSERT INTO community_bans(server_id,user_id,reason,banned_by) VALUES($1,$2,$3,$4)',
+    [serverId,bannedUserId,'integration ban',moderatorId]
+  );
+
+  const deleted = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password },
+    remoteAddress: '127.0.0.18'
+  });
+  assert.equal(deleted.statusCode, 200, deleted.body);
+
+  const ban = await db.query<{user_id:string;banned_by:string|null;reason:string}>(
+    'SELECT user_id,banned_by,reason FROM community_bans WHERE server_id=$1 AND user_id=$2',
+    [serverId,bannedUserId]
+  );
+  assert.equal(ban.rowCount, 1);
+  assert.equal(ban.rows[0]?.user_id, bannedUserId);
+  assert.equal(ban.rows[0]?.banned_by, null);
+  assert.equal(ban.rows[0]?.reason, 'integration ban');
+});
+
 test('account deletion rolls back when the database rejects user removal', async () => {
   const userId = await createUser('delete_account_rollback', 'delete_account_rollback@example.test');
   const password = 'Integration-Delete-Password-2026!';
