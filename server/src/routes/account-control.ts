@@ -157,7 +157,15 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
       const ownedAttachments=await client.query<{storage_key:string}>(
         `SELECT storage_key FROM direct_message_attachments WHERE uploader_id=$1 OR recipient_id=$1
          UNION
-         SELECT storage_key FROM community_message_attachments WHERE uploader_id=$1`,
+         SELECT a.storage_key FROM direct_message_attachments a
+         JOIN direct_messages m ON m.id=a.message_id
+         WHERE m.sender_id=$1 OR m.recipient_id=$1
+         UNION
+         SELECT storage_key FROM community_message_attachments WHERE uploader_id=$1
+         UNION
+         SELECT a.storage_key FROM community_message_attachments a
+         JOIN community_messages m ON m.id=a.message_id
+         WHERE m.sender_id=$1`,
         [userId]
       );
       attachmentStorageKeys=ownedAttachments.rows.map(row=>row.storage_key);
