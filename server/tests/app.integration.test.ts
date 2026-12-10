@@ -970,8 +970,8 @@ test('account deletion preserves community bans issued by the deleted moderator'
 
 test('account deletion preserves and anonymizes account security and reputation audit events', async () => {
   const targetId = await createUser('delete_account_full_audit', 'delete_account_full_audit@example.test');
-  const reporterId = await createUser('delete_account_full_audit_reporter', 'delete_account_full_audit_reporter@example.test');
-  const reviewerId = await createUser('delete_account_full_audit_reviewer', 'delete_account_full_audit_reviewer@example.test');
+  const reporterId = await createUser('del_audit_reporter', 'delete_account_full_audit_reporter@example.test');
+  const reviewerId = await createUser('del_audit_reviewer', 'delete_account_full_audit_reviewer@example.test');
   const password = 'Integration-Delete-Password-2026!';
   await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [targetId, await argon2.hash(password)]);
   const token = await createAccessToken(targetId, 'delete_account_full_audit@example.test');
