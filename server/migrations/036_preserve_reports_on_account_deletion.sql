@@ -3,6 +3,10 @@ ALTER TABLE user_reports
   ADD COLUMN IF NOT EXISTS target_deleted BOOLEAN NOT NULL DEFAULT false;
 
 ALTER TABLE user_reports
+  ALTER COLUMN reporter_id DROP NOT NULL,
+  ALTER COLUMN target_user_id DROP NOT NULL;
+
+ALTER TABLE user_reports
   DROP CONSTRAINT IF EXISTS user_reports_reporter_id_fkey,
   DROP CONSTRAINT IF EXISTS user_reports_target_user_id_fkey;
 
