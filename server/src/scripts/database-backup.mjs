@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { constants as fsConstants, createReadStream, createWriteStream } from 'node:fs';
 import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -69,11 +69,18 @@ export async function encryptDump(dumpPath, outputPath, key) {
 }
 export async function decryptArchive(archivePath, outputPath, key) {
   const info = await lstat(archivePath);
-  if (!info.isFile() || info.isSymbolicLink() || info.size <= HEADER_SIZE + TAG_SIZE) throw new Error('Backup archive must be a regular, non-symlink file of valid size');
-  const handle = await open(archivePath, 'r');
+  if (!info.isFile() || info.isSymbolicLink() || info.size <= HEADER_SIZE + TAG_SIZE) {
+    throw new Error('Backup archive must be a regular, non-symlink file of valid size');
+  }
+  const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+  const handle = await open(archivePath, fsConstants.O_RDONLY | noFollow);
   const header = Buffer.alloc(HEADER_SIZE);
   const tag = Buffer.alloc(TAG_SIZE);
   try {
+    const openedInfo = await handle.stat();
+    if (!openedInfo.isFile() || openedInfo.dev !== info.dev || openedInfo.ino !== info.ino || openedInfo.size !== info.size) {
+      throw new Error('Backup archive changed while it was being opened');
+    }
     let headerRead = 0;
     while (headerRead < HEADER_SIZE) {
       const result = await handle.read(header, headerRead, HEADER_SIZE - headerRead, headerRead);
@@ -82,20 +89,29 @@ export async function decryptArchive(archivePath, outputPath, key) {
     }
     let tagRead = 0;
     while (tagRead < TAG_SIZE) {
-      const result = await handle.read(tag, tagRead, TAG_SIZE - tagRead, info.size - TAG_SIZE + tagRead);
+      const result = await handle.read(tag, tagRead, TAG_SIZE - tagRead, openedInfo.size - TAG_SIZE + tagRead);
       if (result.bytesRead === 0) throw new Error('Backup archive authentication tag is truncated');
       tagRead += result.bytesRead;
+    }
+    if (!header.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Unknown backup format');
+    const nonce = header.subarray(MAGIC.length, HEADER_SIZE);
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAuthTag(tag);
+    const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
+    try {
+      await pipeline(
+        handle.createReadStream({ start: HEADER_SIZE, end: openedInfo.size - TAG_SIZE - 1, autoClose: false }),
+        decipher,
+        output
+      );
+      await chmod(outputPath, 0o600);
+    } catch (error) {
+      await rm(outputPath, { force: true });
+      throw error;
     }
   } finally {
     await handle.close();
   }
-  if (!header.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Unknown backup format');
-  const nonce = header.subarray(MAGIC.length, HEADER_SIZE);
-  const decipher = createDecipheriv('aes-256-gcm', key, nonce);
-  decipher.setAuthTag(tag);
-  const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
-  await pipeline(createReadStream(archivePath, { start: HEADER_SIZE, end: info.size - TAG_SIZE - 1 }), decipher, output);
-  await chmod(outputPath, 0o600);
 }
 export async function assertEmptyRestoreTarget(pool) {
   const { rows } = await pool.query(`
@@ -110,6 +126,17 @@ export async function assertEmptyRestoreTarget(pool) {
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND n.nspname NOT LIKE 'pg_toast%'
+      ) OR EXISTS (
+        SELECT 1
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      ) OR EXISTS (
+        SELECT 1
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND t.typrelid = 0
       ) AS has_user_objects
   `);
   if (rows[0]?.has_user_objects) {
@@ -125,9 +152,11 @@ async function main() {
   const dbEnv = connectionEnv(sourceUrl);
 
   if (command === 'backup') {
+    const keep = retentionDays();
     const dir = await backupDir();
     const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
-    const finalPath = path.join(dir, `averon-${stamp}.avbak`);
+    const suffix = randomBytes(4).toString('hex');
+    const finalPath = path.join(dir, `averon-${stamp}-${suffix}.avbak`);
     const work = await mkdtemp(path.join(tmpdir(), 'averon-backup-'));
     const dumpPath = path.join(work, 'database.dump');
     const encryptedTemp = path.join(dir, `.pending-${randomBytes(8).toString('hex')}.avbak`);
@@ -135,7 +164,6 @@ async function main() {
       await run(process.env.PG_DUMP_PATH || 'pg_dump', ['--format=custom', '--no-owner', '--no-acl', '--file', dumpPath], dbEnv);
       await encryptDump(dumpPath, encryptedTemp, key);
       await rename(encryptedTemp, finalPath);
-      const keep = retentionDays();
       const cutoff = Date.now() - keep * 86400000;
       const archives = (await readdir(dir)).filter(name => /^averon-.*\.avbak$/.test(name)).sort();
       const newestArchive = archives.at(-1);
