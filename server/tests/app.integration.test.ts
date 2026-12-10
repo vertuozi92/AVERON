@@ -769,6 +769,34 @@ test('the attachment download route rejects unauthenticated requests', async () 
   assert.equal(response.json().error, 'unauthorized');
 });
 
+test('an established Socket.IO connection is closed on its first packet after account deletion', async () => {
+  const userId = await createUser('delete_live_socket', 'delete_live_socket@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const credentials = await createSessionCredentials(userId, 'delete_live_socket@example.test');
+  const socket = await connectSocket(credentials.accessToken);
+
+  try {
+    const deleted = await app.inject({
+      method: 'DELETE', url: '/auth/account',
+      headers: { authorization: `Bearer ${credentials.accessToken}` },
+      payload: { password },
+      remoteAddress: '127.0.0.22'
+    });
+    assert.equal(deleted.statusCode, 200, deleted.body);
+
+    const disconnected = new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('revoked socket remained connected')), 3000);
+      socket.once('disconnect', () => { clearTimeout(timeout); resolve(); });
+    });
+    socket.emit('heartbeat', { seq: 1 });
+    await disconnected;
+    assert.equal(socket.connected, false);
+  } finally {
+    await disconnectSocket(socket);
+  }
+});
+
 test('deleted accounts cannot reuse old access or refresh tokens', async () => {
   const userId = await createUser('delete_stale_tokens', 'delete_stale_tokens@example.test');
   const password = 'Integration-Delete-Password-2026!';
