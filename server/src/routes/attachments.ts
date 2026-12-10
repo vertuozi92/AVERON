@@ -134,7 +134,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
            )
            OR EXISTS (
              SELECT 1 FROM users u
-             WHERE u.id IN (a.uploader_id, a.recipient_id) AND u.dm_privacy='everyone'
+             WHERE u.id=CASE WHEN a.uploader_id=$2 THEN a.recipient_id ELSE a.uploader_id END AND u.dm_privacy='everyone'
            )
          )
        UNION ALL
