@@ -568,9 +568,10 @@ test('database insert failures roll back metadata and remove newly-written DM an
   );
 
   try {
-    await db.query(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $
+    await db.query(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $fn$
       BEGIN RAISE EXCEPTION 'forced attachment metadata insert failure'; END;
-    $`);
+    $fnLANGUAGE plpgsql AS $fn$
+      BEGIN RAISE EXCEPTION 'forced attachment metadata insert failure'; END;);
     await db.query(`CREATE TRIGGER ${dmTrigger} BEFORE INSERT ON direct_message_attachments
       FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
     await db.query(`CREATE TRIGGER ${communityTrigger} BEFORE INSERT ON community_message_attachments
