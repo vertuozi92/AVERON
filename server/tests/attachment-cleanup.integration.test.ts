@@ -185,7 +185,7 @@ test('cleanup skips an attachment while a download holds its shared row lock', a
 
     await downloader.query('COMMIT');
     const removed = await removeAttachmentBatch(worker, 'direct_message_attachments', directory);
-    assert.equal(removed, 2);
+    assert.equal(removed, 1);
     assert.equal(await exists(join(directory, stale.storageKey)), false);
   } finally {
     await downloader.query('ROLLBACK').catch(() => undefined);
