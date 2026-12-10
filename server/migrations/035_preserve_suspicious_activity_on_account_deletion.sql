@@ -32,8 +32,8 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   UPDATE suspicious_activity_events
-  SET actor_deleted = actor_deleted OR actor_id = OLD.id,
-      subject_user_deleted = subject_user_deleted OR subject_user_id = OLD.id
+  SET actor_deleted = COALESCE(actor_deleted, false) OR actor_id = OLD.id,
+      subject_user_deleted = COALESCE(subject_user_deleted, false) OR subject_user_id = OLD.id
   WHERE actor_id = OLD.id OR subject_user_id = OLD.id;
 
   RETURN OLD;
