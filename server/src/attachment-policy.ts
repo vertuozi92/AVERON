@@ -37,7 +37,7 @@ export function hasMatchingExtension(type: string, filename: string): boolean {
 export function isSafePlainText(bytes: Buffer): boolean {
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return !/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/u.test(text);
+    return !/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(text);
   } catch {
     return false;
   }
