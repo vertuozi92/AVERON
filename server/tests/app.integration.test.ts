@@ -218,7 +218,20 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
   });
   assert.equal(privateDownload.statusCode, 404);
 
+  const privateHistory = await app.inject({
+    method: 'GET',
+    url: \`/api/messages/\${recipientId}\`,
+    headers: { authorization: \`Bearer \${token}\` }
+  });
+  assert.equal(privateHistory.statusCode, 403);
+
   await db.query('UPDATE users SET dm_privacy=\'friends\' WHERE id=$1', [recipientId]);
+  const friendHistory = await app.inject({
+    method: 'GET',
+    url: \`/api/messages/\${recipientId}\`,
+    headers: { authorization: \`Bearer \${token}\` }
+  });
+  assert.equal(friendHistory.statusCode, 200);
   assert.ok(messageId);
   await db.query('UPDATE direct_messages SET deleted_at=now() WHERE id=$1', [messageId]);
   const deletedMessageDownload = await app.inject({
