@@ -968,6 +968,65 @@ test('account deletion preserves community bans issued by the deleted moderator'
   assert.equal(ban.rows[0]?.reason, 'integration ban');
 });
 
+test('account deletion preserves and anonymizes account security and reputation audit events', async () => {
+  const targetId = await createUser('delete_account_full_audit', 'delete_account_full_audit@example.test');
+  const reporterId = await createUser('delete_account_full_audit_reporter', 'delete_account_full_audit_reporter@example.test');
+  const reviewerId = await createUser('delete_account_full_audit_reviewer', 'delete_account_full_audit_reviewer@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [targetId, await argon2.hash(password)]);
+  const token = await createAccessToken(targetId, 'delete_account_full_audit@example.test');
+
+  const report = await db.query<{id:string}>(
+    "INSERT INTO user_reports(reporter_id,target_user_id,category,description) VALUES($1,$2,'harassment','reputation audit retention') RETURNING id",
+    [reporterId,targetId]
+  );
+  const reputationEvent = await db.query<{id:string}>(
+    "INSERT INTO account_reputation_events(user_id,source_report_id,actor_id,finding,delta) VALUES($1,$2,$3,'substantiated',-12) RETURNING id",
+    [targetId,report.rows[0]!.id,reviewerId]
+  );
+  const securityEvent = await db.query<{id:string}>(
+    "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'session_anomaly_revoked','192.0.2.45','Integration Browser', $2::jsonb) RETURNING id",
+    [targetId,JSON.stringify({reason:'test',sessionId:'session-secret',previousIp:'192.0.2.10',currentIp:'192.0.2.45',previousClient:'old-client',currentClient:'new-client',attempts:3})]
+  );
+
+  const deleted = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password },
+    remoteAddress: '127.0.0.19'
+  });
+  assert.equal(deleted.statusCode, 200, deleted.body);
+
+  const security = await db.query<{
+    user_id:string|null;user_deleted:boolean;ip_address:string|null;user_agent:string|null;details:Record<string,unknown>;
+  }>(
+    'SELECT user_id,user_deleted,ip_address,user_agent,details FROM account_security_events WHERE id=$1',
+    [securityEvent.rows[0]!.id]
+  );
+  assert.equal(security.rowCount,1);
+  assert.equal(security.rows[0]?.user_id,null);
+  assert.equal(security.rows[0]?.user_deleted,true);
+  assert.equal(security.rows[0]?.ip_address,null);
+  assert.equal(security.rows[0]?.user_agent,null);
+  assert.deepEqual(security.rows[0]?.details,{reason:'test',attempts:3});
+
+  const reputation = await db.query<{
+    user_id:string|null;user_deleted:boolean;source_report_id:string|null;source_report_deleted:boolean;
+    actor_id:string|null;finding:string;delta:number;
+  }>(
+    'SELECT user_id,user_deleted,source_report_id,source_report_deleted,actor_id,finding,delta FROM account_reputation_events WHERE id=$1',
+    [reputationEvent.rows[0]!.id]
+  );
+  assert.equal(reputation.rowCount,1);
+  assert.equal(reputation.rows[0]?.user_id,null);
+  assert.equal(reputation.rows[0]?.user_deleted,true);
+  assert.equal(reputation.rows[0]?.source_report_id,report.rows[0]!.id);
+  assert.equal(reputation.rows[0]?.source_report_deleted,false);
+  assert.equal(reputation.rows[0]?.actor_id,reviewerId);
+  assert.equal(reputation.rows[0]?.finding,'substantiated');
+  assert.equal(reputation.rows[0]?.delta,-12);
+});
+
 test('account deletion rolls back when the database rejects user removal', async () => {
   const userId = await createUser('delete_account_rollback', 'delete_account_rollback@example.test');
   const password = 'Integration-Delete-Password-2026!';
