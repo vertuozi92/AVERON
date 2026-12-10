@@ -37,6 +37,9 @@ jobs:
       - name: Install server test dependencies
         working-directory: server
         run: npm install --ignore-scripts --no-audit --no-fund --no-package-lock
+      - name: Typecheck server
+        working-directory: server
+        run: npm run typecheck
       - name: Run PostgreSQL attachment security tests
         working-directory: server
         run: npm run test:integration
