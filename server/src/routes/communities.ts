@@ -243,7 +243,7 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
               m.created_at AS "createdAt", m.edited_at AS "editedAt",
               (m.deleted_at IS NOT NULL) AS "deleted",
               (SELECT json_build_object('id', a.id, 'originalName', a.original_name, 'mimeType', a.mime_type, 'sizeBytes', a.size_bytes)
-               FROM community_message_attachments a WHERE a.message_id = m.id LIMIT 1) AS attachment
+               FROM community_message_attachments a WHERE a.message_id = m.id AND m.deleted_at IS NULL LIMIT 1) AS attachment
        FROM community_messages m JOIN users u ON u.id = m.sender_id
        WHERE ${filter}
        ORDER BY m.created_at DESC LIMIT $6 OFFSET $7`,
