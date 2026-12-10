@@ -68,5 +68,9 @@ test('storage keys must be a single safe filename inside the attachment director
   assert.equal(isSafeAttachmentStorageKey('nested/file.jpg', directory), false);
   assert.equal(isSafeAttachmentStorageKey('/etc/passwd', directory), false);
   assert.equal(isSafeAttachmentStorageKey('.', directory), false);
-  assert.equal(isSafeAttachmentStorageKey('..', directory), false);\n  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000\\\\secret.jpg', directory), false);\n  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000/secret.jpg', directory), false);\n  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000.exe', directory), false);\n  assert.equal(isSafeAttachmentStorageKey('not-a-uuid.jpg', directory), false);
+  assert.equal(isSafeAttachmentStorageKey('..', directory), false);
+  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000\\\\secret.jpg', directory), false);
+  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000/secret.jpg', directory), false);
+  assert.equal(isSafeAttachmentStorageKey('550e8400-e29b-41d4-a716-446655440000.exe', directory), false);
+  assert.equal(isSafeAttachmentStorageKey('not-a-uuid.jpg', directory), false);
 });
