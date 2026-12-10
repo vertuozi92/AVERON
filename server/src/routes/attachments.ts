@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { jwtVerify } from 'jose';
 import { createReadStream } from 'node:fs';
-import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
+import { stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { config } from '../config.js';
 import { db } from '../db.js';
 import { checkApiActionLimit } from '../api-abuse-guard.js';
 import { scanUploadedFile } from '../file-safety.js';
+import { persistAttachmentFile } from '../attachment-storage.js';
 import { getAllowedExtension, hasMatchingExtension, isSafeAttachmentStorageKey, validSignature } from '../attachment-policy.js';
 
 type AuthUser = { id: string; email: string };
@@ -63,8 +64,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     }
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
-    await mkdir(directory,{recursive:true,mode:0o700});
-    await writeFile(join(directory,storageKey),bytes,{flag:'wx',mode:0o600});
+    await persistAttachmentFile(directory, storageKey, bytes);
     try {
       const result = await db.query(
         `INSERT INTO direct_message_attachments(uploader_id,recipient_id,storage_key,original_name,mime_type,size_bytes)
@@ -105,8 +105,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     }
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
-    await mkdir(directory,{recursive:true,mode:0o700});
-    await writeFile(join(directory,storageKey),bytes,{flag:'wx',mode:0o600});
+    await persistAttachmentFile(directory, storageKey, bytes);
     const client = await db.connect().catch(async (error) => {
       await unlink(join(directory,storageKey)).catch(()=>undefined);
       throw error;
