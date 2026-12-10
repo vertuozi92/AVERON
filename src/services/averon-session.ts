@@ -24,6 +24,15 @@ function clearRememberedUserId(): void {
   if (typeof window !== 'undefined') window.localStorage.removeItem('user-id');
 }
 
+// A server-side revocation must invalidate every client-side AVERON credential.
+averon.setSessionRevokedHandler(async () => {
+  try {
+    await modules.default.clearAveronRefreshToken();
+  } finally {
+    clearRememberedUserId();
+  }
+});
+
 function encodeBase64Url(value: ArrayBuffer): string {
   const bytes = new Uint8Array(value);
   let binary = '';
