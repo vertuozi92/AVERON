@@ -3,7 +3,7 @@ import { jwtVerify } from 'jose';
 import { createReadStream } from 'node:fs';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { basename, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -34,6 +34,24 @@ const allowed = new Map([
   ['image/gif', '.gif'], ['application/pdf', '.pdf'], ['text/plain', '.txt'],
   ['audio/webm', '.webm'], ['audio/ogg', '.ogg'], ['audio/mp4', '.m4a']
 ]);
+const extensionAliases = new Map<string, Set<string>>([
+  ['image/jpeg', new Set(['.jpg', '.jpeg'])],
+  ['image/png', new Set(['.png'])],
+  ['image/webp', new Set(['.webp'])],
+  ['image/gif', new Set(['.gif'])],
+  ['application/pdf', new Set(['.pdf'])],
+  ['text/plain', new Set(['.txt'])],
+  ['audio/webm', new Set(['.webm'])],
+  ['audio/ogg', new Set(['.ogg'])],
+  ['audio/mp4', new Set(['.m4a', '.mp4'])]
+]);
+
+function hasMatchingExtension(type: string, filename: string): boolean {
+  const suppliedExtension = extname(basename(filename)).toLowerCase();
+  // Extensionless files are allowed; the server always chooses the stored extension from verified content type.
+  return suppliedExtension.length === 0 || extensionAliases.get(type)?.has(suppliedExtension) === true;
+}
+
 function validSignature(type: string, bytes: Buffer) {
   if (type === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   if (type === 'image/png') return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
@@ -59,7 +77,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     let rawName = 'file';
     try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); }
     catch { return reply.code(400).send({ error: 'invalid_filename' }); }
-    if (!params.success || !extension || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
+    if (!params.success || !extension || !hasMatchingExtension(type, rawName) || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
       return reply.code(400).send({ error: 'invalid_attachment', message: 'Разрешены изображения, PDF и TXT размером до 10 МБ.' });
     }
     const recipientId = params.data.userId, uploaderId = request.authUser!.id;
@@ -119,8 +137,8 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     }
     const storageKey = randomUUID() + extension;
     const originalName = basename(rawName).replace(/[\\/\u0000-\u001f]/g,'_').slice(0,255) || 'file' + extension;
-    await mkdir(directory,{recursive:true});
-    await writeFile(join(directory,storageKey),bytes,{flag:'wx'});
+    await mkdir(directory,{recursive:true,mode:0o700});
+    await writeFile(join(directory,storageKey),bytes,{flag:'wx',mode:0o600});
     try {
       const result = await db.query(
         `INSERT INTO community_message_attachments(server_id,channel_id,uploader_id,storage_key,original_name,mime_type,size_bytes)
