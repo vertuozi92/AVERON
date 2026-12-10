@@ -821,6 +821,13 @@ export const averon = {
     return await this.me();
   },
 
+  async deleteAccount(password: string, code?: string) {
+    return await request<{ deleted: boolean }>('/auth/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ password, code }),
+    });
+  },
+
   async requestLogout(refreshToken: string | null) {
     try {
       if (refreshToken) await this.logout(refreshToken);
