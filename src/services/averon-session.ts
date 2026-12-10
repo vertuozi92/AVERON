@@ -133,6 +133,19 @@ export const averonSession = {
     }
   },
 
+  async deleteAccount(password: string, code?: string): Promise<void> {
+    const result = await averon.deleteAccount(password, code);
+    if (!result.deleted) throw new Error('Сервер не подтвердил удаление аккаунта.');
+
+    try {
+      await modules.default.clearAveronRefreshToken();
+    } finally {
+      averon.setAccessToken(null);
+      averon.disconnect();
+      clearRememberedUserId();
+    }
+  },
+
   async signOut(): Promise<void> {
     const refreshToken = await modules.default.getAveronRefreshToken();
     try {
