@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
 import { isSafeAttachmentStorageKey } from './attachment-policy.js';
 
-const batchSize = 100;
+export const ATTACHMENT_CLEANUP_BATCH_SIZE = 100;
+const batchSize = ATTACHMENT_CLEANUP_BATCH_SIZE;
 const retention = '24 hours';
 
 type AttachmentRow = { id: string; storage_key: string };
