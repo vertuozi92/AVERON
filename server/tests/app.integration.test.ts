@@ -918,7 +918,7 @@ test('account deletion preserves moderation reports and anonymizes reporter and 
   assert.equal(aboutDeletedTarget?.reporter_id, secondReporterId);
 
   const listing = await app.inject({
-    method: 'GET', url: '/admin/reports',
+    method: 'GET', url: '/api/admin/reports',
     headers: { authorization: `Bearer ${adminToken}` }
   });
   assert.equal(listing.statusCode, 200, listing.body);
@@ -927,7 +927,7 @@ test('account deletion preserves moderation reports and anonymizes reporter and 
   assert.ok(reports.every(report => report.reporterUsername === 'Удалённый пользователь' || report.targetUsername === 'Удалённый пользователь'));
 
   const finding = await app.inject({
-    method: 'PATCH', url: `/admin/reports/${targetReport.rows[0]!.id}`,
+    method: 'PATCH', url: `/api/admin/reports/${targetReport.rows[0]!.id}`,
     headers: { authorization: `Bearer ${adminToken}` },
     payload: { status: 'resolved', resolutionNote: 'Target account was deleted', finding: 'substantiated' }
   });
