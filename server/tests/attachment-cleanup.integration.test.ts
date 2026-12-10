@@ -16,6 +16,8 @@ const schema = `averon_cleanup_test_${randomUUID().replaceAll('-', '')}`;
 const directory = await mkdtemp(join(tmpdir(), 'averon-attachments-'));
 const messages = `"${schema}".direct_messages`;
 const attachments = `"${schema}".direct_message_attachments`;
+const communityMessages = `"${schema}".community_messages`;
+const communityAttachments = `"${schema}".community_message_attachments`;
 
 async function clientWithSchema() {
   const client = await pool.connect();
@@ -46,6 +48,22 @@ async function exists(path: string) {
   try { await access(path); return true; } catch { return false; }
 }
 
+async function addCommunityAttachment(options: { messageId?: string; deletedAt?: string | null; ageHours?: number }) {
+  const id = randomUUID();
+  const storageKey = `${randomUUID()}.png`;
+  const messageId = options.messageId ?? null;
+  if (messageId) {
+    await pool.query(`INSERT INTO ${communityMessages}(id,deleted_at) VALUES($1,$2)`,[messageId,options.deletedAt ?? null]);
+  }
+  await pool.query(
+    `INSERT INTO ${communityAttachments}(id,message_id,storage_key,created_at)
+     VALUES($1,$2,$3,now()-($4::text || ' hours')::interval)`,
+    [id,messageId,storageKey,String(options.ageHours ?? 48)]
+  );
+  await writeFile(join(directory,storageKey),'community test attachment');
+  return {id,storageKey};
+}
+
 before(async () => {
   await pool.query(`CREATE SCHEMA "${schema}"`);
   await pool.query(`CREATE TABLE ${messages} (
@@ -55,6 +73,16 @@ before(async () => {
   await pool.query(`CREATE TABLE ${attachments} (
     id uuid PRIMARY KEY,
     message_id uuid REFERENCES ${messages}(id) ON DELETE CASCADE,
+    storage_key text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  await pool.query(`CREATE TABLE ${communityMessages} (
+    id uuid PRIMARY KEY,
+    deleted_at timestamptz
+  )`);
+  await pool.query(`CREATE TABLE ${communityAttachments} (
+    id uuid PRIMARY KEY,
+    message_id uuid REFERENCES ${communityMessages}(id) ON DELETE CASCADE,
     storage_key text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
   )`);
@@ -114,7 +142,7 @@ test('SKIP LOCKED prevents two cleanup workers from claiming the same attachment
 
 test('a failed batch rolls back metadata and a retry safely completes after ENOENT', async () => {
   const first = await addAttachment({ageHours:48});
-  const second = await addAttachment({ageHours:48});
+  const second = await addAttachment({ageHours:47});
   const client = await clientWithSchema();
   try {
     let calls = 0;
@@ -138,6 +166,25 @@ test('a failed batch rolls back metadata and a retry safely completes after ENOE
     assert.equal(remaining.rowCount,0);
     assert.equal(await exists(join(directory,second.storageKey)),false);
   } finally { client.release(); }
+});
+
+test('community attachment cleanup uses the same retention rules', async () => {
+  const stalePending = await addCommunityAttachment({ageHours:48});
+  const deletedOld = await addCommunityAttachment({messageId:randomUUID(),deletedAt:'2000-01-01T00:00:00Z',ageHours:48});
+  const active = await addCommunityAttachment({messageId:randomUUID(),deletedAt:null,ageHours:48});
+  const client = await clientWithSchema();
+  try {
+    const removed = await removeAttachmentBatch(client,'community_message_attachments',directory);
+    assert.equal(removed,2);
+  } finally { client.release(); }
+  const rows = await pool.query(`SELECT id FROM ${communityAttachments}`);
+  const remaining = new Set(rows.rows.map((row) => row.id));
+  assert.equal(remaining.has(stalePending.id),false);
+  assert.equal(remaining.has(deletedOld.id),false);
+  assert.equal(remaining.has(active.id),true);
+  assert.equal(await exists(join(directory,stalePending.storageKey)),false);
+  assert.equal(await exists(join(directory,deletedOld.storageKey)),false);
+  assert.equal(await exists(join(directory,active.storageKey)),true);
 });
 
 test('unsafe storage keys abort cleanup without deleting metadata', async () => {
