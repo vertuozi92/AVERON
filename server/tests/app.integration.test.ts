@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
@@ -57,6 +57,24 @@ async function createAccessToken(userId: string, email: string) {
     .setIssuedAt()
     .setExpirationTime('5m')
     .sign(config.jwtSecret);
+}
+
+
+async function createSessionCredentials(userId: string, email: string) {
+  const sessionId = randomUUID();
+  const refreshToken = randomUUID() + randomUUID();
+  const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
+  await db.query(
+    'INSERT INTO refresh_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')',
+    [sessionId, userId, tokenHash]
+  );
+  const accessToken = await new SignJWT({ email, sid: sessionId })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(userId)
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(config.jwtSecret);
+  return { accessToken, refreshToken, sessionId };
 }
 
 async function createCommunity(ownerId: string, memberId: string, bannedMemberId: string) {
@@ -749,6 +767,91 @@ test('the attachment download route rejects unauthenticated requests', async () 
 
   assert.equal(response.statusCode, 401);
   assert.equal(response.json().error, 'unauthorized');
+});
+
+test('deleted accounts cannot reuse old access or refresh tokens', async () => {
+  const userId = await createUser('delete_stale_tokens', 'delete_stale_tokens@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const credentials = await createSessionCredentials(userId, 'delete_stale_tokens@example.test');
+
+  const deleted = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${credentials.accessToken}` },
+    payload: { password }
+  });
+  assert.equal(deleted.statusCode, 200, deleted.body);
+
+  const staleAccess = await app.inject({
+    method: 'GET', url: '/auth/sessions',
+    headers: { authorization: `Bearer ${credentials.accessToken}` }
+  });
+  assert.equal(staleAccess.statusCode, 401, staleAccess.body);
+
+  const staleRefresh = await app.inject({
+    method: 'POST', url: '/auth/refresh',
+    payload: { refreshToken: credentials.refreshToken }
+  });
+  assert.equal(staleRefresh.statusCode, 401, staleRefresh.body);
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 0);
+  assert.equal((await db.query('SELECT 1 FROM refresh_sessions WHERE user_id=$1', [userId])).rowCount, 0);
+});
+
+test('account deletion serializes against a concurrent refresh-token rotation', async () => {
+  const userId = await createUser('delete_refresh_race', 'delete_refresh_race@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const credentials = await createSessionCredentials(userId, 'delete_refresh_race@example.test');
+
+  const [deleted, refreshed] = await Promise.all([
+    app.inject({
+      method: 'DELETE', url: '/auth/account',
+      headers: { authorization: `Bearer ${credentials.accessToken}` },
+      payload: { password }
+    }),
+    app.inject({
+      method: 'POST', url: '/auth/refresh',
+      payload: { refreshToken: credentials.refreshToken }
+    })
+  ]);
+
+  assert.equal(deleted.statusCode, 200, deleted.body);
+  assert.ok([200, 401].includes(refreshed.statusCode), refreshed.body);
+  if (refreshed.statusCode === 200) {
+    const rotated = await app.inject({
+      method: 'POST', url: '/auth/refresh',
+      payload: { refreshToken: refreshed.json().refreshToken }
+    });
+    assert.equal(rotated.statusCode, 401, rotated.body);
+    const accessAfterDelete = await app.inject({
+      method: 'GET', url: '/auth/sessions',
+      headers: { authorization: `Bearer ${refreshed.json().accessToken}` }
+    });
+    assert.equal(accessAfterDelete.statusCode, 401, accessAfterDelete.body);
+  }
+
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 0);
+  assert.equal((await db.query('SELECT 1 FROM refresh_sessions WHERE user_id=$1', [userId])).rowCount, 0);
+  assert.equal((await db.query('SELECT 1 FROM refresh_token_history WHERE session_id=$1', [credentials.sessionId])).rowCount, 0);
+});
+
+test('parallel account-deletion requests remove the account only once', async () => {
+  const userId = await createUser('delete_parallel_requests', 'delete_parallel_requests@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const credentials = await createSessionCredentials(userId, 'delete_parallel_requests@example.test');
+  const request = () => app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${credentials.accessToken}` },
+    payload: { password }
+  });
+
+  const responses = await Promise.all([request(), request()]);
+  const statuses = responses.map(response => response.statusCode);
+  assert.equal(statuses.filter(status => status === 200).length, 1, JSON.stringify(statuses));
+  assert.ok(statuses.every(status => status === 200 || status === 401 || status === 404), JSON.stringify(statuses));
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 0);
+  assert.equal((await db.query('SELECT 1 FROM refresh_sessions WHERE user_id=$1', [userId])).rowCount, 0);
 });
 
 test('account deletion requires the current password and revokes the active session', async () => {
