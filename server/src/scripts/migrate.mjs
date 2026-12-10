@@ -28,7 +28,8 @@ async function loadMigrations() {
   }));
 }
 
-export async function runMigrations(pool, migrations = await loadMigrations()) {
+export async function runMigrations(pool, migrations) {
+  const migrationList = migrations ?? await loadMigrations();
   const client = await pool.connect();
   let locked = false;
   try {
@@ -47,7 +48,7 @@ export async function runMigrations(pool, migrations = await loadMigrations()) {
     );
     const appliedByName = new Map(applied.rows.map(row => [row.migration_name, row.checksum.trim()]));
 
-    for (const migration of migrations) {
+    for (const migration of migrationList) {
       const previousChecksum = appliedByName.get(migration.name);
       if (previousChecksum) {
         if (previousChecksum !== migration.checksum) {
@@ -71,7 +72,7 @@ export async function runMigrations(pool, migrations = await loadMigrations()) {
       }
     }
 
-    const knownNames = new Set(migrations.map(migration => migration.name));
+    const knownNames = new Set(migrationList.map(migration => migration.name));
     for (const name of appliedByName.keys()) {
       if (!knownNames.has(name)) {
         throw new Error(`Database contains a migration missing from this build: ${name}`);
