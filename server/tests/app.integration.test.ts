@@ -56,6 +56,36 @@ async function createAccessToken(userId: string, email: string) {
     .sign(config.jwtSecret);
 }
 
+async function createCommunity(ownerId: string, memberId: string, bannedMemberId: string) {
+  const serverId = randomUUID();
+  const channelId = randomUUID();
+  await db.query(
+    'INSERT INTO community_servers(id,owner_id,name,description,visibility) VALUES($1,$2,$3,$4,\'private\')',
+    [serverId, ownerId, `integration-${serverId.slice(0, 8)}`, 'API integration test']
+  );
+  await db.query(
+    "INSERT INTO community_members(server_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'member'),($1,$4,'member')",
+    [serverId, ownerId, memberId, bannedMemberId]
+  );
+  await db.query(
+    "INSERT INTO community_channels(id,server_id,name,kind,position) VALUES($1,$2,'integration','text',0)",
+    [channelId, serverId]
+  );
+  await db.query(
+    "INSERT INTO community_bans(server_id,user_id,reason,banned_by) VALUES($1,$2,'integration test ban',$3)",
+    [serverId, bannedMemberId, ownerId]
+  );
+  return { serverId, channelId };
+}
+
+async function disconnectSocket(socket: ReturnType<typeof createSocketClient>) {
+  await new Promise<void>((resolve) => {
+    if (!socket.connected) return resolve();
+    socket.once('disconnect', () => resolve());
+    socket.disconnect();
+  });
+}
+
 async function connectSocket(token: string) {
   const socket = createSocketClient(socketUrl, {
     transports: ['websocket'],
@@ -240,6 +270,155 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
     headers: { authorization: `Bearer ${token}` }
   });
   assert.equal(deletedMessageDownload.statusCode, 404);
+});
+
+
+test('real community HTTP upload, Socket.IO delivery and download enforce membership and bans', async () => {
+  const ownerId = await createUser('community_owner', 'community_owner@example.test');
+  const uploaderId = await createUser('community_uploader', 'community_uploader@example.test');
+  const outsiderId = await createUser('community_outsider', 'community_outsider@example.test');
+  const bannedId = await createUser('community_banned', 'community_banned@example.test');
+  const { serverId, channelId } = await createCommunity(ownerId, uploaderId, bannedId);
+  const uploaderToken = await createAccessToken(uploaderId, 'community_uploader@example.test');
+  const outsiderToken = await createAccessToken(outsiderId, 'community_outsider@example.test');
+  const bannedToken = await createAccessToken(bannedId, 'community_banned@example.test');
+  const bytes = Buffer.from('AVERON community attachment integration', 'utf8');
+  const uploadUrl = `/api/servers/${serverId}/channels/${channelId}/attachments`;
+  const uploadHeaders = {
+    'content-type': 'application/octet-stream',
+    'x-file-type': 'text/plain',
+    'x-file-name': 'community-integration.txt'
+  };
+
+  const outsiderUpload = await app.inject({
+    method: 'POST',
+    url: uploadUrl,
+    headers: { ...uploadHeaders, authorization: `Bearer ${outsiderToken}` },
+    payload: bytes
+  });
+  assert.equal(outsiderUpload.statusCode, 403);
+
+  const bannedUpload = await app.inject({
+    method: 'POST',
+    url: uploadUrl,
+    headers: { ...uploadHeaders, authorization: `Bearer ${bannedToken}` },
+    payload: bytes
+  });
+  assert.equal(bannedUpload.statusCode, 403);
+
+  const wrongChannelUpload = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/channels/${randomUUID()}/attachments`,
+    headers: { ...uploadHeaders, authorization: `Bearer ${uploaderToken}` },
+    payload: bytes
+  });
+  assert.equal(wrongChannelUpload.statusCode, 403);
+
+  const upload = await app.inject({
+    method: 'POST',
+    url: uploadUrl,
+    headers: { ...uploadHeaders, authorization: `Bearer ${uploaderToken}` },
+    payload: bytes
+  });
+  assert.equal(upload.statusCode, 201, upload.body);
+  const attachmentId = upload.json().attachment.id as string;
+  const stored = await db.query<{ storage_key: string }>(
+    'SELECT storage_key FROM community_message_attachments WHERE id=$1',
+    [attachmentId]
+  );
+  assert.ok(stored.rows[0]?.storage_key);
+  createdStorageKeys.push(stored.rows[0]!.storage_key);
+
+  let messageId = '';
+  const uploaderSocket = await connectSocket(uploaderToken);
+  try {
+    const joined = await emitWithAck(uploaderSocket, 'averon:channel:join', { serverId, channelId });
+    assert.equal(joined.ok, true, joined.error);
+
+    const sent = await emitWithAck(uploaderSocket, 'averon:message:send', {
+      serverId,
+      channelId,
+      content: 'Community attachment via Socket.IO',
+      attachmentId
+    });
+    assert.equal(sent.ok, true, sent.error);
+    assert.ok(sent.message?.id);
+    messageId = sent.message!.id!;
+
+    const linked = await db.query<{ message_id: string | null }>(
+      'SELECT message_id FROM community_message_attachments WHERE id=$1',
+      [attachmentId]
+    );
+    assert.equal(linked.rows[0]?.message_id, messageId);
+
+    const replay = await emitWithAck(uploaderSocket, 'averon:message:send', {
+      serverId,
+      channelId,
+      content: 'Attempt to reuse community attachment',
+      attachmentId
+    });
+    assert.equal(replay.ok, false);
+    assert.equal(replay.error, 'attachment_not_found');
+  } finally {
+    await disconnectSocket(uploaderSocket);
+  }
+
+  const bannedSocket = await connectSocket(bannedToken);
+  try {
+    const bannedJoin = await emitWithAck(bannedSocket, 'averon:channel:join', { serverId, channelId });
+    assert.equal(bannedJoin.ok, false);
+    assert.equal(bannedJoin.error, 'membership_required');
+    const bannedSend = await emitWithAck(bannedSocket, 'averon:message:send', {
+      serverId,
+      channelId,
+      content: 'Banned users must not send'
+    });
+    assert.equal(bannedSend.ok, false);
+    assert.equal(bannedSend.error, 'membership_required');
+  } finally {
+    await disconnectSocket(bannedSocket);
+  }
+
+  const download = await app.inject({
+    method: 'GET',
+    url: `/api/attachments/${attachmentId}`,
+    headers: { authorization: `Bearer ${uploaderToken}` }
+  });
+  assert.equal(download.statusCode, 200);
+  assert.equal(download.body, bytes.toString('utf8'));
+  assert.equal(download.headers['x-content-type-options'], 'nosniff');
+
+  const outsiderDownload = await app.inject({
+    method: 'GET',
+    url: `/api/attachments/${attachmentId}`,
+    headers: { authorization: `Bearer ${outsiderToken}` }
+  });
+  assert.equal(outsiderDownload.statusCode, 404);
+
+  const bannedDownload = await app.inject({
+    method: 'GET',
+    url: `/api/attachments/${attachmentId}`,
+    headers: { authorization: `Bearer ${bannedToken}` }
+  });
+  assert.equal(bannedDownload.statusCode, 404);
+
+  assert.ok(messageId);
+  await db.query('UPDATE community_messages SET deleted_at=now() WHERE id=$1', [messageId]);
+  const deletedDownload = await app.inject({
+    method: 'GET',
+    url: `/api/attachments/${attachmentId}`,
+    headers: { authorization: `Bearer ${uploaderToken}` }
+  });
+  assert.equal(deletedDownload.statusCode, 404);
+
+  await db.query('UPDATE community_messages SET deleted_at=NULL WHERE id=$1', [messageId]);
+  await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2', [serverId, uploaderId]);
+  const removedMemberDownload = await app.inject({
+    method: 'GET',
+    url: `/api/attachments/${attachmentId}`,
+    headers: { authorization: `Bearer ${uploaderToken}` }
+  });
+  assert.equal(removedMemberDownload.statusCode, 404);
 });
 
 test('the attachment download route rejects unauthenticated requests', async () => {
