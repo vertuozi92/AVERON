@@ -3,13 +3,14 @@ import { jwtVerify } from 'jose';
 import { createReadStream } from 'node:fs';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { basename, extname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { checkApiActionLimit } from '../api-abuse-guard.js';
-import { scanUploadedFile, isSafePlainText } from '../file-safety.js';
+import { scanUploadedFile } from '../file-safety.js';
+import { getAllowedExtension, hasMatchingExtension, validSignature } from '../attachment-policy.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -29,41 +30,6 @@ async function requireAuth(request: FastifyRequest, reply: any) {
   } catch { return reply.code(401).send({ error: 'unauthorized' }); }
 }
 
-const allowed = new Map([
-  ['image/jpeg', '.jpg'], ['image/png', '.png'], ['image/webp', '.webp'],
-  ['image/gif', '.gif'], ['application/pdf', '.pdf'], ['text/plain', '.txt'],
-  ['audio/webm', '.webm'], ['audio/ogg', '.ogg'], ['audio/mp4', '.m4a']
-]);
-const extensionAliases = new Map<string, Set<string>>([
-  ['image/jpeg', new Set(['.jpg', '.jpeg'])],
-  ['image/png', new Set(['.png'])],
-  ['image/webp', new Set(['.webp'])],
-  ['image/gif', new Set(['.gif'])],
-  ['application/pdf', new Set(['.pdf'])],
-  ['text/plain', new Set(['.txt'])],
-  ['audio/webm', new Set(['.webm'])],
-  ['audio/ogg', new Set(['.ogg'])],
-  ['audio/mp4', new Set(['.m4a', '.mp4'])]
-]);
-
-function hasMatchingExtension(type: string, filename: string): boolean {
-  const suppliedExtension = extname(basename(filename)).toLowerCase();
-  // Extensionless files are allowed; the server always chooses the stored extension from verified content type.
-  return suppliedExtension.length === 0 || extensionAliases.get(type)?.has(suppliedExtension) === true;
-}
-
-function validSignature(type: string, bytes: Buffer) {
-  if (type === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-  if (type === 'image/png') return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
-  if (type === 'image/webp') return bytes.length >= 12 && bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP';
-  if (type === 'image/gif') return bytes.length >= 6 && ['GIF87a','GIF89a'].includes(bytes.toString('ascii',0,6));
-  if (type === 'application/pdf') return bytes.length >= 5 && bytes.toString('ascii',0,5) === '%PDF-';
-  if (type === 'audio/webm') return bytes.length >= 4 && bytes.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]));
-  if (type === 'audio/ogg') return bytes.length >= 4 && bytes.toString('ascii',0,4) === 'OggS';
-  if (type === 'audio/mp4') return bytes.length >= 12 && bytes.toString('ascii',4,8) === 'ftyp';
-  return type === 'text/plain' && isSafePlainText(bytes);
-}
-
 export async function registerAttachmentRoutes(app: FastifyInstance) {
   const directory = fileURLToPath(new URL('../../uploads/attachments/', import.meta.url));
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 10 * 1024 * 1024 },
@@ -73,7 +39,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const params = z.object({ userId: z.string().uuid() }).safeParse(request.params);
     const bytes = request.body;
     const type = String(request.headers['x-file-type'] || '').toLowerCase();
-    const extension = allowed.get(type);
+    const extension = getAllowedExtension(type);
     let rawName = 'file';
     try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); }
     catch { return reply.code(400).send({ error: 'invalid_filename' }); }
@@ -116,7 +82,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const params = z.object({serverId:z.string().uuid(),channelId:z.string().uuid()}).safeParse(request.params);
     const bytes = request.body;
     const type = String(request.headers['x-file-type'] || '').toLowerCase();
-    const extension = allowed.get(type);
+    const extension = getAllowedExtension(type);
     let rawName = 'file';
     try { rawName = decodeURIComponent(String(request.headers['x-file-name'] || 'file')).slice(0,255); } catch { return reply.code(400).send({error:'invalid_filename'}); }
     if (!params.success || !extension || !hasMatchingExtension(type, rawName) || !Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 10 * 1024 * 1024 || !validSignature(type,bytes)) {
