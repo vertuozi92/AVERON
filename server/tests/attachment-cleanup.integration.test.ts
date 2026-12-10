@@ -94,6 +94,33 @@ after(async () => {
   await rm(directory,{recursive:true,force:true});
 });
 
+test('the cleanup advisory lock allows only one worker at a time', async () => {
+  const first = await pool.connect();
+  const second = await pool.connect();
+  const lockKey = '4708026680282595668';
+  try {
+    const acquired = await first.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1::bigint) AS locked',[lockKey]
+    );
+    assert.equal(acquired.rows[0]?.locked,true);
+    const denied = await second.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1::bigint) AS locked',[lockKey]
+    );
+    assert.equal(denied.rows[0]?.locked,false);
+    await first.query('SELECT pg_advisory_unlock($1::bigint)',[lockKey]);
+    const retried = await second.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1::bigint) AS locked',[lockKey]
+    );
+    assert.equal(retried.rows[0]?.locked,true);
+    await second.query('SELECT pg_advisory_unlock($1::bigint)',[lockKey]);
+  } finally {
+    await first.query('SELECT pg_advisory_unlock($1::bigint)',[lockKey]).catch(()=>undefined);
+    await second.query('SELECT pg_advisory_unlock($1::bigint)',[lockKey]).catch(()=>undefined);
+    first.release();
+    second.release();
+  }
+});
+
 test('cleanup removes only old pending and long-deleted attachments', async () => {
   const stalePending = await addAttachment({ageHours:48});
   const recentlyPending = await addAttachment({ageHours:2});
