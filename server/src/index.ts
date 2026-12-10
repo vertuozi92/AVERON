@@ -29,8 +29,7 @@ import { recordApiRequestAnomaly } from './api-request-anomaly.js';
 import { checkCsrfRequest } from './csrf-protection.js';
 
 export async function buildApp() {
-const app = Fastify({
-const app = Fastify({
+  const app = Fastify({
   logger: {
     redact: {
       paths: [
