@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { db } from '../db.js';
 import { checkApiActionLimit } from '../api-abuse-guard.js';
 import { scanUploadedFile } from '../file-safety.js';
-import { getAllowedExtension, hasMatchingExtension, validSignature } from '../attachment-policy.js';
+import { getAllowedExtension, hasMatchingExtension, isSafeAttachmentStorageKey, validSignature } from '../attachment-policy.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -179,6 +179,9 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
        LIMIT 1`,
       [params.data.attachmentId,request.authUser!.id]);
     if (!result.rows[0]) return reply.code(404).send({error:'not_found'});
+    if (!isSafeAttachmentStorageKey(result.rows[0].storageKey, directory)) {
+      return reply.code(404).send({error:'not_found'});
+    }
     const filePath = join(directory,result.rows[0].storageKey);
     try {
       const info = await stat(filePath);
