@@ -197,10 +197,11 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
       }
 
       const filePath = join(directory,attachment.storageKey);
+      let fileSize = 0;
       try {
         fileHandle = await open(filePath,'r');
         const info = await fileHandle.stat();
-        var fileSize = info.size;
+        fileSize = info.size;
         if (!info.isFile()) {
           await fileHandle.close();
           fileHandle = undefined;
