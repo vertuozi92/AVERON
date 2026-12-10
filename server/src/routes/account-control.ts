@@ -147,7 +147,7 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
       }
       if(account.is_platform_admin){
         const admins=await client.query<{id:string}>('SELECT id FROM users WHERE is_platform_admin=true FOR UPDATE');
-        if(admins.rowCount<=1){
+        if((admins.rowCount??0)<=1){
           await client.query('ROLLBACK');
           return reply.code(409).send({error:'last_platform_admin'});
         }
