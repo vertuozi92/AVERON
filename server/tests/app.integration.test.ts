@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { chmod, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -156,6 +157,38 @@ test('the real Fastify API boots against the complete PostgreSQL schema', async 
     status: 'ready',
     database: 'connected'
   });
+});
+
+test('orphan sweep removes attachment files after user deletion cascades metadata', async () => {
+  const uploaderId = await createUser('cascade_file_owner', 'cascade_file_owner@example.test');
+  const recipientId = await createUser('cascade_file_recipient', 'cascade_file_recipient@example.test');
+  const storageKey = randomUUID() + '.txt';
+  await writeFile(join(attachmentDirectory, storageKey), 'file left after account cascade');
+  createdStorageKeys.push(storageKey);
+  const inserted = await db.query(
+    `INSERT INTO direct_message_attachments(
+       uploader_id,recipient_id,storage_key,original_name,mime_type,size_bytes
+     ) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
+    [uploaderId, recipientId, storageKey, 'cascade.txt', 'text/plain', 30]
+  );
+  assert.equal(inserted.rowCount, 1);
+
+  await db.query('DELETE FROM users WHERE id=$1', [uploaderId]);
+  const metadata = await db.query(
+    'SELECT 1 FROM direct_message_attachments WHERE storage_key=$1',
+    [storageKey]
+  );
+  assert.equal(metadata.rowCount, 0);
+  assert.equal(await readFile(join(attachmentDirectory, storageKey), 'utf8'), 'file left after account cascade');
+
+  const client = await db.connect();
+  try {
+    const removed = await removeOrphanedAttachmentFiles(client, attachmentDirectory, Date.now() + 25 * 60 * 60 * 1000);
+    assert.ok(removed >= 1);
+  } finally {
+    client.release();
+  }
+  await assert.rejects(readFile(join(attachmentDirectory, storageKey)));
 });
 
 test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', async () => {
