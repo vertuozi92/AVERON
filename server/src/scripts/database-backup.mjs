@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm, stat } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -66,8 +66,18 @@ async function decryptArchive(archivePath, outputPath, key) {
   const header = Buffer.alloc(HEADER_SIZE);
   const tag = Buffer.alloc(TAG_SIZE);
   try {
-    await handle.read(header, 0, HEADER_SIZE, 0);
-    await handle.read(tag, 0, TAG_SIZE, info.size - TAG_SIZE);
+    let headerRead = 0;
+    while (headerRead < HEADER_SIZE) {
+      const result = await handle.read(header, headerRead, HEADER_SIZE - headerRead, headerRead);
+      if (result.bytesRead === 0) throw new Error('Backup archive header is truncated');
+      headerRead += result.bytesRead;
+    }
+    let tagRead = 0;
+    while (tagRead < TAG_SIZE) {
+      const result = await handle.read(tag, tagRead, TAG_SIZE - tagRead, info.size - TAG_SIZE + tagRead);
+      if (result.bytesRead === 0) throw new Error('Backup archive authentication tag is truncated');
+      tagRead += result.bytesRead;
+    }
   } finally {
     await handle.close();
   }
