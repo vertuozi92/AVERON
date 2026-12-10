@@ -185,7 +185,7 @@ test('cleanup skips an attachment while a download holds its shared row lock', a
 
     await downloader.query('COMMIT');
     const removed = await removeAttachmentBatch(worker, 'direct_message_attachments', directory);
-    assert.equal(removed, 1);
+    assert.equal(removed, 2);
     assert.equal(await exists(join(directory, stale.storageKey)), false);
   } finally {
     await downloader.query('ROLLBACK').catch(() => undefined);
@@ -244,6 +244,9 @@ test('community attachment cleanup uses the same retention rules', async () => {
 test('orphan sweep removes only old unreferenced attachment files', async () => {
   const orphanKey = `${randomUUID()}.png`;
   const referenced = await addAttachment({ ageHours: 48 });
+  const communityReferenced = await addCommunityAttachment({ ageHours: 48 });
+  const communityOrphan = await addCommunityAttachment({ ageHours: 48 });
+  await pool.query(`DELETE FROM ${communityAttachments} WHERE id=$1`, [communityOrphan.id]);
   const recentKey = `${randomUUID()}.webp`;
   const invalidKey = 'leftover-not-a-storage-key.txt';
   await writeFile(join(directory, orphanKey), 'orphan file');
@@ -252,6 +255,8 @@ test('orphan sweep removes only old unreferenced attachment files', async () => 
   const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
   await utimes(join(directory, orphanKey), old, old);
   await utimes(join(directory, referenced.storageKey), old, old);
+  await utimes(join(directory, communityReferenced.storageKey), old, old);
+  await utimes(join(directory, communityOrphan.storageKey), old, old);
   await utimes(join(directory, invalidKey), old, old);
 
   const client = await clientWithSchema();
@@ -264,6 +269,8 @@ test('orphan sweep removes only old unreferenced attachment files', async () => 
 
   assert.equal(await exists(join(directory, orphanKey)), false);
   assert.equal(await exists(join(directory, referenced.storageKey)), true);
+  assert.equal(await exists(join(directory, communityReferenced.storageKey)), true);
+  assert.equal(await exists(join(directory, communityOrphan.storageKey)), false);
   assert.equal(await exists(join(directory, recentKey)), true);
   assert.equal(await exists(join(directory, invalidKey)), true);
 });
