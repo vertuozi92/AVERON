@@ -125,7 +125,30 @@ export function attachRealtime(httpServer: HttpServer) {
         socket.emit('averon:rate-limited', { event, retryAfterSeconds: Math.max(1, Math.ceil((window.startedAt + 10_000 - now) / 1000)) });
         return next(new Error('rate_limited'));
       }
-      return next();
+
+      // Revalidate the backing session before every client packet. The 15-second
+      // heartbeat remains a cleanup fallback, not the authorization boundary.
+      void (async () => {
+        try {
+          const active = await db.query(
+            `SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id
+             WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+               AND u.security_hold_at IS NULL`,
+            [user.sessionId, user.id]
+          );
+          if (!active.rowCount) {
+            socket.emit('averon:session:revoked');
+            socket.disconnect(true);
+            next(new Error('session_revoked'));
+            return;
+          }
+          next();
+        } catch {
+          // Fail closed: without a database check, the socket cannot authorize actions.
+          socket.disconnect(true);
+          next(new Error('session_validation_failed'));
+        }
+      })();
     });
 
     const userRoom = `user:${user.id}`;
