@@ -25,7 +25,11 @@ import { registerSuspiciousActivityRoutes } from './routes/suspicious-activity.j
 import { registerPlatformAdminAccessRoutes } from './routes/platform-admin-access.js';
 import { attachRealtime } from './realtime.js';
 import { closeVoiceWorker } from './voice.js';
-import { recordApiRequestAnomaly } from './api-export async function buildApp() {
+import { recordApiRequestAnomaly } from './api-request-anomaly.js';
+import { checkCsrfRequest } from './csrf-protection.js';
+
+export async function buildApp() {
+const app = Fastify({
 const app = Fastify({
   logger: {
     redact: {
