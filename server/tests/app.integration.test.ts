@@ -533,6 +533,32 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
   assert.equal(removedMemberDownload.statusCode, 404);
 });
 
+
+test('attachment downloads reject database storage keys that escape the private upload directory', async () => {
+  const uploaderId = await createUser('path_guard_sender', 'path_guard_sender@example.test');
+  const recipientId = await createUser('path_guard_receiver', 'path_guard_receiver@example.test');
+  await db.query("UPDATE users SET dm_privacy='everyone' WHERE id=$1", [recipientId]);
+  const message = await db.query<{ id: string }>(
+    'INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3) RETURNING id',
+    [uploaderId, recipientId, 'Storage path validation test']
+  );
+  const attachment = await db.query<{ id: string }>(
+    `INSERT INTO direct_message_attachments(
+       uploader_id,recipient_id,storage_key,original_name,mime_type,size_bytes,message_id
+     ) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [uploaderId, recipientId, '../../../../etc/passwd', 'secret.txt', 'text/plain', 12, message.rows[0]!.id]
+  );
+  const token = await createAccessToken(uploaderId, 'path_guard_sender@example.test');
+  const response = await app.inject({
+    method: 'GET',
+    url: `/api/attachments/${attachment.rows[0]!.id}`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+
+  assert.equal(response.statusCode, 404);
+  assert.equal(response.json().error, 'not_found');
+});
+
 test('the attachment download route rejects unauthenticated requests', async () => {
   const response = await app.inject({
     method: 'GET',
