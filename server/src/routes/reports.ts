@@ -130,9 +130,14 @@ export async function registerReportRoutes(app:FastifyInstance) {
     if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_reports'))return reply.code(403).send({error:'manage_reports_permission_required'});
     const updated=await db.query(
       `UPDATE user_reports SET status=$3,reviewed_by=$4,reviewed_at=now(),resolution_note=$5
-       WHERE id=$1 AND server_id=$2 RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
-      [p.data.reportId,p.data.serverId,b.data.status,request.authUser!.id,b.data.resolutionNote]);
-    if(!updated.rowCount)return reply.code(404).send({error:'report_not_found'});
+       WHERE id=$1 AND server_id=$2 AND ($6::boolean=false OR target_user_id IS NOT NULL)
+       RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
+      [p.data.reportId,p.data.serverId,b.data.status,request.authUser!.id,b.data.resolutionNote,b.data.finding!==undefined]);
+    if(!updated.rowCount){
+      const existing=await db.query('SELECT target_user_id FROM user_reports WHERE id=$1 AND server_id=$2',[p.data.reportId,p.data.serverId]);
+      if(existing.rowCount&&existing.rows[0].target_user_id===null)return reply.code(409).send({error:'reported_account_deleted'});
+      return reply.code(404).send({error:'report_not_found'});
+    }
     if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,updated.rows[0].targetUserId,b.data.finding);
     await db.query(
       `INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details)
@@ -187,9 +192,14 @@ export async function registerReportRoutes(app:FastifyInstance) {
     if(!admin.rows[0]?.is_platform_admin)return reply.code(403).send({error:'platform_admin_required'});
     const updated=await db.query(
       `UPDATE user_reports SET status=$2,reviewed_by=$3,reviewed_at=now(),resolution_note=$4
-       WHERE id=$1 AND server_id IS NULL RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
-      [p.data.reportId,b.data.status,request.authUser!.id,b.data.resolutionNote]);
-    if(!updated.rowCount)return reply.code(404).send({error:'report_not_found'});
+       WHERE id=$1 AND server_id IS NULL AND ($5::boolean=false OR target_user_id IS NOT NULL)
+       RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
+      [p.data.reportId,b.data.status,request.authUser!.id,b.data.resolutionNote,b.data.finding!==undefined]);
+    if(!updated.rowCount){
+      const existing=await db.query('SELECT target_user_id FROM user_reports WHERE id=$1 AND server_id IS NULL',[p.data.reportId]);
+      if(existing.rowCount&&existing.rows[0].target_user_id===null)return reply.code(409).send({error:'reported_account_deleted'});
+      return reply.code(404).send({error:'report_not_found'});
+    }
     if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,updated.rows[0].targetUserId,b.data.finding);
     await db.query(
       `INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details)
