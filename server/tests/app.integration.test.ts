@@ -1027,6 +1027,56 @@ test('account deletion preserves and anonymizes account security and reputation 
   assert.equal(reputation.rows[0]?.delta,-12);
 });
 
+test('account deletion preserves moderation restrictions and appeals with anonymized identities', async () => {
+  const userId = await createUser('delete_appeal_target', 'delete_appeal_target@example.test');
+  const moderatorId = await createUser('delete_appeal_moderator', 'delete_appeal_moderator@example.test');
+  const password = 'Integration-Delete-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, await argon2.hash(password)]);
+  const token = await createAccessToken(userId, 'delete_appeal_target@example.test');
+
+  const restriction = await db.query<{id:string}>(
+    "INSERT INTO account_moderation_restrictions(user_id,restriction_type,reason,created_by,expires_at) VALUES($1,'messaging','integration restriction',$2,now()+interval '1 day') RETURNING id",
+    [userId,moderatorId]
+  );
+  const appeal = await db.query<{id:string}>(
+    "INSERT INTO moderation_appeals(restriction_id,appellant_id,reason) VALUES($1,$2,'integration appeal') RETURNING id",
+    [restriction.rows[0]!.id,userId]
+  );
+
+  const deleted = await app.inject({
+    method: 'DELETE', url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password },
+    remoteAddress: '127.0.0.20'
+  });
+  assert.equal(deleted.statusCode, 200, deleted.body);
+
+  const preservedRestriction = await db.query<{
+    user_id:string|null;user_deleted:boolean;reason:string;created_by:string|null;
+  }>(
+    'SELECT user_id,user_deleted,reason,created_by FROM account_moderation_restrictions WHERE id=$1',
+    [restriction.rows[0]!.id]
+  );
+  assert.equal(preservedRestriction.rowCount,1);
+  assert.equal(preservedRestriction.rows[0]?.user_id,null);
+  assert.equal(preservedRestriction.rows[0]?.user_deleted,true);
+  assert.equal(preservedRestriction.rows[0]?.reason,'integration restriction');
+  assert.equal(preservedRestriction.rows[0]?.created_by,moderatorId);
+
+  const preservedAppeal = await db.query<{
+    appellant_id:string|null;appellant_deleted:boolean;restriction_id:string|null;restriction_deleted:boolean;reason:string;
+  }>(
+    'SELECT appellant_id,appellant_deleted,restriction_id,restriction_deleted,reason FROM moderation_appeals WHERE id=$1',
+    [appeal.rows[0]!.id]
+  );
+  assert.equal(preservedAppeal.rowCount,1);
+  assert.equal(preservedAppeal.rows[0]?.appellant_id,null);
+  assert.equal(preservedAppeal.rows[0]?.appellant_deleted,true);
+  assert.equal(preservedAppeal.rows[0]?.restriction_id,restriction.rows[0]!.id);
+  assert.equal(preservedAppeal.rows[0]?.restriction_deleted,false);
+  assert.equal(preservedAppeal.rows[0]?.reason,'integration appeal');
+});
+
 test('account deletion rolls back when the database rejects user removal', async () => {
   const userId = await createUser('delete_account_rollback', 'delete_account_rollback@example.test');
   const password = 'Integration-Delete-Password-2026!';
