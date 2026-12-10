@@ -944,10 +944,11 @@ test('account deletion preserves community bans issued by the deleted moderator'
   await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [moderatorId, await argon2.hash(password)]);
   const token = await createAccessToken(moderatorId, 'delete_ban_moderator@example.test');
   const { serverId } = await createCommunity(ownerId, moderatorId, bannedUserId);
-  await db.query(
-    'INSERT INTO community_bans(server_id,user_id,reason,banned_by) VALUES($1,$2,$3,$4)',
+  const createdBan = await db.query(
+    'UPDATE community_bans SET reason=$3,banned_by=$4 WHERE server_id=$1 AND user_id=$2 RETURNING user_id',
     [serverId,bannedUserId,'integration ban',moderatorId]
   );
+  assert.equal(createdBan.rowCount, 1);
 
   const deleted = await app.inject({
     method: 'DELETE', url: '/auth/account',
