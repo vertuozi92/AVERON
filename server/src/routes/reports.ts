@@ -168,15 +168,15 @@ export async function registerReportRoutes(app:FastifyInstance) {
     const q=z.object({status:z.enum(['open','reviewing','resolved','dismissed']).optional()}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_report_query'});
     const result=await db.query(
-      `SELECT r.id,r.reporter_id AS "reporterId",reporter.username AS "reporterUsername",
-              r.target_user_id AS "targetUserId",target.username AS "targetUsername",
+      `SELECT r.id,r.reporter_id AS "reporterId",COALESCE(reporter.username, 'Удалённый пользователь') AS "reporterUsername",
+              r.target_user_id AS "targetUserId",COALESCE(target.username, 'Удалённый пользователь') AS "targetUsername",
               r.direct_message_id AS "directMessageId",
               CASE WHEN r.direct_message_id IS NULL THEN NULL WHEN dm.deleted_at IS NULL THEN dm.content ELSE '[сообщение удалено]' END AS "reportedMessage",
               r.category,r.description,r.status,
               r.reviewed_by AS "reviewedBy",r.reviewed_at AS "reviewedAt",
               r.resolution_note AS "resolutionNote",r.created_at AS "createdAt"
-       FROM user_reports r JOIN users reporter ON reporter.id=r.reporter_id
-       JOIN users target ON target.id=r.target_user_id
+       FROM user_reports r LEFT JOIN users reporter ON reporter.id=r.reporter_id
+       LEFT JOIN users target ON target.id=r.target_user_id
        LEFT JOIN direct_messages dm ON dm.id=r.direct_message_id
        WHERE r.server_id IS NULL AND ($1::text IS NULL OR r.status=$1)
        ORDER BY r.created_at DESC LIMIT 200`,
