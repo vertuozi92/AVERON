@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { db } from '../db.js';
-import { removeAttachmentBatch } from '../attachment-cleanup.js';
+import { ATTACHMENT_CLEANUP_BATCH_SIZE, removeAttachmentBatch } from '../attachment-cleanup.js';
+
+const lockKey = '4708026680282595668';
 
 const attachmentDirectory = fileURLToPath(new URL('../../uploads/attachments/', import.meta.url));
 async function main(): Promise<void> {
@@ -23,7 +25,7 @@ async function main(): Promise<void> {
       do {
         removed = await removeAttachmentBatch(client, table, attachmentDirectory);
         total += removed;
-      } while (removed === batchSize);
+      } while (removed === ATTACHMENT_CLEANUP_BATCH_SIZE);
     }
     console.info(`Attachment cleanup completed. Removed ${total} expired attachment(s).`);
   } finally {
