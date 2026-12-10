@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { chmod, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
 import { removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -164,6 +164,8 @@ test('orphan sweep removes attachment files after user deletion cascades metadat
   const recipientId = await createUser('cascade_file_recipient', 'cascade_file_recipient@example.test');
   const storageKey = randomUUID() + '.txt';
   await writeFile(join(attachmentDirectory, storageKey), 'file left after account cascade');
+  const oldTime = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  await utimes(join(attachmentDirectory, storageKey), oldTime, oldTime);
   createdStorageKeys.push(storageKey);
   const inserted = await db.query(
     `INSERT INTO direct_message_attachments(
@@ -183,7 +185,7 @@ test('orphan sweep removes attachment files after user deletion cascades metadat
 
   const client = await db.connect();
   try {
-    const removed = await removeOrphanedAttachmentFiles(client, attachmentDirectory, Date.now() + 25 * 60 * 60 * 1000);
+    const removed = await removeOrphanedAttachmentFiles(client, attachmentDirectory);
     assert.ok(removed >= 1);
   } finally {
     client.release();
