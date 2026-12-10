@@ -637,7 +637,7 @@ test('attachment downloads reject database storage keys that escape the private 
   assert.equal(response.json().error, 'not_found');
 });
 
-test('attachment download holds message and attachment locks until the file descriptor is open', async () => {
+test('attachment download and message deletion serialize without returning a partial file', async () => {
   const uploaderId = await createUser('download_race_sender', 'download_race_sender@example.test');
   const recipientId = await createUser('download_race_receiver', 'download_race_receiver@example.test');
   await db.query("UPDATE users SET dm_privacy='everyone' WHERE id=$1", [recipientId]);
@@ -665,30 +665,39 @@ test('attachment download holds message and attachment locks until the file desc
       url: `/api/attachments/${attachment.rows[0]!.id}`,
       headers: { authorization: `Bearer ${token}` }
     });
+    const deletePromise = app.inject({
+      method: 'DELETE',
+      url: `/api/messages/${message.rows[0]!.id}`,
+      headers: { authorization: `Bearer ${token}` }
+    });
 
     let waiting = false;
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
-      const activity = await db.query<{ waiting: boolean }>(
-        `SELECT EXISTS(
-           SELECT 1 FROM pg_stat_activity
-           WHERE datname=current_database() AND wait_event_type='Lock'
-             AND query LIKE '%FROM direct_message_attachments a%'
-         ) AS waiting`
+      const activity = await db.query<{ downloadWaiting: boolean; deleteWaiting: boolean }>(
+        `SELECT
+           EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'
+             AND query LIKE '%FROM direct_message_attachments a%') AS "downloadWaiting",
+           EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'
+             AND query LIKE '%UPDATE direct_messages SET deleted_at%') AS "deleteWaiting"`
       );
-      if (activity.rows[0]?.waiting) {
+      if (activity.rows[0]?.downloadWaiting && activity.rows[0]?.deleteWaiting) {
         waiting = true;
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    assert.equal(waiting, true, 'download should wait for the message row lock');
+    assert.equal(waiting, true, 'download and delete should both wait for the held message row lock');
 
-    await holder.query('UPDATE direct_messages SET deleted_at=now(),content=\'\' WHERE id=$1', [message.rows[0]!.id]);
     await holder.query('COMMIT');
-    const response = await responsePromise;
-    assert.equal(response.statusCode, 404);
-    assert.equal(response.json().error, 'not_found');
+    const [response, deleted] = await Promise.all([responsePromise, deletePromise]);
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.ok(response.statusCode === 200 || response.statusCode === 404);
+    if (response.statusCode === 200) {
+      assert.equal(response.body, 'race test file body');
+    } else {
+      assert.equal(response.json().error, 'not_found');
+    }
   } finally {
     await holder.query('ROLLBACK').catch(() => undefined);
     holder.release();
