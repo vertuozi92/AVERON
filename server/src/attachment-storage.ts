@@ -1,4 +1,4 @@
-import { open, unlink } from 'node:fs/promises';
+import { mkdir, open, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 type WriteContents = (handle: Awaited<ReturnType<typeof open>>, bytes: Buffer) => Promise<void>;
@@ -15,6 +15,7 @@ export async function persistAttachmentFile(
   writeContents: WriteContents = (handle, value) => handle.writeFile(value)
 ): Promise<string> {
   const filePath = join(directory, storageKey);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const handle = await open(filePath, 'wx', 0o600);
   try {
     await writeContents(handle, bytes);
