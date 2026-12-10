@@ -258,7 +258,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
               created_at AS "createdAt", read_at AS "readAt",
               edited_at AS "editedAt", (deleted_at IS NOT NULL) AS "deleted",
               (SELECT json_build_object('id',a.id,'originalName',a.original_name,'mimeType',a.mime_type,'sizeBytes',a.size_bytes)
-               FROM direct_message_attachments a WHERE a.message_id=direct_messages.id LIMIT 1) AS attachment
+               FROM direct_message_attachments a WHERE a.message_id=direct_messages.id AND direct_messages.deleted_at IS NULL LIMIT 1) AS attachment
        FROM direct_messages
        WHERE ((sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1))
          AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
