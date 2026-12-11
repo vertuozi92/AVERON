@@ -191,7 +191,13 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     if (parsed.data.website) return reply.code(400).send({ error: 'invalid_input' });
     const username = parsed.data.username;
     const email = parsed.data.email.toLowerCase();
-    const guard = await checkRegistrationAttempt(request.ip, email);
+    let guard: Awaited<ReturnType<typeof checkRegistrationAttempt>>;
+    try {
+      guard = await checkRegistrationAttempt(request.ip, email);
+    } catch (error) {
+      app.log.error({ err: error }, 'Shared registration rate-limit guard unavailable');
+      return reply.code(503).send({ error: 'registration_rate_limit_unavailable' });
+    }
     if (!guard.allowed) {
       reply.header('Retry-After', String(guard.retryAfterSeconds));
       return reply.code(429).send({ error: guard.reason, retryAfterSeconds: guard.retryAfterSeconds });
