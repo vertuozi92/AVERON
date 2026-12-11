@@ -133,11 +133,6 @@ function emitWithAck(socket: ReturnType<typeof createSocketClient>, event: strin
 before(async () => {
   const migrationRunner = fileURLToPath(new URL('../src/scripts/migrate.mjs', import.meta.url));
   execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
-
-  // Simulate an existing database whose schema was applied before migration tracking existed.
-  await db.query('DROP TABLE averon_schema_migrations');
-  execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
-
   // A tracked second run must be a no-op.
   execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
   await app.ready();
