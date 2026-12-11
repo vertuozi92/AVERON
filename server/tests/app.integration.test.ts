@@ -24,6 +24,7 @@ if (!databaseName.endsWith('_test')) {
 const { buildApp } = await import('../src/index.js');
 const { db } = await import('../src/db.js');
 const { config } = await import('../src/config.js');
+const { encryptSecret } = await import('../src/secret-crypto.js');
 const { attachRealtime } = await import('../src/realtime.js');
 const app = await buildApp();
 const attachmentDirectory = fileURLToPath(new URL('../uploads/attachments/', import.meta.url));
@@ -1784,4 +1785,50 @@ test('concurrent password reset confirmations consume the recovery token and rev
     config.RESEND_API_KEY = originalApiKey;
     config.EMAIL_FROM = originalEmailFrom;
   }
+});
+
+
+test('a 2FA recovery code can complete only one of two concurrent login challenges', async () => {
+  const username = 'twofa_recovery_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const recoveryCode = 'ABCDE12345';
+  const recoveryHash = createHash('sha256').update(recoveryCode).digest('hex');
+  await db.query(
+    'UPDATE users SET two_factor_enabled=true,two_factor_secret=$2,two_factor_recovery_hashes=$3 WHERE id=$1',
+    [userId, encryptSecret('JBSWY3DPEHPK3PXP'), [recoveryHash]]
+  );
+
+  const challengeTokens = await Promise.all([0, 1].map(async () => {
+    const token = await new SignJWT({ purpose: 'averon-2fa-login' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(userId)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(config.jwtSecret);
+    await db.query(
+      'INSERT INTO two_factor_login_challenges(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval \'5 minutes\')',
+      [createHash('sha256').update(token).digest('hex'), userId]
+    );
+    return token;
+  }));
+
+  const responses = await Promise.all(challengeTokens.map((challengeToken, index) => app.inject({
+    method: 'POST',
+    url: '/auth/2fa/verify-login',
+    payload: { challengeToken, code: recoveryCode },
+    remoteAddress: `198.51.100.${240 + index}`
+  })));
+
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 401]);
+  assert.equal(
+    (await db.query('SELECT cardinality(two_factor_recovery_hashes)::int AS count FROM users WHERE id=$1', [userId])).rows[0]?.count,
+    0,
+    'the recovery code must be consumed exactly once'
+  );
+  assert.equal(
+    (await db.query('SELECT count(*)::int AS count FROM refresh_sessions WHERE user_id=$1 AND revoked_at IS NULL', [userId])).rows[0]?.count,
+    1,
+    'only the successful challenge may create a session'
+  );
 });
