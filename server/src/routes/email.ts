@@ -156,6 +156,65 @@ async function confirmEmailVerificationToken(token: string, request: FastifyRequ
   }
 }
 
+async function confirmEmailChangeToken(token: string, request: FastifyRequest) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const candidate = await client.query<{ user_id: string }>(
+      'SELECT user_id FROM email_change_requests WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()',
+      [sha256(token)]
+    );
+    const userId = candidate.rows[0]?.user_id;
+    if (!userId) {
+      await client.query('ROLLBACK');
+      return { status: 'invalid' as const };
+    }
+    // Issuance locks the account before replacing pending rows. Confirmation
+    // follows the same order to avoid token/account lock inversion.
+    const account = await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+    if (!account.rowCount) {
+      await client.query('ROLLBACK');
+      return { status: 'invalid' as const };
+    }
+    const pending = await client.query<{ id: string; user_id: string; pending_email: string; pending_email_normalized: string }>(
+      'SELECT id,user_id,pending_email,pending_email_normalized FROM email_change_requests WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+      [sha256(token), userId]
+    );
+    const change = pending.rows[0];
+    if (!change) {
+      await client.query('ROLLBACK');
+      return { status: 'invalid' as const };
+    }
+    const updated = await client.query(
+      `UPDATE users SET email=$2,email_normalized=$3,email_verified_at=now(),updated_at=now()
+       WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM users other WHERE other.email_normalized=$3 AND other.id<>$1)
+       RETURNING id`,
+      [change.user_id, change.pending_email, change.pending_email_normalized]
+    );
+    if (!updated.rowCount) {
+      await client.query('ROLLBACK');
+      return { status: 'email_in_use' as const };
+    }
+    await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
+    await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
+    await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
+    await client.query(
+      'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [change.user_id, 'email_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ newEmail: change.pending_email })]
+    );
+    await client.query('COMMIT');
+    return { status: 'changed' as const };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      return { status: 'email_in_use' as const };
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function registerEmailRoutes(app: FastifyInstance) {
   app.get('/security/events', { preHandler: requireAuth }, async (request) => {
     const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }).safeParse(request.query);
@@ -354,42 +413,10 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
     });
     if (limited) return limited;
-    const client = await db.connect();
-    try {
-      await client.query('BEGIN');
-      const pending = await client.query<{ id: string; user_id: string; pending_email: string; pending_email_normalized: string }>(
-        `SELECT id,user_id,pending_email,pending_email_normalized FROM email_change_requests
-         WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`,
-        [sha256(query.data.token)]
-      );
-      const change = pending.rows[0];
-      if (!change) {
-        await client.query('ROLLBACK');
-        return reply.code(400).send({ error: 'invalid_or_expired_email_change_token' });
-      }
-      const updated = await client.query(
-        `UPDATE users SET email=$2,email_normalized=$3,email_verified_at=now(),updated_at=now()
-         WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM users other WHERE other.email_normalized=$3 AND other.id<>$1)
-         RETURNING id`,
-        [change.user_id, change.pending_email, change.pending_email_normalized]
-      );
-      if (!updated.rowCount) {
-        await client.query('ROLLBACK');
-        return reply.code(409).send({ error: 'email_already_in_use' });
-      }
-      await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
-      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
-      await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
-      await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)', [change.user_id, 'email_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ newEmail: change.pending_email })]);
-      await client.query('COMMIT');
-      return { changed: true, sessionsRevoked: true, message: 'Адрес электронной почты AVERON изменён. Войдите снова.' };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
-        return reply.code(409).send({ error: 'email_already_in_use' });
-      }
-      throw error;
-    } finally { client.release(); }
+    const result = await confirmEmailChangeToken(query.data.token, request);
+    if (result.status === 'invalid') return reply.code(400).send({ error: 'invalid_or_expired_email_change_token' });
+    if (result.status === 'email_in_use') return reply.code(409).send({ error: 'email_already_in_use' });
+    return { changed: true, sessionsRevoked: true, message: 'Адрес электронной почты AVERON изменён. Войдите снова.' };
   });
 
   app.post('/email/change/confirm', {
@@ -401,42 +428,9 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
     });
     if (limited) return limited;
-    const client = await db.connect();
-    try {
-      await client.query('BEGIN');
-      const pending = await client.query<{ id: string; user_id: string; pending_email: string; pending_email_normalized: string }>(
-        `SELECT id,user_id,pending_email,pending_email_normalized FROM email_change_requests
-         WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`,
-        [sha256(body.data.token)]
-      );
-      const change = pending.rows[0];
-      if (!change) {
-        await client.query('ROLLBACK');
-        return reply.code(400).send({ error: 'invalid_or_expired_email_change_token' });
-      }
-      const updated = await client.query(
-        `UPDATE users SET email=$2,email_normalized=$3,email_verified_at=now(),updated_at=now()
-         WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM users other WHERE other.email_normalized=$3 AND other.id<>$1)
-         RETURNING id`,
-        [change.user_id, change.pending_email, change.pending_email_normalized]
-      );
-      if (!updated.rowCount) {
-        await client.query('ROLLBACK');
-        return reply.code(409).send({ error: 'email_already_in_use' });
-      }
-      await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE id=$1', [change.id]);
-      await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND id<>$2 AND consumed_at IS NULL', [change.user_id, change.id]);
-      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
-      await client.query('COMMIT');
-      return { changed: true, sessionsRevoked: true };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
-        return reply.code(409).send({ error: 'email_already_in_use' });
-      }
-      throw error;
-    } finally {
-      client.release();
-    }
+    const result = await confirmEmailChangeToken(body.data.token, request);
+    if (result.status === 'invalid') return reply.code(400).send({ error: 'invalid_or_expired_email_change_token' });
+    if (result.status === 'email_in_use') return reply.code(409).send({ error: 'email_already_in_use' });
+    return { changed: true, sessionsRevoked: true };
   });
 }
