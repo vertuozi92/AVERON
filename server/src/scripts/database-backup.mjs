@@ -98,6 +98,10 @@ export async function decryptArchive(archivePath, outputPath, key) {
     const decipher = createDecipheriv('aes-256-gcm', key, nonce);
     decipher.setAuthTag(tag);
     const output = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 });
+    let outputCreated = false;
+    output.once('open', () => {
+      outputCreated = true;
+    });
     try {
       await pipeline(
         handle.createReadStream({ start: HEADER_SIZE, end: openedInfo.size - TAG_SIZE - 1, autoClose: false }),
@@ -106,7 +110,7 @@ export async function decryptArchive(archivePath, outputPath, key) {
       );
       await chmod(outputPath, 0o600);
     } catch (error) {
-      await rm(outputPath, { force: true });
+      if (outputCreated) await rm(outputPath, { force: true });
       throw error;
     }
   } finally {
@@ -165,13 +169,19 @@ async function main() {
       await encryptDump(dumpPath, encryptedTemp, key);
       await rename(encryptedTemp, finalPath);
       const cutoff = Date.now() - keep * 86400000;
-      const archives = (await readdir(dir)).filter(name => /^averon-.*\.avbak$/.test(name)).sort();
-      const newestArchive = archives.at(-1);
-      for (const name of archives) {
-        if (name === newestArchive) continue;
-        const file = path.join(dir, name);
-        const info = await lstat(file);
-        if (info.isFile() && !info.isSymbolicLink() && info.mtimeMs < cutoff) await rm(file);
+      const archives = await Promise.all(
+        (await readdir(dir))
+          .filter(name => /^averon-.*\.avbak$/.test(name))
+          .map(async name => ({ name, info: await lstat(path.join(dir, name)) }))
+      );
+      const validArchives = archives
+        .filter(({ info }) => info.isFile() && !info.isSymbolicLink())
+        .sort((a, b) => b.info.mtimeMs - a.info.mtimeMs || b.name.localeCompare(a.name));
+      const newestArchive = validArchives[0]?.name;
+      for (const { name, info } of validArchives) {
+        if (name !== newestArchive && info.mtimeMs < cutoff) {
+          await rm(path.join(dir, name));
+        }
       }
       console.log(`Encrypted backup created: ${finalPath}`);
     } finally {
