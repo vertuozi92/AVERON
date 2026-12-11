@@ -9,6 +9,36 @@ const MIGRATIONS_DIR = new URL('../../migrations/', import.meta.url);
 const MIGRATION_LOCK_CLASS = 1096172882;
 const MIGRATION_LOCK_ID = 1;
 
+export async function assertFreshMigrationTarget(client) {
+  const existing = await client.query(`
+    SELECT
+      EXISTS (
+        SELECT 1 FROM pg_namespace
+        WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+          AND nspname NOT LIKE 'pg_toast%'
+      ) OR EXISTS (
+        SELECT 1
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%'
+          AND c.relname <> 'averon_schema_migrations'
+      ) OR EXISTS (
+        SELECT 1
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      ) OR EXISTS (
+        SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
+      ) AS has_existing_objects
+  `);
+  if (existing.rows[0]?.has_existing_objects) {
+    throw new Error(
+      'Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema.'
+    );
+  }
+}
+
 export function sortMigrationNames(names) {
   return [...names].sort();
 }
@@ -38,34 +68,7 @@ export async function runMigrations(pool, migrations) {
     const history = await client.query(
       "SELECT to_regclass('public.averon_schema_migrations') IS NOT NULL AS exists"
     );
-    if (!history.rows[0]?.exists) {
-      const existing = await client.query(`
-        SELECT
-          EXISTS (
-            SELECT 1 FROM pg_namespace
-            WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
-              AND nspname NOT LIKE 'pg_toast%'
-          ) OR EXISTS (
-            SELECT 1
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-              AND n.nspname NOT LIKE 'pg_toast%'
-          ) OR EXISTS (
-            SELECT 1
-            FROM pg_proc p
-            JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          ) OR EXISTS (
-            SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
-          ) AS has_existing_objects
-      `);
-      if (existing.rows[0]?.has_existing_objects) {
-        throw new Error(
-          'Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema.'
-        );
-      }
-    }
+    if (!history.rows[0]?.exists) await assertFreshMigrationTarget(client);
     await client.query(`
       CREATE TABLE IF NOT EXISTS averon_schema_migrations (
         migration_name TEXT PRIMARY KEY,
@@ -78,35 +81,7 @@ export async function runMigrations(pool, migrations) {
       'SELECT migration_name, checksum FROM averon_schema_migrations ORDER BY migration_name'
     );
     const appliedByName = new Map(applied.rows.map(row => [row.migration_name, row.checksum.trim()]));
-    if (appliedByName.size === 0) {
-      const existing = await client.query(`
-        SELECT
-          EXISTS (
-            SELECT 1 FROM pg_namespace
-            WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
-              AND nspname NOT LIKE 'pg_toast%'
-          ) OR EXISTS (
-            SELECT 1
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-              AND n.nspname NOT LIKE 'pg_toast%'
-              AND c.relname <> 'averon_schema_migrations'
-          ) OR EXISTS (
-            SELECT 1
-            FROM pg_proc p
-            JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          ) OR EXISTS (
-            SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
-          ) AS has_existing_objects
-      `);
-      if (existing.rows[0]?.has_existing_objects) {
-        throw new Error(
-          'Database has no applied AVERON migration records but contains user objects. Refusing to initialize migration history.'
-        );
-      }
-    }
+    if (appliedByName.size === 0) await assertFreshMigrationTarget(client);
     const knownNames = new Set(migrationList.map(migration => migration.name));
 
     for (const [name, checksum] of appliedByName) {
