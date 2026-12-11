@@ -15,13 +15,13 @@ export async function assertFreshMigrationTarget(client) {
       EXISTS (
         SELECT 1 FROM pg_namespace
         WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
-          AND nspname NOT LIKE 'pg_toast%'
+          AND left(nspname, 3) <> 'pg_'
       ) OR EXISTS (
         SELECT 1
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND n.nspname NOT LIKE 'pg_toast%'
+          AND left(n.nspname, 3) <> 'pg_'
           AND c.relname <> 'averon_schema_migrations'
       ) OR EXISTS (
         SELECT 1
