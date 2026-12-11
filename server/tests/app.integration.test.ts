@@ -1712,3 +1712,77 @@ test('concurrent email change confirmations consume the token and revoke session
     1
   );
 });
+
+
+test('concurrent password reset confirmations consume the recovery token and revoke sessions only once', async () => {
+  const username = 'pr_confirm_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  await db.query('UPDATE users SET email_verified_at=now() WHERE id=$1', [userId]);
+  const session = await createSessionCredentials(userId, email);
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let resetEmailHtml = '';
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/emails')) {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { html?: string };
+      resetEmailHtml = payload.html ?? '';
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  try {
+    const requested = await app.inject({
+      method: 'POST',
+      url: '/auth/password/forgot',
+      payload: { email },
+      remoteAddress: '203.0.113.220'
+    });
+    assert.equal(requested.statusCode, 200, requested.body);
+    const tokenMatch = resetEmailHtml.match(/\\/password\\/reset\\?token=([^"\\&]+)/);
+    assert.ok(tokenMatch, 'recovery email must contain a password reset token');
+    const resetToken = decodeURIComponent(tokenMatch[1]!);
+
+    const passwordA = 'Concurrent-Reset-Password-A-2026!';
+    const passwordB = 'Concurrent-Reset-Password-B-2026!';
+    const responses = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/auth/password/reset',
+        payload: { token: resetToken, password: passwordA },
+        remoteAddress: '203.0.113.221'
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/auth/password/reset',
+        payload: { token: resetToken, password: passwordB },
+        remoteAddress: '203.0.113.222'
+      })
+    ]);
+
+    assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 400]);
+    const user = await db.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id=$1', [userId]);
+    const storedHash = user.rows[0]?.password_hash;
+    assert.ok(storedHash);
+    assert.ok(
+      await argon2.verify(storedHash, passwordA) || await argon2.verify(storedHash, passwordB),
+      'exactly one of the concurrent new passwords must become active'
+    );
+    assert.ok((await db.query('SELECT revoked_at FROM refresh_sessions WHERE id=$1', [session.sessionId])).rows[0]?.revoked_at);
+    assert.equal(
+      (await db.query('SELECT consumed_at FROM password_reset_tokens WHERE user_id=$1', [userId])).rows.filter((row) => row.consumed_at).length,
+      1
+    );
+    assert.equal(
+      (await db.query("SELECT count(*)::int AS count FROM account_security_events WHERE user_id=$1 AND event_type='password_reset'", [userId])).rows[0]?.count,
+      1
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
