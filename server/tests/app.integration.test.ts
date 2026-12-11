@@ -1369,3 +1369,47 @@ test('sensitive account security actions enforce shared account quotas across IP
     code: '123456'
   }, 3, 'recovery-code regeneration');
 });
+
+
+test('session revocation endpoints enforce shared account quotas across IP addresses', async () => {
+  const userId = await createUser('session_quota_' + randomUUID().slice(0, 8), 'session_quota_' + randomUUID().slice(0, 8) + '@example.test');
+  const token = await createAccessToken(userId, 'session_quota@example.test');
+  const headers = { authorization: `Bearer ${token}` };
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await app.inject({
+      method: 'DELETE',
+      url: '/auth/sessions/others',
+      headers,
+      remoteAddress: `203.0.113.${attempt + 1}`
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), { revoked: 0 });
+  }
+  const revokeOthersBlocked = await app.inject({
+    method: 'DELETE',
+    url: '/auth/sessions/others',
+    headers,
+    remoteAddress: '203.0.113.99'
+  });
+  assert.equal(revokeOthersBlocked.statusCode, 429, revokeOthersBlocked.body);
+  assert.equal(revokeOthersBlocked.json().error, 'action_rate_limited');
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const response = await app.inject({
+      method: 'DELETE',
+      url: `/auth/sessions/${randomUUID()}`,
+      headers,
+      remoteAddress: `192.0.2.${attempt + 1}`
+    });
+    assert.equal(response.statusCode, 404, response.body);
+  }
+  const revokeOneBlocked = await app.inject({
+    method: 'DELETE',
+    url: `/auth/sessions/${randomUUID()}`,
+    headers,
+    remoteAddress: '192.0.2.99'
+  });
+  assert.equal(revokeOneBlocked.statusCode, 429, revokeOneBlocked.body);
+  assert.equal(revokeOneBlocked.json().error, 'action_rate_limited');
+});
