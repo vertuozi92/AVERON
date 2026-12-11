@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { checkRegistrationAttempt } from '../registration-guard.js';
 import { recordAuthLoginAttempt } from '../login-risk.js';
 import { checkPasswordSafety } from '../password-policy.js';
+import { checkApiActionLimit } from '../api-abuse-guard.js';
 import { decryptSecret, encryptSecret } from '../secret-crypto.js';
 
 type AuthUser = { id: string; email: string };
@@ -700,10 +701,25 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     } finally { client.release(); }
   });
 
-  app.post('/password/forgot', { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } }, async (request) => {
+  app.post('/password/forgot', { config: { rateLimit: { max: 20, timeWindow: '1 hour' } } }, async (request) => {
     const body = z.object({ email: z.string().trim().email().max(254) }).safeParse(request.body);
     if (!body.success) return { accepted: true };
     const email = body.data.email.toLowerCase();
+    // Enforce a shared quota across API instances. The helper stores only HMAC digests,
+    // so raw email addresses and IP addresses never enter the abuse-limits table.
+    try {
+      const limit = await checkApiActionLimit(email, request.ip, 'password-reset-request', {
+        userLimit: 3,
+        userWindowSeconds: 3600,
+        ipLimit: 20,
+        ipWindowSeconds: 3600
+      });
+      if (!limit.allowed) return { accepted: true };
+    } catch (error) {
+      // Fail closed: never send a recovery email when the shared abuse guard is unavailable.
+      app.log.warn({ err: error }, 'Password reset request guard unavailable; suppressing email');
+      return { accepted: true };
+    }
     const result = await db.query<{ id: string; username: string; email_verified_at: Date | null }>(
       'SELECT id,username,email_verified_at FROM users WHERE email_normalized=$1 LIMIT 1', [email]
     );
