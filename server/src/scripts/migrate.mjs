@@ -43,8 +43,20 @@ export async function assertFreshMigrationTarget(client) {
     flags.has_user_functions ||
     flags.has_non_default_extensions
   ) {
+    const relations = flags.has_user_relations
+      ? await client.query(`
+          SELECT n.nspname AS schema_name, c.relname AS relation_name, c.relkind
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+            AND left(n.nspname, 3) <> 'pg_'
+            AND c.relname <> 'averon_schema_migrations'
+          ORDER BY n.nspname, c.relname
+          LIMIT 10
+        `)
+      : { rows: [] };
     throw new Error(
-      `Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema: ${JSON.stringify(flags)}`
+      `Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema: ${JSON.stringify({ ...flags, relations: relations.rows })}`
     );
   }
 }
