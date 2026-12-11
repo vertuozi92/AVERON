@@ -137,7 +137,10 @@ before(async () => {
   execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
   // Without migration history, an existing schema must never be replayed automatically.
   await db.query('DROP TABLE averon_schema_migrations');
-  assert.throws(() => execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'pipe' }));
+  assert.throws(
+    () => execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'pipe' }),
+    error => String(error.stderr).includes('Database is not empty and has no AVERON migration history')
+  );
   await app.ready();
   const database = await db.query<{ ok: number }>('SELECT 1 AS ok');
   assert.equal(database.rows[0]?.ok, 1);
