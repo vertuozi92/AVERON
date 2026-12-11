@@ -1519,3 +1519,20 @@ test('email change requests share a destination-email quota across different acc
     config.EMAIL_FROM = originalEmailFrom;
   }
 });
+
+test('email verification confirmation quota is shared between GET and POST methods', async () => {
+  const token = 'invalid-verification-token-' + randomUUID();
+  const responses = [];
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    const method = attempt % 2 === 0 ? 'GET' : 'POST';
+    responses.push(await app.inject({
+      method,
+      url: method === 'GET' ? '/auth/email/verification/confirm?token=' + encodeURIComponent(token) : '/auth/email/verification/confirm',
+      payload: method === 'POST' ? { token } : undefined,
+      remoteAddress: `192.0.2.${130 + attempt}`
+    }));
+  }
+  assert.deepEqual(responses.slice(0, 10).map((response) => response.statusCode), Array(10).fill(400));
+  assert.equal(responses[10]?.statusCode, 429);
+  assert.equal(responses[10]?.headers['retry-after'] !== undefined, true);
+});
