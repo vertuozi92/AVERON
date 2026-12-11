@@ -843,7 +843,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return { sessions: result.rows.map((row: any) => ({ ...row, current: row.id === (request.authUser as (AuthUser & { sessionId: string }))!.sessionId })) };
   });
 
-  app.delete('/sessions/others', { preHandler: requireAuth }, async (request) => {
+  app.delete('/sessions/others', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const limited = await enforceSensitiveActionLimit(app, request, reply, 'sessions-revoke-others', { userLimit: 5, userWindowSeconds: 900, ipLimit: 15, ipWindowSeconds: 900 });
+    if (limited) return limited;
     const result = await db.query(
       'UPDATE refresh_sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL',
       [request.authUser!.id, (request.authUser as (AuthUser & { sessionId: string }))!.sessionId]
@@ -851,9 +853,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return { revoked: result.rowCount ?? 0 };
   });
 
-  app.delete('/sessions/:sessionId', { preHandler: requireAuth }, async (request, reply) => {
+  app.delete('/sessions/:sessionId', { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (request, reply) => {
     const params = sessionParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_session_id' });
+    const limited = await enforceSensitiveActionLimit(app, request, reply, 'sessions-revoke-one', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 60, ipWindowSeconds: 3600 });
+    if (limited) return limited;
     const result = await db.query(
       'UPDATE refresh_sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL',
       [params.data.sessionId, request.authUser!.id]
