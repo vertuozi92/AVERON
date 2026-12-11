@@ -1,10 +1,11 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { checkApiActionLimit } from '../api-abuse-guard.js';
 import { decryptSecret } from '../secret-crypto.js';
 
 type AuthUser = { id: string; email: string };
@@ -76,6 +77,29 @@ async function sendEmail(to: string, subject: string, html: string) {
   if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
 }
 
+async function enforceEmailActionLimit(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  identity: string,
+  action: string,
+  policy: { userLimit: number; userWindowSeconds: number; ipLimit: number; ipWindowSeconds: number }
+) {
+  try {
+    const limit = await checkApiActionLimit(identity, request.ip, action, policy);
+    if (limit.allowed) return null;
+    reply.header('Retry-After', String(limit.retryAfterSeconds));
+    return reply.code(429).send({
+      error: 'email_action_rate_limited',
+      scope: limit.scope,
+      retryAfterSeconds: limit.retryAfterSeconds
+    });
+  } catch (error) {
+    app.log.error({ err: error, action }, 'Shared email action rate-limit guard unavailable');
+    return reply.code(503).send({ error: 'security_rate_limit_unavailable' });
+  }
+}
+
 function actionUrl(path: string, token: string) {
   return config.PUBLIC_API_URL.replace(/\/+$/, '') + '/auth' + path + '?token=' + encodeURIComponent(token);
 }
@@ -109,6 +133,10 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     preHandler: requireAuth,
     config: { rateLimit: { max: 3, timeWindow: '1 hour' } }
   }, async (request, reply) => {
+    const limited = await enforceEmailActionLimit(app, request, reply, request.authUser!.id, 'email-verification-send', {
+      userLimit: 3, userWindowSeconds: 3600, ipLimit: 10, ipWindowSeconds: 3600
+    });
+    if (limited) return limited;
     const result = await db.query<{ id: string; email: string; email_verified_at: Date | null }>(
       'SELECT id,email,email_verified_at FROM users WHERE id=$1', [request.authUser!.id]
     );
@@ -136,6 +164,10 @@ export async function registerEmailRoutes(app: FastifyInstance) {
   }, async (request, reply) => {
     const query = z.object({ token: z.string().min(32).max(256) }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_input' });
+    const limited = await enforceEmailActionLimit(app, request, reply, sha256(query.data.token), 'email-verification-confirm', {
+      userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
+    });
+    if (limited) return limited;
     const result = await db.query(
       `UPDATE email_verification_tokens SET consumed_at=now()
        WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() RETURNING user_id`,
@@ -153,6 +185,10 @@ export async function registerEmailRoutes(app: FastifyInstance) {
   }, async (request, reply) => {
     const body = z.object({ token: z.string().min(32).max(256) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
+    const limited = await enforceEmailActionLimit(app, request, reply, sha256(body.data.token), 'email-verification-confirm', {
+      userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
+    });
+    if (limited) return limited;
     const result = await db.query(
       `UPDATE email_verification_tokens
        SET consumed_at=now()
@@ -194,6 +230,14 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       } catch { valid = false; }
       if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
     }
+    const accountLimit = await enforceEmailActionLimit(app, request, reply, account.id, 'email-change-request-account', {
+      userLimit: 3, userWindowSeconds: 3600, ipLimit: 10, ipWindowSeconds: 3600
+    });
+    if (accountLimit) return accountLimit;
+    const destinationLimit = await enforceEmailActionLimit(app, request, reply, newEmail, 'email-change-request-destination', {
+      userLimit: 3, userWindowSeconds: 3600, ipLimit: 10, ipWindowSeconds: 3600
+    });
+    if (destinationLimit) return destinationLimit;
     const exists = await db.query('SELECT 1 FROM users WHERE email_normalized=$1 AND id<>$2 LIMIT 1', [newEmail, account.id]);
     if (exists.rowCount) return reply.code(409).send({ error: 'email_already_in_use' });
     const token = randomBytes(32).toString('base64url');
@@ -231,6 +275,10 @@ export async function registerEmailRoutes(app: FastifyInstance) {
   }, async (request, reply) => {
     const query = z.object({ token: z.string().min(32).max(256) }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'invalid_input' });
+    const limited = await enforceEmailActionLimit(app, request, reply, sha256(query.data.token), 'email-change-confirm', {
+      userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
+    });
+    if (limited) return limited;
     const client = await db.connect();
     try {
       await client.query('BEGIN');
@@ -273,6 +321,10 @@ export async function registerEmailRoutes(app: FastifyInstance) {
   }, async (request, reply) => {
     const body = z.object({ token: z.string().min(32).max(256) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
+    const limited = await enforceEmailActionLimit(app, request, reply, sha256(body.data.token), 'email-change-confirm', {
+      userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
+    });
+    if (limited) return limited;
     const client = await db.connect();
     try {
       await client.query('BEGIN');
