@@ -1415,3 +1415,27 @@ test('session revocation endpoints enforce shared account quotas across IP addre
   assert.equal(revokeOneBlocked.statusCode, 429, revokeOneBlocked.body);
   assert.equal(revokeOneBlocked.json().error, 'action_rate_limited');
 });
+
+
+test('password login applies a shared email quota across source IP addresses', async () => {
+  const email = 'login_quota_' + randomUUID().slice(0, 8) + '@example.test';
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email, password: 'Definitely-Wrong-Password!' },
+      remoteAddress: `198.18.0.${attempt + 1}`
+    });
+    assert.equal(response.statusCode, 401, response.body);
+    assert.deepEqual(response.json(), { error: 'invalid_credentials' });
+  }
+  const blocked = await app.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { email, password: 'Definitely-Wrong-Password!' },
+    remoteAddress: '198.18.0.99'
+  });
+  assert.equal(blocked.statusCode, 429, blocked.body);
+  assert.equal(blocked.json().error, 'login_rate_limited');
+  assert.equal(blocked.headers['retry-after'], String(blocked.json().retryAfterSeconds));
+});
