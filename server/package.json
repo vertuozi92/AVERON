@@ -17,7 +17,7 @@
     "verify-database-backup": "node src/scripts/database-backup.mjs verify",
     "restore-database": "node src/scripts/database-backup.mjs restore",
     "cleanup-attachments": "tsx src/scripts/cleanup-attachments.ts",
-    "test:integration": "npm run migrate && tsx --test tests/*.integration.test.ts",
+    "test:integration": "npm run migrate && npm run migrate && tsx --test tests/*.integration.test.ts",
     "test:unit": "node --test tests/*.test.mjs",
     "migrate": "node src/scripts/migrate.mjs"
   },
