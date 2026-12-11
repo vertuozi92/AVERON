@@ -1603,3 +1603,69 @@ test('concurrent password reset requests leave only one active recovery token', 
     config.EMAIL_FROM = originalEmailFrom;
   }
 });
+
+test('email verification rolls back token consumption when the audit event cannot be written', async () => {
+  const username = 'verification_atomic_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const accessToken = await createAccessToken(userId, email);
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let emailBody = '';
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async (_url, init) => {
+    emailBody = String(init?.body ?? '');
+    return new Response('{}', { status: 200 });
+  };
+
+  const suffix = randomUUID().replace(/-/g, '');
+  const functionName = 'reject_email_verified_' + suffix;
+  const triggerName = 'reject_email_verified_' + suffix;
+  try {
+    const sent = await app.inject({
+      method: 'POST',
+      url: '/auth/email/verification/send',
+      headers: { authorization: `Bearer ${accessToken}` },
+      remoteAddress: '198.51.100.220'
+    });
+    assert.equal(sent.statusCode, 200, sent.body);
+    const tokenMatch = emailBody.match(/\/email\/verification\/confirm\?token=([^"]+)/);
+    assert.ok(tokenMatch, 'verification email must contain a confirmation token');
+    const verificationToken = decodeURIComponent(tokenMatch[1]!);
+
+    await db.query(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.event_type='email_verified' THEN RAISE EXCEPTION 'integration audit insert blocked'; END IF; RETURN NEW; END $$`);
+    await db.query(`CREATE TRIGGER ${triggerName} BEFORE INSERT ON account_security_events FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
+    const failed = await app.inject({
+      method: 'POST',
+      url: '/auth/email/verification/confirm',
+      payload: { token: verificationToken },
+      remoteAddress: '198.51.100.221'
+    });
+    assert.equal(failed.statusCode, 500);
+    assert.equal(
+      (await db.query('SELECT 1 FROM email_verification_tokens WHERE token_hash=$1 AND consumed_at IS NULL', [createHash('sha256').update(verificationToken).digest('hex')])).rowCount,
+      1,
+      'failed audit write must roll back token consumption'
+    );
+    assert.equal((await db.query('SELECT email_verified_at FROM users WHERE id=$1', [userId])).rows[0]?.email_verified_at, null);
+
+    await db.query(`DROP TRIGGER IF EXISTS ${triggerName} ON account_security_events`);
+    await db.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
+    const retried = await app.inject({
+      method: 'POST',
+      url: '/auth/email/verification/confirm',
+      payload: { token: verificationToken },
+      remoteAddress: '198.51.100.222'
+    });
+    assert.equal(retried.statusCode, 200, retried.body);
+    assert.ok((await db.query('SELECT email_verified_at FROM users WHERE id=$1', [userId])).rows[0]?.email_verified_at);
+  } finally {
+    await db.query(`DROP TRIGGER IF EXISTS ${triggerName} ON account_security_events`).catch(() => undefined);
+    await db.query(`DROP FUNCTION IF EXISTS ${functionName}()`).catch(() => undefined);
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
