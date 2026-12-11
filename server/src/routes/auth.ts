@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { SignJWT, jwtVerify } from 'jose';
@@ -158,6 +158,29 @@ async function requireAuth(request: FastifyRequest, reply: { code: (status: numb
     request.authUser = { id: payload.sub, email: payload.email, sessionId: payload.sid } as AuthUser;
   } catch {
     return reply.code(401).send({ error: 'unauthorized' });
+  }
+}
+
+
+async function enforceSensitiveActionLimit(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  action: string,
+  policy: { userLimit: number; userWindowSeconds: number; ipLimit: number; ipWindowSeconds: number }
+) {
+  try {
+    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, action, policy);
+    if (limit.allowed) return null;
+    reply.header('Retry-After', String(limit.retryAfterSeconds));
+    return reply.code(429).send({
+      error: 'action_rate_limited',
+      scope: limit.scope,
+      retryAfterSeconds: limit.retryAfterSeconds
+    });
+  } catch (error) {
+    app.log.error({ err: error, action }, 'Sensitive action rate-limit guard unavailable');
+    return reply.code(503).send({ error: 'security_rate_limit_unavailable' });
   }
 }
 
@@ -574,6 +597,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/2fa/recovery-codes/regenerate', { preHandler: requireAuth, config: { rateLimit: { max: 3, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ password:z.string().min(1).max(128), code:z.string().regex(/^\d{6}$/) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
+    const limited = await enforceSensitiveActionLimit(app, request, reply, '2fa-recovery-codes-regenerate', { userLimit: 3, userWindowSeconds: 900, ipLimit: 10, ipWindowSeconds: 900 });
+    if (limited) return limited;
     const client = await db.connect();
     let user: { id:string; email:string; email_verified_at:Date|null; password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean } | undefined;
     let codes:string[] = [];
@@ -650,6 +675,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/2fa/disable', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ password:z.string().min(1).max(128), code:z.string().min(6).max(32) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
+    const limited = await enforceSensitiveActionLimit(app, request, reply, '2fa-disable', { userLimit: 5, userWindowSeconds: 900, ipLimit: 15, ipWindowSeconds: 900 });
+    if (limited) return limited;
     const result = await db.query<{ password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
       'SELECT password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
     );
@@ -666,6 +693,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/password/change', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128), code: z.string().max(32).optional() }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
+    const limited = await enforceSensitiveActionLimit(app, request, reply, 'password-change', { userLimit: 5, userWindowSeconds: 900, ipLimit: 15, ipWindowSeconds: 900 });
+    if (limited) return limited;
     if (body.data.currentPassword === body.data.newPassword) return reply.code(400).send({ error: 'password_unchanged' });
     const result = await db.query<{ password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
       'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1', [request.authUser!.id]
