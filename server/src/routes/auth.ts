@@ -728,7 +728,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   });
 
   app.post('/2fa/enable', { preHandler: requireAuth }, async (request, reply) => {
-    const body = z.object({ code:z.string().regex(/^\\d{6}$/) }).safeParse(request.body);
+    const body = z.object({ code:z.string().regex(/^\d{6}$/) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
     const client = await db.connect();
     let codes:string[] = [];
