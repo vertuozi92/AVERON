@@ -253,6 +253,23 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const parsed = loginSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', details: parsed.error.flatten() });
     const email = parsed.data.email.toLowerCase();
+    // Shared account and network quotas apply before account lookup, preventing
+    // distributed password guessing without exposing whether an email exists.
+    try {
+      const limit = await checkApiActionLimit(email, request.ip, 'login-password', {
+        userLimit: 10,
+        userWindowSeconds: 900,
+        ipLimit: 40,
+        ipWindowSeconds: 900
+      });
+      if (!limit.allowed) {
+        reply.header('Retry-After', String(limit.retryAfterSeconds));
+        return reply.code(429).send({ error: 'login_rate_limited', retryAfterSeconds: limit.retryAfterSeconds });
+      }
+    } catch (error) {
+      app.log.error({ err: error }, 'Shared login rate-limit guard unavailable');
+      return reply.code(503).send({ error: 'login_rate_limit_unavailable' });
+    }
     const result = await db.query<{
       id: string; username: string; email: string; password_hash: string;
       two_factor_enabled: boolean; failed_login_attempts: number; login_locked_until: Date | null; security_hold_at: Date | null; email_verified_at: Date | null;
@@ -505,6 +522,23 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       if (payload.purpose !== 'averon-2fa-login' || typeof payload.sub !== 'string') {
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
+      }
+      try {
+        const limit = await checkApiActionLimit(payload.sub, request.ip, 'login-two-factor', {
+          userLimit: 5,
+          userWindowSeconds: 900,
+          ipLimit: 20,
+          ipWindowSeconds: 900
+        });
+        if (!limit.allowed) {
+          client.release();
+          reply.header('Retry-After', String(limit.retryAfterSeconds));
+          return reply.code(429).send({ error: 'two_factor_rate_limited', retryAfterSeconds: limit.retryAfterSeconds });
+        }
+      } catch (error) {
+        client.release();
+        app.log.error({ err: error }, 'Shared 2FA login rate-limit guard unavailable');
+        return reply.code(503).send({ error: 'two_factor_rate_limit_unavailable' });
       }
       await client.query('BEGIN');
       const challenge = await client.query(
