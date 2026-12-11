@@ -19,7 +19,7 @@ test('migration checksums are stable SHA-256 digests', () => {
 test('migration runner refuses an existing schema without migration history', async () => {
   await assert.rejects(
     assertFreshMigrationTarget({
-      async query() { return { rows: [{ has_existing_objects: true }] }; }
+      async query() { return { rows: [{ has_user_relations: true }] }; }
     }),
     /no AVERON migration history/
   );
