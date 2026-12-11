@@ -694,33 +694,78 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   });
 
   app.post('/2fa/setup', { preHandler: requireAuth }, async (request, reply) => {
-    const result = await db.query<{ email:string; two_factor_enabled:boolean }>('SELECT email,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]);
-    const user = result.rows[0];
-    if (!user) return reply.code(404).send({ error: 'user_not_found' });
-    if (user.two_factor_enabled) return reply.code(409).send({ error: 'two_factor_already_enabled' });
-    const secret = base32Encode(randomBytes(20));
-    await db.query('UPDATE users SET two_factor_pending_secret=$2 WHERE id=$1', [request.authUser!.id, encryptSecret(secret)]);
-    const label = encodeURIComponent('AVERON:' + user.email);
+    const client = await db.connect();
+    let email = '';
+    let secret = '';
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ email:string; two_factor_enabled:boolean }>(
+        'SELECT email,two_factor_enabled FROM users WHERE id=$1 AND security_hold_at IS NULL FOR UPDATE',
+        [request.authUser!.id]
+      );
+      const user = result.rows[0];
+      if (!user) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
+      if (user.two_factor_enabled) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'two_factor_already_enabled' });
+      }
+      email = user.email;
+      secret = base32Encode(randomBytes(20));
+      await client.query('UPDATE users SET two_factor_pending_secret=$2 WHERE id=$1', [request.authUser!.id, encryptSecret(secret)]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    const label = encodeURIComponent('AVERON:' + email);
     const issuer = encodeURIComponent('AVERON');
     return { secret, otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30` };
   });
 
   app.post('/2fa/enable', { preHandler: requireAuth }, async (request, reply) => {
-    const body = z.object({ code:z.string().regex(/^\d{6}$/) }).safeParse(request.body);
+    const body = z.object({ code:z.string().regex(/^\\d{6}$/) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
-    const result = await db.query<{ two_factor_pending_secret:string|null; two_factor_enabled:boolean }>(
-      'SELECT two_factor_pending_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
-    );
-    const user = result.rows[0];
-    if (!user?.two_factor_pending_secret || user.two_factor_enabled) return reply.code(409).send({ error:'two_factor_setup_not_started' });
-    let secret = '';
-    try { secret = decryptSecret(user.two_factor_pending_secret); } catch { return reply.code(400).send({ error:'invalid_pending_secret' }); }
-    if (!verifyTotp(secret, body.data.code)) return reply.code(400).send({ error:'invalid_two_factor_code' });
-    const codes = makeRecoveryCodes();
-    await db.query(
-      'UPDATE users SET two_factor_enabled=true,two_factor_secret=two_factor_pending_secret,two_factor_pending_secret=NULL,two_factor_recovery_hashes=$2 WHERE id=$1',
-      [request.authUser!.id, codes.map((code) => sha256(code.replace(/-/g,'')))]
-    );
+    const client = await db.connect();
+    let codes:string[] = [];
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ two_factor_pending_secret:string|null; two_factor_enabled:boolean }>(
+        'SELECT two_factor_pending_secret,two_factor_enabled FROM users WHERE id=$1 AND security_hold_at IS NULL FOR UPDATE',
+        [request.authUser!.id]
+      );
+      const user = result.rows[0];
+      if (!user?.two_factor_pending_secret || user.two_factor_enabled) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error:'two_factor_setup_not_started' });
+      }
+      let secret = '';
+      try {
+        secret = decryptSecret(user.two_factor_pending_secret);
+      } catch {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error:'invalid_pending_secret' });
+      }
+      if (!verifyTotp(secret, body.data.code)) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error:'invalid_two_factor_code' });
+      }
+      codes = makeRecoveryCodes();
+      await client.query(
+        'UPDATE users SET two_factor_enabled=true,two_factor_secret=two_factor_pending_secret,two_factor_pending_secret=NULL,two_factor_recovery_hashes=$2 WHERE id=$1',
+        [request.authUser!.id, codes.map((code) => sha256(code.replace(/-/g,'')))]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     return { enabled:true, recoveryCodes:codes };
   });
 
@@ -729,16 +774,43 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
     const limited = await enforceSensitiveActionLimit(app, request, reply, '2fa-disable', { userLimit: 5, userWindowSeconds: 900, ipLimit: 15, ipWindowSeconds: 900 });
     if (limited) return limited;
-    const result = await db.query<{ password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
-      'SELECT password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
-    );
-    const user = result.rows[0];
-    if (!user || !(await argon2.verify(user.password_hash, body.data.password))) return reply.code(401).send({ error:'invalid_credentials' });
-    if (!user.two_factor_enabled || !user.two_factor_secret) return reply.code(409).send({ error:'two_factor_not_enabled' });
-    let valid = false;
-    try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
-    if (!valid) return reply.code(401).send({ error:'invalid_two_factor_code' });
-    await db.query('UPDATE users SET two_factor_enabled=false,two_factor_secret=NULL,two_factor_pending_secret=NULL,two_factor_recovery_hashes=ARRAY[]::text[] WHERE id=$1', [request.authUser!.id]);
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
+        'SELECT password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1 AND security_hold_at IS NULL FOR UPDATE',
+        [request.authUser!.id]
+      );
+      const user = result.rows[0];
+      if (!user || !(await argon2.verify(user.password_hash, body.data.password))) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error:'invalid_credentials' });
+      }
+      if (!user.two_factor_enabled || !user.two_factor_secret) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error:'two_factor_not_enabled' });
+      }
+      let valid = false;
+      try {
+        valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code);
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error:'invalid_two_factor_code' });
+      }
+      await client.query(
+        'UPDATE users SET two_factor_enabled=false,two_factor_secret=NULL,two_factor_pending_secret=NULL,two_factor_recovery_hashes=ARRAY[]::text[] WHERE id=$1',
+        [request.authUser!.id]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     return { disabled:true };
   });
 
