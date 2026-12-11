@@ -1327,6 +1327,8 @@ test('password reset requests enforce a shared per-email quota without revealing
 
 test('sensitive account security actions enforce shared account quotas across IP addresses', async () => {
   const userId = await createUser('sensitive_quota_' + randomUUID().slice(0, 8), 'sensitive_quota_' + randomUUID().slice(0, 8) + '@example.test');
+  const passwordHash = await argon2.hash('Integration-Only-Password-123!', { type: argon2.argon2id });
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, passwordHash]);
   const token = await createAccessToken(userId, 'sensitive_quota@example.test');
   const headers = { authorization: `Bearer ${token}` };
 
