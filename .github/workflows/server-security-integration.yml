@@ -36,6 +36,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.13.1
+      - name: Install PostgreSQL 17 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
       - name: Install server test dependencies
         working-directory: server
         run: npm install --ignore-scripts --no-audit --no-fund --no-package-lock
@@ -45,6 +52,9 @@ jobs:
       - name: Run server unit tests
         working-directory: server
         run: npm run test:unit
-      - name: Run PostgreSQL attachment and API integration tests
+      - name: Run PostgreSQL attachment, API, and backup recovery integration tests
         working-directory: server
-        run: npm run test:integration
+        run: |
+          pg_dump --version
+          pg_restore --version
+          npm run test:integration
