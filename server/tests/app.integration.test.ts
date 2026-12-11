@@ -1803,6 +1803,7 @@ test('a 2FA recovery code can complete only one of two concurrent login challeng
     const token = await new SignJWT({ purpose: 'averon-2fa-login' })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(userId)
+      .setJti(randomUUID())
       .setIssuedAt()
       .setExpirationTime('5m')
       .sign(config.jwtSecret);
