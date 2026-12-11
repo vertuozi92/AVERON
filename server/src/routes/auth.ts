@@ -63,6 +63,17 @@ function verifyTotp(secret: string, code: string) {
   }
   return false;
 }
+function matchingTotpStep(secret: string, code: string, timestamp = Date.now()) {
+  if (!/^\d{6}$/.test(code)) return null;
+  const currentStep = Math.floor(timestamp / 30000);
+  for (const drift of [-1, 0, 1]) {
+    const step = currentStep + drift;
+    const expected = Buffer.from(totp(secret, step * 30000));
+    const supplied = Buffer.from(code);
+    if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) return step;
+  }
+  return null;
+}
 function makeRecoveryCodes() {
   return Array.from({ length: 10 }, () => randomBytes(5).toString('hex').toUpperCase().match(/.{1,5}/g)!.join('-'));
 }
@@ -579,7 +590,16 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(401).send({ error: 'invalid_challenge' });
       }
       let valid = false;
-      try { valid = verifyTotp(decryptSecret(account.two_factor_secret), body.data.code); } catch { valid = false; }
+      try {
+        const step = matchingTotpStep(decryptSecret(account.two_factor_secret), body.data.code);
+        if (step !== null) {
+          const consumed = await client.query(
+            'UPDATE users SET two_factor_last_used_step=$2 WHERE id=$1 AND (two_factor_last_used_step IS NULL OR two_factor_last_used_step<$2) RETURNING id',
+            [account.id, step]
+          );
+          valid = !!consumed.rowCount;
+        }
+      } catch { valid = false; }
       if (!valid) {
         const recoveryHash = sha256(body.data.code.replace(/-/g, '').toUpperCase());
         const consumed = await client.query(
