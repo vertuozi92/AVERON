@@ -35,6 +35,37 @@ export async function runMigrations(pool, migrations) {
   try {
     await client.query('SELECT pg_advisory_lock($1, $2)', [MIGRATION_LOCK_CLASS, MIGRATION_LOCK_ID]);
     locked = true;
+    const history = await client.query(
+      "SELECT to_regclass('public.averon_schema_migrations') IS NOT NULL AS exists"
+    );
+    if (!history.rows[0]?.exists) {
+      const existing = await client.query(`
+        SELECT
+          EXISTS (
+            SELECT 1 FROM pg_namespace
+            WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+              AND nspname NOT LIKE 'pg_toast%'
+          ) OR EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND n.nspname NOT LIKE 'pg_toast%'
+          ) OR EXISTS (
+            SELECT 1
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          ) OR EXISTS (
+            SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
+          ) AS has_existing_objects
+      `);
+      if (existing.rows[0]?.has_existing_objects) {
+        throw new Error(
+          'Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema.'
+        );
+      }
+    }
     await client.query(`
       CREATE TABLE IF NOT EXISTS averon_schema_migrations (
         migration_name TEXT PRIMARY KEY,
