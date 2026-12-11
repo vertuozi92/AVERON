@@ -123,13 +123,13 @@ export async function assertEmptyRestoreTarget(pool) {
       EXISTS (
         SELECT 1 FROM pg_namespace
         WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
-          AND nspname NOT LIKE 'pg_toast%'
+          AND left(nspname, 3) <> 'pg_'
       ) OR EXISTS (
         SELECT 1
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND n.nspname NOT LIKE 'pg_toast%'
+          AND left(n.nspname, 3) <> 'pg_'
       ) OR EXISTS (
         SELECT 1
         FROM pg_proc p
