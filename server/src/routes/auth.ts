@@ -789,14 +789,38 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       app.log.warn({ err: error }, 'Password reset request guard unavailable; suppressing email');
       return { accepted: true };
     }
-    const result = await db.query<{ id: string; username: string; email_verified_at: Date | null }>(
-      'SELECT id,username,email_verified_at FROM users WHERE email_normalized=$1 LIMIT 1', [email]
+    const found = await db.query<{ id: string }>(
+      'SELECT id FROM users WHERE email_normalized=$1 LIMIT 1', [email]
     );
-    const user = result.rows[0];
-    if (user && user.email_verified_at && config.RESEND_API_KEY) {
+    const userId = found.rows[0]?.id;
+    if (userId && config.RESEND_API_KEY) {
       const token = randomBytes(32).toString('base64url');
-      await db.query('DELETE FROM password_reset_tokens WHERE expires_at < now() OR consumed_at IS NOT NULL');
-      await db.query('INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES ($1,$2,now()+interval \'30 minutes\')', [user.id, sha256(token)]);
+      const client = await db.connect();
+      let user: { id: string; username: string; email: string; email_verified_at: Date | null } | undefined;
+      try {
+        await client.query('BEGIN');
+        const locked = await client.query<{ id: string; username: string; email: string; email_verified_at: Date | null }>(
+          'SELECT id,username,email,email_verified_at FROM users WHERE id=$1 FOR UPDATE', [userId]
+        );
+        user = locked.rows[0];
+        if (!user || !user.email_verified_at) {
+          await client.query('COMMIT');
+          return { accepted: true };
+        }
+        // Keep only one active recovery link for the account. The account lock
+        // serializes concurrent requests across every API instance.
+        await client.query('DELETE FROM password_reset_tokens WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL', [user.id]);
+        await client.query(
+          'INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES ($1,$2,now()+interval \'30 minutes\')',
+          [user.id, sha256(token)]
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
       const resetUrl = config.PUBLIC_APP_URL.replace(/\/+$/, '') + '/password/reset?token=' + encodeURIComponent(token);
       try {
         const response = await fetch('https://api.resend.com/emails', {
@@ -811,9 +835,13 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         });
         if (!response.ok) throw new Error('Email provider returned HTTP ' + response.status);
       } catch (error) {
+        await db.query(
+          'UPDATE password_reset_tokens SET consumed_at=now() WHERE token_hash=$1 AND consumed_at IS NULL',
+          [sha256(token)]
+        ).catch((cleanupError) => app.log.error({ err: cleanupError }, 'Failed to invalidate undelivered password reset token'));
         app.log.error({ err: error }, 'Failed to send password reset email');
       }
-    } else if (user) {
+    } else if (userId) {
       app.log.warn('Password reset requested but RESEND_API_KEY is not configured');
     }
     return { accepted: true };
@@ -822,6 +850,18 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/password/reset', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ token: z.string().min(32).max(256), password: z.string().min(12).max(128), code: z.string().max(32).optional() }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
+    try {
+      const limit = await checkApiActionLimit(sha256(body.data.token), request.ip, 'password-reset-confirm', {
+        userLimit: 8, userWindowSeconds: 900, ipLimit: 30, ipWindowSeconds: 900
+      });
+      if (!limit.allowed) {
+        reply.header('Retry-After', String(limit.retryAfterSeconds));
+        return reply.code(429).send({ error: 'password_reset_rate_limited', retryAfterSeconds: limit.retryAfterSeconds });
+      }
+    } catch (error) {
+      app.log.error({ err: error }, 'Password reset confirmation guard unavailable');
+      return reply.code(503).send({ error: 'password_reset_rate_limit_unavailable' });
+    }
     const passwordSafety = await checkPasswordSafety(body.data.password);
     if (!passwordSafety.allowed) return reply.code(400).send({ error: 'password_compromised', message: 'Этот пароль найден в известных утечках или входит в список слишком простых паролей. Выбери другой.' });
     const client = await db.connect();
