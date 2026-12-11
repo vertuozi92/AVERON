@@ -1354,17 +1354,17 @@ test('sensitive account security actions enforce shared account quotas across IP
     assert.ok(blocked.json().retryAfterSeconds > 0);
   };
 
-  await runAttempts('/password/change', {
+  await runAttempts('/auth/password/change', {
     currentPassword: 'Definitely-Wrong-Password!',
     newPassword: 'New-Integration-Password-2026!'
   }, 5, 'password change');
 
-  await runAttempts('/2fa/disable', {
+  await runAttempts('/auth/2fa/disable', {
     password: 'Definitely-Wrong-Password!',
     code: '123456'
   }, 5, '2FA disable');
 
-  await runAttempts('/2fa/recovery-codes/regenerate', {
+  await runAttempts('/auth/2fa/recovery-codes/regenerate', {
     password: 'Definitely-Wrong-Password!',
     code: '123456'
   }, 3, 'recovery-code regeneration');
