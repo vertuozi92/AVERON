@@ -1840,6 +1840,51 @@ test('concurrent 2FA enable requests can activate the pending secret only once',
   assert.equal(account?.recovery_count, 10);
 });
 
+test('the same TOTP time step can complete only one concurrent login challenge', async () => {
+  const username = 'twofa_totp_replay_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const secret = 'JBSWY3DPEHPK3PXP';
+  await db.query(
+    'UPDATE users SET two_factor_enabled=true,two_factor_secret=$2 WHERE id=$1',
+    [userId, encryptSecret(secret)]
+  );
+  const code = integrationTotp(secret);
+  const challengeTokens = await Promise.all([0, 1].map(async () => {
+    const token = await new SignJWT({ purpose: 'averon-2fa-login' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(userId)
+      .setJti(randomUUID())
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(config.jwtSecret);
+    await db.query(
+      'INSERT INTO two_factor_login_challenges(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval \'5 minutes\')',
+      [createHash('sha256').update(token).digest('hex'), userId]
+    );
+    return token;
+  }));
+
+  const responses = await Promise.all(challengeTokens.map((challengeToken, index) => app.inject({
+    method: 'POST',
+    url: '/auth/2fa/verify-login',
+    payload: { challengeToken, code },
+    remoteAddress: `203.0.113.${230 + index}`
+  })));
+
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 401]);
+  const account = (await db.query(
+    'SELECT two_factor_last_used_step FROM users WHERE id=$1',
+    [userId]
+  )).rows[0];
+  assert.notEqual(account?.two_factor_last_used_step, null, 'the accepted TOTP time step must be recorded');
+  assert.equal(
+    (await db.query('SELECT count(*)::int AS count FROM refresh_sessions WHERE user_id=$1 AND revoked_at IS NULL', [userId])).rows[0]?.count,
+    1,
+    'only one concurrent request may create a session from the same TOTP code'
+  );
+});
+
 test('a 2FA recovery code can complete only one of two concurrent login challenges', async () => {
   const username = 'twofa_recovery_' + randomUUID().slice(0, 8);
   const email = username + '@example.test';
