@@ -1742,7 +1742,7 @@ test('concurrent password reset confirmations consume the recovery token and rev
       remoteAddress: '203.0.113.220'
     });
     assert.equal(requested.statusCode, 200, requested.body);
-    const tokenMatch = resetEmailHtml.match(/reset\\?token=([^"&]+)/);
+    const tokenMatch = resetEmailHtml.match(/token=([A-Za-z0-9_-]{32,})/);
     assert.ok(tokenMatch, 'recovery email must contain a password reset token');
     const resetToken = decodeURIComponent(tokenMatch[1]!);
 
