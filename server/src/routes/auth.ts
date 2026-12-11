@@ -862,17 +862,41 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     );
     const user = result.rows[0];
     if (!user || !(await argon2.verify(user.password_hash, body.data.currentPassword))) return reply.code(401).send({ error: 'invalid_credentials' });
-    if (user.two_factor_enabled) {
-      let valid = false;
-      try { valid = !!body.data.code && !!user.two_factor_secret && verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
-      if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
-    }
     const passwordSafety = await checkPasswordSafety(body.data.newPassword);
     if (!passwordSafety.allowed) return reply.code(400).send({ error: 'password_compromised', message: 'Этот пароль найден в известных утечках или входит в список слишком простых паролей. Выбери другой.' });
     const passwordHash = await argon2.hash(body.data.newPassword, { type: argon2.argon2id });
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+      const lockedUser = await client.query<{ password_hash:string; two_factor_enabled:boolean; two_factor_secret:string|null }>(
+        'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 AND security_hold_at IS NULL FOR UPDATE',
+        [request.authUser!.id]
+      );
+      const currentUser = lockedUser.rows[0];
+      if (!currentUser || !(await argon2.verify(currentUser.password_hash, body.data.currentPassword))) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error:'invalid_credentials' });
+      }
+      if (currentUser.two_factor_enabled) {
+        let step:number|null = null;
+        try {
+          if (body.data.code && currentUser.two_factor_secret) {
+            step = matchingTotpStep(decryptSecret(currentUser.two_factor_secret), body.data.code);
+          }
+        } catch { step = null; }
+        if (step === null) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error:'invalid_two_factor_code' });
+        }
+        const consumed = await client.query(
+          'UPDATE users SET two_factor_last_used_step=$2 WHERE id=$1 AND (two_factor_last_used_step IS NULL OR two_factor_last_used_step<$2) RETURNING id',
+          [request.authUser!.id, step]
+        );
+        if (!consumed.rowCount) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error:'invalid_two_factor_code' });
+        }
+      }
       await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [request.authUser!.id, passwordHash]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [request.authUser!.id]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
@@ -1015,7 +1039,18 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       }
       if (account.two_factor_enabled) {
         let valid = false;
-        try { valid = !!body.data.code && !!account.two_factor_secret && verifyTotp(decryptSecret(account.two_factor_secret), body.data.code); } catch { valid = false; }
+        try {
+          if (body.data.code && account.two_factor_secret) {
+            const step = matchingTotpStep(decryptSecret(account.two_factor_secret), body.data.code);
+            if (step !== null) {
+              const consumed = await client.query(
+                'UPDATE users SET two_factor_last_used_step=$2 WHERE id=$1 AND (two_factor_last_used_step IS NULL OR two_factor_last_used_step<$2) RETURNING id',
+                [reset.user_id, step]
+              );
+              valid = !!consumed.rowCount;
+            }
+          }
+        } catch { valid = false; }
         if (!valid && body.data.code) {
           const recoveryHash = sha256(body.data.code.replace(/-/g, '').toUpperCase());
           const consumed = await client.query('UPDATE users SET two_factor_recovery_hashes=array_remove(two_factor_recovery_hashes,$2) WHERE id=$1 AND $2=ANY(two_factor_recovery_hashes) RETURNING id', [reset.user_id, recoveryHash]);
