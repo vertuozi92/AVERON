@@ -1275,3 +1275,51 @@ test('account deletion rolls back when the database rejects user removal', async
     await db.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
   }
 });
+
+
+test('password reset requests enforce a shared per-email quota without revealing account state', async () => {
+  const email = `reset_quota_${randomUUID()}@example.test`;
+  const userId = await createUser('reset_quota_' + randomUUID().slice(0, 8), email);
+  await db.query('UPDATE users SET email_verified_at=now() WHERE id=$1', [userId]);
+
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let sentEmails = 0;
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async () => {
+    sentEmails += 1;
+    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const responses = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/auth/password/forgot',
+        payload: { email },
+        remoteAddress: `192.0.2.${40 + attempt}`
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      responses.push(response.json());
+    }
+
+    assert.deepEqual(responses, [
+      { accepted: true },
+      { accepted: true },
+      { accepted: true },
+      { accepted: true }
+    ]);
+    assert.equal(sentEmails, 3, 'fourth request must be suppressed by the shared email quota');
+    assert.equal(
+      (await db.query('SELECT count(*)::int AS count FROM password_reset_tokens WHERE user_id=$1', [userId])).rows[0]?.count,
+      3
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
