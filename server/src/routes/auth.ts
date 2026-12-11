@@ -54,15 +54,6 @@ function totp(secret: string, timestamp = Date.now()) {
   const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16) | ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
   return String(binary % 1_000_000).padStart(6, '0');
 }
-function verifyTotp(secret: string, code: string) {
-  if (!/^\d{6}$/.test(code)) return false;
-  for (const drift of [-1, 0, 1]) {
-    const expected = totp(secret, Date.now() + drift * 30000);
-    const a = Buffer.from(expected), b = Buffer.from(code);
-    if (a.length === b.length && timingSafeEqual(a, b)) return true;
-  }
-  return false;
-}
 function matchingTotpStep(secret: string, code: string, timestamp = Date.now()) {
   if (!/^\d{6}$/.test(code)) return null;
   const currentStep = Math.floor(timestamp / 30000);
