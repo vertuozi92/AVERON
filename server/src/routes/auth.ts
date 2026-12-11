@@ -828,7 +828,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           headers: { Authorization: 'Bearer ' + config.RESEND_API_KEY, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             from: config.EMAIL_FROM,
-            to: [email],
+            to: [user.email],
             subject: 'Сброс пароля AVERON',
             html: '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Сброс пароля AVERON</h2><p>Здравствуйте, ' + user.username.replace(/[&<>"]/g, '') + '.</p><p>Для создания нового пароля перейдите по ссылке. Она действует 30 минут и используется один раз.</p><p><a href="' + resetUrl + '">Сбросить пароль</a></p><p>Если вы не запрашивали сброс, просто проигнорируйте это письмо.</p></div>'
           })
@@ -867,20 +867,31 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const tokenResult = await client.query<{ id: string; user_id: string }>(
-        'SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+      const candidate = await client.query<{ id: string; user_id: string }>(
+        'SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()',
         [sha256(body.data.token)]
+      );
+      const candidateReset = candidate.rows[0];
+      if (!candidateReset) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
+      }
+      // Lock account first, then re-check and lock its token. Issuance uses
+      // the same account-first order before replacing older recovery links.
+      const accountResult = await client.query<{ two_factor_enabled: boolean; two_factor_secret: string | null; two_factor_recovery_hashes: string[]; security_hold_at: Date | null }>(
+        'SELECT two_factor_enabled,two_factor_secret,two_factor_recovery_hashes,security_hold_at FROM users WHERE id=$1 FOR UPDATE', [candidateReset.user_id]
+      );
+      const account = accountResult.rows[0];
+      if (!account) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'invalid_or_expired_reset_token' }); }
+      const tokenResult = await client.query<{ id: string; user_id: string }>(
+        'SELECT id,user_id FROM password_reset_tokens WHERE id=$1 AND token_hash=$2 AND user_id=$3 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+        [candidateReset.id, sha256(body.data.token), candidateReset.user_id]
       );
       const reset = tokenResult.rows[0];
       if (!reset) {
         await client.query('ROLLBACK');
         return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
       }
-      const accountResult = await client.query<{ two_factor_enabled: boolean; two_factor_secret: string | null; two_factor_recovery_hashes: string[]; security_hold_at: Date | null }>(
-        'SELECT two_factor_enabled,two_factor_secret,two_factor_recovery_hashes,security_hold_at FROM users WHERE id=$1 FOR UPDATE', [reset.user_id]
-      );
-      const account = accountResult.rows[0];
-      if (!account) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'invalid_or_expired_reset_token' }); }
       if (account.two_factor_enabled) {
         let valid = false;
         try { valid = !!body.data.code && !!account.two_factor_secret && verifyTotp(decryptSecret(account.two_factor_secret), body.data.code); } catch { valid = false; }
