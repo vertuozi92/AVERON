@@ -1314,8 +1314,8 @@ test('password reset requests enforce a shared per-email quota without revealing
     ]);
     assert.equal(sentEmails, 3, 'fourth request must be suppressed by the shared email quota');
     assert.equal(
-      (await db.query('SELECT count(*)::int AS count FROM password_reset_tokens WHERE user_id=$1', [userId])).rows[0]?.count,
-      3
+      (await db.query('SELECT count(*)::int AS count FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL AND expires_at>now()', [userId])).rows[0]?.count,
+      1
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -1612,11 +1612,12 @@ test('email verification rolls back token consumption when the audit event canno
   const originalFetch = globalThis.fetch;
   const originalApiKey = config.RESEND_API_KEY;
   const originalEmailFrom = config.EMAIL_FROM;
-  let emailBody = '';
+  let emailHtml = '';
   config.RESEND_API_KEY = 're_integration_test_key';
   config.EMAIL_FROM = 'AVERON <test@example.test>';
   globalThis.fetch = async (_url, init) => {
-    emailBody = String(init?.body ?? '');
+    const payload = JSON.parse(String(init?.body ?? '{}')) as { html?: string };
+    emailHtml = payload.html ?? '';
     return new Response('{}', { status: 200 });
   };
 
@@ -1631,7 +1632,7 @@ test('email verification rolls back token consumption when the audit event canno
       remoteAddress: '198.51.100.220'
     });
     assert.equal(sent.statusCode, 200, sent.body);
-    const tokenMatch = emailBody.match(/\/email\/verification\/confirm\?token=([^"]+)/);
+    const tokenMatch = emailHtml.match(/\/email\/verification\/confirm\?token=([^"&]+)/);
     assert.ok(tokenMatch, 'verification email must contain a confirmation token');
     const verificationToken = decodeURIComponent(tokenMatch[1]!);
 
@@ -1643,7 +1644,7 @@ test('email verification rolls back token consumption when the audit event canno
       payload: { token: verificationToken },
       remoteAddress: '198.51.100.221'
     });
-    assert.equal(failed.statusCode, 500);
+    assert.equal(failed.statusCode, 500, failed.body);
     assert.equal(
       (await db.query('SELECT 1 FROM email_verification_tokens WHERE token_hash=$1 AND consumed_at IS NULL', [createHash('sha256').update(verificationToken).digest('hex')])).rowCount,
       1,
