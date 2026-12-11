@@ -16,25 +16,35 @@ export async function assertFreshMigrationTarget(client) {
         SELECT 1 FROM pg_namespace
         WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
           AND left(nspname, 3) <> 'pg_'
-      ) OR EXISTS (
+      ) AS has_user_schemas,
+      EXISTS (
         SELECT 1
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND left(n.nspname, 3) <> 'pg_'
           AND c.relname <> 'averon_schema_migrations'
-      ) OR EXISTS (
+      ) AS has_user_relations,
+      EXISTS (
         SELECT 1
         FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-      ) OR EXISTS (
+          AND left(n.nspname, 3) <> 'pg_'
+      ) AS has_user_functions,
+      EXISTS (
         SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
-      ) AS has_existing_objects
+      ) AS has_non_default_extensions
   `);
-  if (existing.rows[0]?.has_existing_objects) {
+  const flags = existing.rows[0] ?? {};
+  if (
+    flags.has_user_schemas ||
+    flags.has_user_relations ||
+    flags.has_user_functions ||
+    flags.has_non_default_extensions
+  ) {
     throw new Error(
-      'Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema.'
+      `Database is not empty and has no AVERON migration history. Refusing to apply migrations to an existing schema: ${JSON.stringify(flags)}`
     );
   }
 }
