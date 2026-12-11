@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
@@ -59,6 +59,29 @@ async function createAccessToken(userId: string, email: string) {
     .sign(config.jwtSecret);
 }
 
+
+function integrationTotp(secret: string, timestamp = Date.now()) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const char of secret) {
+    const index = alphabet.indexOf(char);
+    if (index < 0) throw new Error('Invalid test TOTP secret');
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(BigInt(Math.floor(timestamp / 30000)));
+  const digest = createHmac('sha1', Buffer.from(bytes)).update(message).digest();
+  const offset = digest[digest.length - 1]! & 15;
+  const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16) | ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
 
 async function createSessionCredentials(userId: string, email: string) {
   const sessionId = randomUUID();
@@ -1787,6 +1810,35 @@ test('concurrent password reset confirmations consume the recovery token and rev
   }
 });
 
+
+test('concurrent 2FA enable requests can activate the pending secret only once', async () => {
+  const username = 'twofa_enable_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const secret = 'JBSWY3DPEHPK3PXP';
+  await db.query(
+    'UPDATE users SET two_factor_pending_secret=$2 WHERE id=$1',
+    [userId, encryptSecret(secret)]
+  );
+  const accessToken = await createAccessToken(userId, email);
+  const code = integrationTotp(secret);
+
+  const responses = await Promise.all([0, 1].map(() => app.inject({
+    method: 'POST',
+    url: '/auth/2fa/enable',
+    headers: { authorization: `Bearer ${accessToken}` },
+    payload: { code }
+  })));
+
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 409]);
+  const account = (await db.query(
+    'SELECT two_factor_enabled,two_factor_pending_secret,cardinality(two_factor_recovery_hashes)::int AS recovery_count FROM users WHERE id=$1',
+    [userId]
+  )).rows[0];
+  assert.equal(account?.two_factor_enabled, true);
+  assert.equal(account?.two_factor_pending_secret, null);
+  assert.equal(account?.recovery_count, 10);
+});
 
 test('a 2FA recovery code can complete only one of two concurrent login challenges', async () => {
   const username = 'twofa_recovery_' + randomUUID().slice(0, 8);
