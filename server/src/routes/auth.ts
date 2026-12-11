@@ -547,11 +547,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(503).send({ error: 'two_factor_rate_limit_unavailable' });
       }
       await client.query('BEGIN');
-      const challenge = await client.query(
-        'SELECT token_hash FROM two_factor_login_challenges WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+      // Read the challenge without locking, then acquire locks in the global
+      // account -> challenge order. Password reset uses the same order before
+      // deleting outstanding 2FA challenges, avoiding a challenge/account deadlock.
+      const candidateChallenge = await client.query(
+        'SELECT token_hash FROM two_factor_login_challenges WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now()',
         [sha256(body.data.challengeToken), payload.sub]
       );
-      if (!challenge.rowCount) {
+      if (!candidateChallenge.rowCount) {
         await client.query('ROLLBACK');
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
@@ -562,6 +565,15 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       );
       const account = result.rows[0];
       if (!account || !account.two_factor_secret || account.security_hold_at) {
+        await client.query('ROLLBACK');
+        client.release();
+        return reply.code(401).send({ error: 'invalid_challenge' });
+      }
+      const challenge = await client.query(
+        'SELECT token_hash FROM two_factor_login_challenges WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+        [sha256(body.data.challengeToken), account.id]
+      );
+      if (!challenge.rowCount) {
         await client.query('ROLLBACK');
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
