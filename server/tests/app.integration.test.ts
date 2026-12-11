@@ -1673,7 +1673,7 @@ test('email verification rolls back token consumption when the audit event canno
 
 
 test('concurrent email change confirmations consume the token and revoke sessions only once', async () => {
-  const username = 'email_change_confirm_race_' + randomUUID().slice(0, 8);
+  const username = 'ec_race_' + randomUUID().slice(0, 8);
   const email = username + '@example.test';
   const newEmail = 'changed_' + randomUUID().slice(0, 8) + '@example.test';
   const userId = await createUser(username, email);
