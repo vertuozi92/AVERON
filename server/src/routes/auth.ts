@@ -690,7 +690,16 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         return reply.code(409).send({error:'two_factor_not_enabled'});
       }
       let valid=false;
-      try { valid=verifyTotp(decryptSecret(user.two_factor_secret),body.data.code); } catch { valid=false; }
+      try {
+        const step = matchingTotpStep(decryptSecret(user.two_factor_secret), body.data.code);
+        if (step !== null) {
+          const consumed = await client.query(
+            'UPDATE users SET two_factor_last_used_step=$2 WHERE id=$1 AND (two_factor_last_used_step IS NULL OR two_factor_last_used_step<$2) RETURNING id',
+            [user.id, step]
+          );
+          valid = !!consumed.rowCount;
+        }
+      } catch { valid=false; }
       if (!valid) {
         await client.query('ROLLBACK');
         return reply.code(401).send({error:'invalid_two_factor_code'});
@@ -770,14 +779,15 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         await client.query('ROLLBACK');
         return reply.code(400).send({ error:'invalid_pending_secret' });
       }
-      if (!verifyTotp(secret, body.data.code)) {
+        const step = matchingTotpStep(secret, body.data.code);
+      if (step === null) {
         await client.query('ROLLBACK');
         return reply.code(400).send({ error:'invalid_two_factor_code' });
       }
       codes = makeRecoveryCodes();
       await client.query(
-        'UPDATE users SET two_factor_enabled=true,two_factor_secret=two_factor_pending_secret,two_factor_pending_secret=NULL,two_factor_recovery_hashes=$2 WHERE id=$1',
-        [request.authUser!.id, codes.map((code) => sha256(code.replace(/-/g,'')))]
+        'UPDATE users SET two_factor_enabled=true,two_factor_secret=two_factor_pending_secret,two_factor_pending_secret=NULL,two_factor_recovery_hashes=$2,two_factor_last_used_step=$3 WHERE id=$1',
+        [request.authUser!.id, codes.map((code) => sha256(code.replace(/-/g,''))), step]
       );
       await client.query('COMMIT');
     } catch (error) {
@@ -812,7 +822,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       }
       let valid = false;
       try {
-        valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code);
+        const step = matchingTotpStep(decryptSecret(user.two_factor_secret), body.data.code);
+        if (step !== null) {
+          const consumed = await client.query(
+            'UPDATE users SET two_factor_last_used_step=$2 WHERE id=$1 AND (two_factor_last_used_step IS NULL OR two_factor_last_used_step<$2) RETURNING id',
+            [request.authUser!.id, step]
+          );
+          valid = !!consumed.rowCount;
+        }
       } catch {
         valid = false;
       }
