@@ -1323,3 +1323,49 @@ test('password reset requests enforce a shared per-email quota without revealing
     config.EMAIL_FROM = originalEmailFrom;
   }
 });
+
+
+test('sensitive account security actions enforce shared account quotas across IP addresses', async () => {
+  const userId = await createUser('sensitive_quota_' + randomUUID().slice(0, 8), 'sensitive_quota_' + randomUUID().slice(0, 8) + '@example.test');
+  const token = await createAccessToken(userId, 'sensitive_quota@example.test');
+  const headers = { authorization: `Bearer ${token}` };
+
+  const runAttempts = async (url: string, payload: Record<string, string>, allowedAttempts: number, action: string) => {
+    for (let attempt = 0; attempt < allowedAttempts; attempt += 1) {
+      const response = await app.inject({
+        method: 'POST',
+        url,
+        headers,
+        payload,
+        remoteAddress: `198.51.100.${attempt + 1}`
+      });
+      assert.equal(response.statusCode, 401, `${action} attempt ${attempt + 1}: ${response.body}`);
+    }
+    const blocked = await app.inject({
+      method: 'POST',
+      url,
+      headers,
+      payload,
+      remoteAddress: '198.51.100.99'
+    });
+    assert.equal(blocked.statusCode, 429, blocked.body);
+    assert.equal(blocked.json().error, 'action_rate_limited');
+    assert.equal(blocked.headers['retry-after'], String(blocked.json().retryAfterSeconds));
+    assert.ok(blocked.json().retryAfterSeconds > 0);
+  };
+
+  await runAttempts('/password/change', {
+    currentPassword: 'Definitely-Wrong-Password!',
+    newPassword: 'New-Integration-Password-2026!'
+  }, 5, 'password change');
+
+  await runAttempts('/2fa/disable', {
+    password: 'Definitely-Wrong-Password!',
+    code: '123456'
+  }, 5, '2FA disable');
+
+  await runAttempts('/2fa/recovery-codes/regenerate', {
+    password: 'Definitely-Wrong-Password!',
+    code: '123456'
+  }, 3, 'recovery-code regeneration');
+});
