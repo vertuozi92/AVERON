@@ -36,12 +36,28 @@ test('tampered encrypted backup fails authentication', async () => {
     const tampered = path.join(dir, 'tampered.avbak');
     const restored = path.join(dir, 'restored.dump');
     await writeFile(source, randomBytes(256));
-    await encryptDump(source, archive, randomBytes(32));
+    const key = randomBytes(32);
+    await encryptDump(source, archive, key);
     const bytes = await readFile(archive);
     bytes[bytes.length - 1] ^= 0xff;
     await writeFile(tampered, bytes);
-    await assert.rejects(decryptArchive(tampered, restored, randomBytes(32)));
+    await assert.rejects(decryptArchive(tampered, restored, key));
     await assert.rejects(readFile(restored), { code: 'ENOENT' });
+  });
+});
+
+test('failed decryption does not remove a pre-existing destination file', async () => {
+  await withTempDir(async dir => {
+    const source = path.join(dir, 'source.dump');
+    const archive = path.join(dir, 'backup.avbak');
+    const destination = path.join(dir, 'existing.dump');
+    const key = randomBytes(32);
+    const original = Buffer.from('keep this existing file');
+    await writeFile(source, randomBytes(256));
+    await encryptDump(source, archive, key);
+    await writeFile(destination, original);
+    await assert.rejects(decryptArchive(archive, destination, key));
+    assert.deepEqual(await readFile(destination), original);
   });
 });
 
