@@ -1536,3 +1536,70 @@ test('email verification confirmation quota is shared between GET and POST metho
   assert.equal(responses[10]?.statusCode, 429);
   assert.equal(responses[10]?.headers['retry-after'] !== undefined, true);
 });
+
+test('concurrent email verification resends leave exactly one active token', async () => {
+  const username = 'verification_race_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const token = await createAccessToken(userId, email);
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async () => new Response('{}', { status: 200 });
+  try {
+    const responses = await Promise.all([0, 1].map((attempt) => app.inject({
+      method: 'POST',
+      url: '/auth/email/verification/send',
+      headers: { authorization: `Bearer ${token}` },
+      remoteAddress: `198.51.100.${180 + attempt}`
+    })));
+    assert.deepEqual(responses.map((response) => response.statusCode), [200, 200]);
+    const active = await db.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM email_verification_tokens WHERE user_id=$1 AND consumed_at IS NULL AND expires_at>now()',
+      [userId]
+    );
+    assert.equal(active.rows[0]?.count, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
+
+test('concurrent password reset requests leave only one active recovery token', async () => {
+  const username = 'password_reset_race_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  await db.query('UPDATE users SET email_verified_at=now() WHERE id=$1', [userId]);
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let sent = 0;
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async () => {
+    sent += 1;
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const responses = await Promise.all([0, 1].map((attempt) => app.inject({
+      method: 'POST',
+      url: '/auth/password/forgot',
+      payload: { email },
+      remoteAddress: `203.0.113.${180 + attempt}`
+    })));
+    assert.deepEqual(responses.map((response) => response.statusCode), [200, 200]);
+    assert.equal(sent, 2);
+    const active = await db.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL AND expires_at>now()',
+      [userId]
+    );
+    assert.equal(active.rows[0]?.count, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
