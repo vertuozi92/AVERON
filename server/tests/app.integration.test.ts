@@ -135,6 +135,9 @@ before(async () => {
   execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
   // A tracked second run must be a no-op.
   execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
+  // Without migration history, an existing schema must never be replayed automatically.
+  await db.query('DROP TABLE averon_schema_migrations');
+  assert.throws(() => execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'pipe' }));
   await app.ready();
   const database = await db.query<{ ok: number }>('SELECT 1 AS ok');
   assert.equal(database.rows[0]?.ok, 1);
