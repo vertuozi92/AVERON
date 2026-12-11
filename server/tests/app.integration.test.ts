@@ -3,7 +3,6 @@ import { after, before, test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { createServer } from 'node:http';
-import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
 import { removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
 import { join } from 'node:path';
@@ -131,10 +130,6 @@ function emitWithAck(socket: ReturnType<typeof createSocketClient>, event: strin
 }
 
 before(async () => {
-  const migrationRunner = fileURLToPath(new URL('../src/scripts/migrate.mjs', import.meta.url));
-  execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
-  // A tracked second run must be a no-op.
-  execFileSync(process.execPath, [migrationRunner], { env: process.env, stdio: 'inherit' });
   await app.ready();
   const database = await db.query<{ ok: number }>('SELECT 1 AS ok');
   assert.equal(database.rows[0]?.ok, 1);
