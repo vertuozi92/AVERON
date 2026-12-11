@@ -104,6 +104,58 @@ function actionUrl(path: string, token: string) {
   return config.PUBLIC_API_URL.replace(/\/+$/, '') + '/auth' + path + '?token=' + encodeURIComponent(token);
 }
 
+async function confirmEmailVerificationToken(token: string, request: FastifyRequest) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const candidate = await client.query<{ user_id: string }>(
+      'SELECT user_id FROM email_verification_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()',
+      [sha256(token)]
+    );
+    const userId = candidate.rows[0]?.user_id;
+    if (!userId) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    // Account-first lock ordering serializes confirmations and avoids deadlocks
+    // while all outstanding tokens for the account are invalidated.
+    const account = await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+    if (!account.rowCount) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    const tokenResult = await client.query(
+      'SELECT id FROM email_verification_tokens WHERE token_hash=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+      [sha256(token), userId]
+    );
+    if (!tokenResult.rowCount) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    const verified = await client.query(
+      'UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),updated_at=now() WHERE id=$1 AND email_verified_at IS NULL RETURNING id',
+      [userId]
+    );
+    await client.query(
+      'UPDATE email_verification_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL',
+      [userId]
+    );
+    if (verified.rowCount) {
+      await client.query(
+        'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)',
+        [userId, 'email_verified', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
+      );
+    }
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function registerEmailRoutes(app: FastifyInstance) {
   app.get('/security/events', { preHandler: requireAuth }, async (request) => {
     const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }).safeParse(request.query);
@@ -137,18 +189,38 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       userLimit: 3, userWindowSeconds: 3600, ipLimit: 10, ipWindowSeconds: 3600
     });
     if (limited) return limited;
-    const result = await db.query<{ id: string; email: string; email_verified_at: Date | null }>(
-      'SELECT id,email,email_verified_at FROM users WHERE id=$1', [request.authUser!.id]
-    );
-    const user = result.rows[0];
-    if (!user) return reply.code(404).send({ error: 'user_not_found' });
-    if (user.email_verified_at) return { accepted: true, alreadyVerified: true };
     const token = randomBytes(32).toString('base64url');
-    await db.query('DELETE FROM email_verification_tokens WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL', [user.id]);
-    await db.query(
-      'INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
-      [user.id, sha256(token)]
-    );
+    const client = await db.connect();
+    let user: { id: string; email: string; email_verified_at: Date | null } | undefined;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ id: string; email: string; email_verified_at: Date | null }>(
+        'SELECT id,email,email_verified_at FROM users WHERE id=$1 FOR UPDATE', [request.authUser!.id]
+      );
+      user = result.rows[0];
+      if (!user) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
+      if (user.email_verified_at) {
+        await client.query('COMMIT');
+        return { accepted: true, alreadyVerified: true };
+      }
+      await client.query(
+        'DELETE FROM email_verification_tokens WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL',
+        [user.id]
+      );
+      await client.query(
+        'INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
+        [user.id, sha256(token)]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     try {
       await sendEmail(user.email, 'Подтверждение электронной почты AVERON',
         '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Подтвердите почту AVERON</h2><p>Чтобы подтвердить адрес электронной почты, перейдите по ссылке. Она действует 30 минут и используется один раз.</p><p><a href="' + actionUrl('/email/verification/confirm', token) + '">Подтвердить адрес</a></p><p>Если вы не запрашивали письмо, проигнорируйте его.</p></div>');
@@ -168,15 +240,8 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
     });
     if (limited) return limited;
-    const result = await db.query(
-      `UPDATE email_verification_tokens SET consumed_at=now()
-       WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() RETURNING user_id`,
-      [sha256(query.data.token)]
-    );
-    const userId = result.rows[0]?.user_id as string | undefined;
-    if (!userId) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
-    await db.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),updated_at=now() WHERE id=$1', [userId]);
-    await db.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [userId, 'email_verified', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
+    const verified = await confirmEmailVerificationToken(query.data.token, request);
+    if (!verified) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
     return { verified: true, message: 'Электронная почта AVERON подтверждена.' };
   });
 
@@ -189,16 +254,8 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       userLimit: 10, userWindowSeconds: 900, ipLimit: 40, ipWindowSeconds: 900
     });
     if (limited) return limited;
-    const result = await db.query(
-      `UPDATE email_verification_tokens
-       SET consumed_at=now()
-       WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()
-       RETURNING user_id`,
-      [sha256(body.data.token)]
-    );
-    const userId = result.rows[0]?.user_id as string | undefined;
-    if (!userId) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
-    await db.query('UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),updated_at=now() WHERE id=$1', [userId]);
+    const verified = await confirmEmailVerificationToken(body.data.token, request);
+    if (!verified) return reply.code(400).send({ error: 'invalid_or_expired_verification_token' });
     return { verified: true };
   });
 
@@ -238,15 +295,33 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       userLimit: 3, userWindowSeconds: 3600, ipLimit: 10, ipWindowSeconds: 3600
     });
     if (destinationLimit) return destinationLimit;
-    const exists = await db.query('SELECT 1 FROM users WHERE email_normalized=$1 AND id<>$2 LIMIT 1', [newEmail, account.id]);
-    if (exists.rowCount) return reply.code(409).send({ error: 'email_already_in_use' });
     const token = randomBytes(32).toString('base64url');
-    await db.query('DELETE FROM email_change_requests WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL', [account.id]);
-    await db.query(
-      `INSERT INTO email_change_requests(user_id,pending_email,pending_email_normalized,token_hash,expires_at)
-       VALUES($1,$2,$2,$3,now()+interval '30 minutes')`,
-      [account.id, newEmail, sha256(token)]
-    );
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const lockedAccount = await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [account.id]);
+      if (!lockedAccount.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
+      const exists = await client.query('SELECT 1 FROM users WHERE email_normalized=$1 AND id<>$2 LIMIT 1', [newEmail, account.id]);
+      if (exists.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'email_already_in_use' });
+      }
+      await client.query('DELETE FROM email_change_requests WHERE user_id=$1 OR expires_at<now() OR consumed_at IS NOT NULL', [account.id]);
+      await client.query(
+        `INSERT INTO email_change_requests(user_id,pending_email,pending_email_normalized,token_hash,expires_at)
+         VALUES($1,$2,$2,$3,now()+interval '30 minutes')`,
+        [account.id, newEmail, sha256(token)]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     try {
       await sendEmail(newEmail, 'Подтверждение нового адреса AVERON',
         '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#20232b"><h2>Изменение почты AVERON</h2><p>Подтвердите новый адрес, чтобы завершить его привязку к аккаунту. Ссылка действует 30 минут и используется один раз.</p><p><a href="' + actionUrl('/email/change/confirm', token) + '">Подтвердить новый адрес</a></p><p>Если вы не запрашивали изменение, проигнорируйте письмо.</p></div>');
@@ -304,6 +379,7 @@ export async function registerEmailRoutes(app: FastifyInstance) {
       }
       await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
+      await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)', [change.user_id, 'email_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ newEmail: change.pending_email })]);
       await client.query('COMMIT');
       return { changed: true, sessionsRevoked: true, message: 'Адрес электронной почты AVERON изменён. Войдите снова.' };
