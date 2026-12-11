@@ -78,6 +78,35 @@ export async function runMigrations(pool, migrations) {
       'SELECT migration_name, checksum FROM averon_schema_migrations ORDER BY migration_name'
     );
     const appliedByName = new Map(applied.rows.map(row => [row.migration_name, row.checksum.trim()]));
+    if (appliedByName.size === 0) {
+      const existing = await client.query(`
+        SELECT
+          EXISTS (
+            SELECT 1 FROM pg_namespace
+            WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+              AND nspname NOT LIKE 'pg_toast%'
+          ) OR EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND n.nspname NOT LIKE 'pg_toast%'
+              AND c.relname <> 'averon_schema_migrations'
+          ) OR EXISTS (
+            SELECT 1
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          ) OR EXISTS (
+            SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
+          ) AS has_existing_objects
+      `);
+      if (existing.rows[0]?.has_existing_objects) {
+        throw new Error(
+          'Database has no applied AVERON migration records but contains user objects. Refusing to initialize migration history.'
+        );
+      }
+    }
     const knownNames = new Set(migrationList.map(migration => migration.name));
 
     for (const [name, checksum] of appliedByName) {
