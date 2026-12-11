@@ -1670,3 +1670,45 @@ test('email verification rolls back token consumption when the audit event canno
     config.EMAIL_FROM = originalEmailFrom;
   }
 });
+
+
+test('concurrent email change confirmations consume the token and revoke sessions only once', async () => {
+  const username = 'email_change_confirm_race_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const newEmail = 'changed_' + randomUUID().slice(0, 8) + '@example.test';
+  const userId = await createUser(username, email);
+  const session = await createSessionCredentials(userId, email);
+  const rawToken = randomUUID() + randomUUID();
+  const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+  await db.query(
+    `INSERT INTO email_change_requests(user_id,pending_email,pending_email_normalized,token_hash,expires_at)
+     VALUES($1,$2,$2,$3,now()+interval '30 minutes')`,
+    [userId, newEmail, tokenHash]
+  );
+
+  const responses = await Promise.all([
+    app.inject({
+      method: 'POST',
+      url: '/auth/email/change/confirm',
+      payload: { token: rawToken },
+      remoteAddress: '198.51.100.230'
+    }),
+    app.inject({
+      method: 'GET',
+      url: '/auth/email/change/confirm?token=' + encodeURIComponent(rawToken),
+      remoteAddress: '198.51.100.231'
+    })
+  ]);
+
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 400]);
+  assert.equal((await db.query('SELECT email FROM users WHERE id=$1', [userId])).rows[0]?.email, newEmail);
+  assert.equal(
+    (await db.query('SELECT count(*)::int AS count FROM email_change_requests WHERE user_id=$1 AND consumed_at IS NOT NULL', [userId])).rows[0]?.count,
+    1
+  );
+  assert.ok((await db.query('SELECT revoked_at FROM refresh_sessions WHERE id=$1', [session.sessionId])).rows[0]?.revoked_at);
+  assert.equal(
+    (await db.query("SELECT count(*)::int AS count FROM account_security_events WHERE user_id=$1 AND event_type='email_changed'", [userId])).rows[0]?.count,
+    1
+  );
+});
