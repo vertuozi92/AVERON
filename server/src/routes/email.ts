@@ -51,7 +51,7 @@ function decodeBase32(input: string) {
   return Buffer.from(output);
 }
 function verifyTotp(secret: string, code: string) {
-  if (!/^\\d{6}$/.test(code)) return false;
+  if (!/^\d{6}$/.test(code)) return false;
   const key = decodeBase32(secret);
   for (const drift of [-1, 0, 1]) {
     const counter = Math.floor(Date.now() / 30000) + drift;
