@@ -235,7 +235,11 @@ Risk score ограничен 0–100 и служит только приори�
 После успешного восстановления пароля на подтверждённый адрес отправляется уведомление. Существующее поведение сохранено: токен сброса хранится только как SHA-256-хеш, одноразовый, действует 30 минут; при включённой 2FA нужен TOTP или резервный код; все активные сеансы отзываются.
 
 
-### Общие лимиты действий API\n\nSensitive account actions also use shared PostgreSQL quotas across API instances: password changes are limited to 5 per 15 minutes per account and 15 per IP; disabling 2FA is limited to 5 per 15 minutes per account and 15 per IP; regenerating recovery codes is limited to 3 per 15 minutes per account and 10 per IP. These guards return HTTP 429 with `Retry-After`; if the shared limiter is unavailable, the operation fails closed with HTTP 503. Existing route-level limits remain as an additional layer. Session revocation is protected too: revoking all other sessions is limited to 5 per 15 minutes per account and 15 per IP; revoking one session is limited to 20 per hour per account and 60 per IP. The individual-session route retains an additional local limit of 30 per hour, and bulk revocation retains 10 per 15 minutes per IP.\n\n
+### Общие лимиты действий API
+
+Sensitive account actions also use shared PostgreSQL quotas across API instances: password changes are limited to 5 per 15 minutes per account and 15 per IP; disabling 2FA is limited to 5 per 15 minutes per account and 15 per IP; regenerating recovery codes is limited to 3 per 15 minutes per account and 10 per IP. These guards return HTTP 429 with `Retry-After`; if the shared limiter is unavailable, the operation fails closed with HTTP 503. Existing route-level limits remain as an additional layer. Session revocation is protected too: revoking all other sessions is limited to 5 per 15 minutes per account and 15 per IP; revoking one session is limited to 20 per hour per account and 60 per IP. The individual-session route retains an additional local limit of 30 per hour, and bulk revocation retains 10 per 15 minutes per IP.
+
+
 
 Миграция `031_api_action_abuse_limits.sql` добавляет общий PostgreSQL-лимитер для ресурсоёмких и подверженных злоупотреблениям действий. Проверки синхронизируются advisory locks и действуют между несколькими экземплярами API. В таблице хранятся только HMAC-SHA-256 дайджесты ID аккаунта и IP, а не исходные идентификаторы.
 
