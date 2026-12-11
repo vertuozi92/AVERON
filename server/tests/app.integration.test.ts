@@ -1742,7 +1742,7 @@ test('concurrent password reset confirmations consume the recovery token and rev
       remoteAddress: '203.0.113.220'
     });
     assert.equal(requested.statusCode, 200, requested.body);
-    const tokenMatch = resetEmailHtml.match(/\\/password\\/reset\\?token=([^"\\&]+)/);
+    const tokenMatch = resetEmailHtml.match(/reset\\?token=([^"&]+)/);
     assert.ok(tokenMatch, 'recovery email must contain a password reset token');
     const resetToken = decodeURIComponent(tokenMatch[1]!);
 
@@ -1767,10 +1767,9 @@ test('concurrent password reset confirmations consume the recovery token and rev
     const user = await db.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id=$1', [userId]);
     const storedHash = user.rows[0]?.password_hash;
     assert.ok(storedHash);
-    assert.ok(
-      await argon2.verify(storedHash, passwordA) || await argon2.verify(storedHash, passwordB),
-      'exactly one of the concurrent new passwords must become active'
-    );
+    const passwordAActive = await argon2.verify(storedHash, passwordA);
+    const passwordBActive = await argon2.verify(storedHash, passwordB);
+    assert.equal(Number(passwordAActive) + Number(passwordBActive), 1, 'exactly one of the concurrent new passwords must become active');
     assert.ok((await db.query('SELECT revoked_at FROM refresh_sessions WHERE id=$1', [session.sessionId])).rows[0]?.revoked_at);
     assert.equal(
       (await db.query('SELECT consumed_at FROM password_reset_tokens WHERE user_id=$1', [userId])).rows.filter((row) => row.consumed_at).length,
