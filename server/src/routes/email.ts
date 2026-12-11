@@ -50,21 +50,22 @@ function decodeBase32(input: string) {
   }
   return Buffer.from(output);
 }
-function verifyTotp(secret: string, code: string) {
-  if (!/^\d{6}$/.test(code)) return false;
+function matchingTotpStep(secret: string, code: string, timestamp = Date.now()) {
+  if (!/^\d{6}$/.test(code)) return null;
   const key = decodeBase32(secret);
+  const currentStep = Math.floor(timestamp / 30000);
   for (const drift of [-1, 0, 1]) {
-    const counter = Math.floor(Date.now() / 30000) + drift;
+    const step = currentStep + drift;
     const message = Buffer.alloc(8);
-    message.writeBigUInt64BE(BigInt(counter));
+    message.writeBigUInt64BE(BigInt(step));
     const digest = createHmac('sha1', key).update(message).digest();
     const offset = digest[digest.length - 1]! & 15;
     const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16) | ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
     const expected = Buffer.from(String(binary % 1_000_000).padStart(6, '0'));
     const supplied = Buffer.from(code);
-    if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) return true;
+    if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) return step;
   }
-  return false;
+  return null;
 }
 
 async function sendEmail(to: string, subject: string, html: string) {
@@ -337,15 +338,6 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     if (!account) return reply.code(404).send({ error: 'user_not_found' });
     if (!(await argon2.verify(account.password_hash, body.data.password))) return reply.code(401).send({ error: 'invalid_credentials' });
     if (newEmail === account.email.toLowerCase()) return reply.code(400).send({ error: 'email_unchanged' });
-    if (account.two_factor_enabled) {
-      let valid = false;
-      try {
-        if (body.data.code && account.two_factor_secret) {
-          valid = verifyTotp(decryptTotpSecret(account.two_factor_secret), body.data.code);
-        }
-      } catch { valid = false; }
-      if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
-    }
     const accountLimit = await enforceEmailActionLimit(app, request, reply, account.id, 'email-change-request-account', {
       userLimit: 3, userWindowSeconds: 3600, ipLimit: 10, ipWindowSeconds: 3600
     });
@@ -358,10 +350,41 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const lockedAccount = await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [account.id]);
-      if (!lockedAccount.rowCount) {
+      const lockedAccount = await client.query<{
+        id:string; email:string; password_hash:string; two_factor_enabled:boolean; two_factor_secret:string|null;
+      }>('SELECT id,email,password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 FOR UPDATE', [account.id]);
+      const lockedUser = lockedAccount.rows[0];
+      if (!lockedUser) {
         await client.query('ROLLBACK');
         return reply.code(404).send({ error: 'user_not_found' });
+      }
+      if (!(await argon2.verify(lockedUser.password_hash, body.data.password))) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error: 'invalid_credentials' });
+      }
+      if (newEmail === lockedUser.email.toLowerCase()) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error: 'email_unchanged' });
+      }
+      if (lockedUser.two_factor_enabled) {
+        let step:number|null = null;
+        try {
+          if (body.data.code && lockedUser.two_factor_secret) {
+            step = matchingTotpStep(decryptTotpSecret(lockedUser.two_factor_secret), body.data.code);
+          }
+        } catch { step = null; }
+        if (step === null) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_two_factor_code' });
+        }
+        const consumed = await client.query(
+          'UPDATE users SET two_factor_last_used_step=$2 WHERE id=$1 AND (two_factor_last_used_step IS NULL OR two_factor_last_used_step<$2) RETURNING id',
+          [lockedUser.id, step]
+        );
+        if (!consumed.rowCount) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_two_factor_code' });
+        }
       }
       const exists = await client.query('SELECT 1 FROM users WHERE email_normalized=$1 AND id<>$2 LIMIT 1', [newEmail, account.id]);
       if (exists.rowCount) {
