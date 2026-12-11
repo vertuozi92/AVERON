@@ -1439,3 +1439,83 @@ test('password login applies a shared email quota across source IP addresses', a
   assert.equal(blocked.json().error, 'login_rate_limited');
   assert.equal(blocked.headers['retry-after'], String(blocked.json().retryAfterSeconds));
 });
+
+test('email verification resend uses shared account and IP quotas', async () => {
+  const userId = await createUser('verification_quota_' + randomUUID().slice(0, 8), 'verification_quota_' + randomUUID().slice(0, 8) + '@example.test');
+  const email = (await db.query<{ email: string }>('SELECT email FROM users WHERE id=$1', [userId])).rows[0]!.email;
+  const token = await createAccessToken(userId, email);
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let sentEmails = 0;
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async () => {
+    sentEmails += 1;
+    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const responses = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      responses.push(await app.inject({
+        method: 'POST',
+        url: '/auth/email/verification/send',
+        headers: { authorization: `Bearer ${token}` },
+        remoteAddress: `198.51.100.${80 + attempt}`
+      }));
+    }
+    assert.deepEqual(responses.map((response) => response.statusCode), [200, 200, 200, 429]);
+    assert.equal(sentEmails, 3, 'fourth resend must be blocked before contacting the email provider');
+    assert.equal(responses[3]?.headers['retry-after'] !== undefined, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
+
+test('email change requests share a destination-email quota across different accounts', async () => {
+  const password = 'Integration-Email-Change-Password-2026!';
+  const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+  const destination = 'shared-email-change-destination@example.test';
+  const accounts = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const username = 'email_change_quota_' + randomUUID().slice(0, 8);
+    const email = username + '@example.test';
+    const userId = await createUser(username, email);
+    await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId, passwordHash]);
+    accounts.push({ userId, email, token: await createAccessToken(userId, email) });
+  }
+
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let sentEmails = 0;
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async () => {
+    sentEmails += 1;
+    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const responses = [];
+    for (let attempt = 0; attempt < accounts.length; attempt += 1) {
+      const account = accounts[attempt]!;
+      responses.push(await app.inject({
+        method: 'POST',
+        url: '/auth/email/change/request',
+        headers: { authorization: `Bearer ${account.token}` },
+        payload: { newEmail: destination, password },
+        remoteAddress: `203.0.113.${100 + attempt}`
+      }));
+    }
+    assert.deepEqual(responses.map((response) => response.statusCode), [200, 200, 200, 429]);
+    assert.equal(sentEmails, 6, 'only the first three destination requests should send new- and old-address notifications');
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
