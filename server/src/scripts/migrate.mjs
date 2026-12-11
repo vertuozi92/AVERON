@@ -23,7 +23,13 @@ export async function assertFreshMigrationTarget(client) {
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND left(n.nspname, 3) <> 'pg_'
-          AND c.relname <> 'averon_schema_migrations'
+          AND c.oid <> COALESCE(to_regclass('public.averon_schema_migrations')::oid, 0)
+          AND NOT EXISTS (
+            SELECT 1
+            FROM pg_index i
+            WHERE i.indexrelid = c.oid
+              AND i.indrelid = to_regclass('public.averon_schema_migrations')
+          )
       ) AS has_user_relations,
       EXISTS (
         SELECT 1
@@ -50,7 +56,13 @@ export async function assertFreshMigrationTarget(client) {
           JOIN pg_namespace n ON n.oid = c.relnamespace
           WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
             AND left(n.nspname, 3) <> 'pg_'
-            AND c.relname <> 'averon_schema_migrations'
+            AND c.oid <> COALESCE(to_regclass('public.averon_schema_migrations')::oid, 0)
+          AND NOT EXISTS (
+            SELECT 1
+            FROM pg_index i
+            WHERE i.indexrelid = c.oid
+              AND i.indrelid = to_regclass('public.averon_schema_migrations')
+          )
           ORDER BY n.nspname, c.relname
           LIMIT 10
         `)
