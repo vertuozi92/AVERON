@@ -1102,3 +1102,65 @@ test('account deletion rolls back when the database rejects user removal', async
     await db.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
   }
 });
+
+
+test('Socket.IO disconnects a socket immediately after its backing session is revoked', async () => {
+  const userId = await createUser('socket_revoked_session', 'socket_revoked_session@example.test');
+  const token = await createAccessToken(userId, 'socket_revoked_session@example.test');
+  const session = await db.query<{ id: string }>(
+    'SELECT id FROM refresh_sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',
+    [userId]
+  );
+  assert.ok(session.rows[0]?.id);
+  const socket = await connectSocket(token);
+  try {
+    await db.query('UPDATE refresh_sessions SET revoked_at=now() WHERE id=$1', [session.rows[0].id]);
+    const disconnected = new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('revoked socket remained connected')), 3000);
+      socket.once('disconnect', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+    socket.emit('averon:ping', () => undefined);
+    await disconnected;
+  } finally {
+    await disconnectSocket(socket);
+  }
+});
+
+test('Socket.IO community message edit and delete reject members after an active ban', async () => {
+  const ownerId = await createUser('socket_ban_owner', 'socket_ban_owner@example.test');
+  const memberId = await createUser('socket_ban_member', 'socket_ban_member@example.test');
+  const otherId = await createUser('socket_ban_other', 'socket_ban_other@example.test');
+  const { serverId, channelId } = await createCommunity(ownerId, memberId, otherId);
+  const message = await db.query<{ id: string }>(
+    `INSERT INTO community_messages(channel_id,server_id,sender_id,content)
+     VALUES($1,$2,$3,'message created before ban') RETURNING id`,
+    [channelId, serverId, memberId]
+  );
+  await db.query(
+    'INSERT INTO community_bans(server_id,user_id,reason,banned_by) VALUES($1,$2,$3,$4)',
+    [serverId, memberId, 'integration test ban', ownerId]
+  );
+  const token = await createAccessToken(memberId, 'socket_ban_member@example.test');
+  const socket = await connectSocket(token);
+  try {
+    const edited = await emitWithAck(socket, 'averon:message:edit', {
+      messageId: message.rows[0].id,
+      serverId,
+      channelId,
+      content: 'must not be edited after ban'
+    });
+    assert.deepEqual(edited, { ok: false, error: 'membership_required' });
+
+    const deleted = await emitWithAck(socket, 'averon:message:delete', {
+      messageId: message.rows[0].id,
+      serverId,
+      channelId
+    });
+    assert.deepEqual(deleted, { ok: false, error: 'membership_required' });
+  } finally {
+    await disconnectSocket(socket);
+  }
+});
