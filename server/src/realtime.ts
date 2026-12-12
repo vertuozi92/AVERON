@@ -32,7 +32,14 @@ export function attachRealtime(httpServer: HttpServer) {
   const handshakeWindows = new Map<string, { startedAt: number; count: number }>();
   const broadcastPresence = async (userId: string, online: boolean) => {
     const friends = await db.query<{ friend_id: string }>(
-      'SELECT friend_id FROM friendships WHERE user_id = $1', [userId]
+      `SELECT f.friend_id FROM friendships f
+       WHERE f.user_id=$1
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id=$1 AND b.blocked_id=f.friend_id)
+              OR (b.blocker_id=f.friend_id AND b.blocked_id=$1)
+         )`,
+      [userId]
     );
     const event = { userId, status: online ? 'online' : 'offline', timestamp: new Date().toISOString() };
     for (const friend of friends.rows) io.to(`user:${friend.friend_id}`).emit('averon:presence', event);
@@ -358,6 +365,11 @@ export function attachRealtime(httpServer: HttpServer) {
         const updated = await db.query(
           `UPDATE direct_messages SET content=$3, edited_at=now()
            WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM user_blocks b
+               WHERE (b.blocker_id=direct_messages.sender_id AND b.blocked_id=direct_messages.recipient_id)
+                  OR (b.blocker_id=direct_messages.recipient_id AND b.blocked_id=direct_messages.sender_id)
+             )
            RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,
                      created_at AS "createdAt",read_at AS "readAt",edited_at AS "editedAt"`,
           [parsed.data.messageId, user.id, parsed.data.content]
