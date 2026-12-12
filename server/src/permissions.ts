@@ -30,7 +30,14 @@ export async function getRolePermissions(serverId:string, role:string):Promise<R
 
 export async function hasPermission(serverId:string,userId:string,permission:PermissionKey):Promise<boolean> {
   const result=await db.query<{role:string}>(
-    'SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]
+    `SELECT m.role FROM community_members m
+     WHERE m.server_id=$1 AND m.user_id=$2
+       AND NOT EXISTS (
+         SELECT 1 FROM community_bans b
+         WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())
+       )`,
+    [serverId,userId]
   );
   const role=result.rows[0]?.role;
   if(!role) return false;
