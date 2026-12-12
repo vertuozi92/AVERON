@@ -546,6 +546,30 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
     await disconnectSocket(uploaderSocket);
   }
 
+  await db.query("UPDATE community_members SET role='admin' WHERE server_id=$1 AND user_id=$2", [serverId, bannedId]);
+
+  const bannedChannels = await app.inject({
+    method: 'GET',
+    url: `/api/servers/${serverId}/channels`,
+    headers: { authorization: `Bearer ${bannedToken}` }
+  });
+  assert.equal(bannedChannels.statusCode, 403, 'banned members must not list private community channels');
+
+  const bannedMessages = await app.inject({
+    method: 'GET',
+    url: `/api/servers/${serverId}/channels/${channelId}/messages`,
+    headers: { authorization: `Bearer ${bannedToken}` }
+  });
+  assert.equal(bannedMessages.statusCode, 403, 'banned members must not read community message history');
+
+  const bannedManage = await app.inject({
+    method: 'PATCH',
+    url: `/api/servers/${serverId}`,
+    headers: { authorization: `Bearer ${bannedToken}` },
+    payload: { name: 'Unauthorized community takeover' }
+  });
+  assert.equal(bannedManage.statusCode, 403, 'a banned admin must not retain community management permissions');
+
   const bannedSocket = await connectSocket(bannedToken);
   try {
     const bannedJoin = await emitWithAck(bannedSocket, 'averon:channel:join', { serverId, channelId });
