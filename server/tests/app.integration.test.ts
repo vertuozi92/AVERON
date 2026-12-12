@@ -1194,3 +1194,44 @@ test('Socket.IO community message send respects active messaging restrictions', 
     await disconnectSocket(socket);
   }
 });
+
+
+test('Socket.IO user blocks suppress presence and prevent direct-message edits', async () => {
+  const senderId = await createUser('socket_block_sender', 'socket_block_sender@example.test');
+  const recipientId = await createUser('socket_block_recipient', 'socket_block_recipient@example.test');
+  await db.query('INSERT INTO friendships(user_id,friend_id) VALUES($1,$2)', [senderId, recipientId]);
+  const message = await db.query<{ id: string }>(
+    `INSERT INTO direct_messages(sender_id,recipient_id,content)
+     VALUES($1,$2,'original message') RETURNING id`,
+    [senderId, recipientId]
+  );
+  await db.query(
+    'INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)',
+    [recipientId, senderId]
+  );
+
+  const recipientToken = await createAccessToken(recipientId, 'socket_block_recipient@example.test');
+  const senderToken = await createAccessToken(senderId, 'socket_block_sender@example.test');
+  const recipientSocket = await connectSocket(recipientToken);
+  const presenceEvents: Array<{ userId: string }> = [];
+  recipientSocket.on('averon:presence', (event: { userId: string }) => presenceEvents.push(event));
+  const senderSocket = await connectSocket(senderToken);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(presenceEvents.some((event) => event.userId === senderId), false);
+
+    const edited = await emitWithAck(senderSocket, 'averon:dm:edit', {
+      messageId: message.rows[0].id,
+      content: 'must not pass through a block'
+    });
+    assert.deepEqual(edited, { ok: false, error: 'message_not_found' });
+    const persisted = await db.query<{ content: string }>(
+      'SELECT content FROM direct_messages WHERE id=$1',
+      [message.rows[0].id]
+    );
+    assert.equal(persisted.rows[0]?.content, 'original message');
+  } finally {
+    await disconnectSocket(senderSocket);
+    await disconnectSocket(recipientSocket);
+  }
+});
