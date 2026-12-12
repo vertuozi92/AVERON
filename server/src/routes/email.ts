@@ -197,7 +197,9 @@ async function confirmEmailChangeToken(token: string, request: FastifyRequest) {
       return { status: 'email_in_use' as const };
     }
     await client.query('UPDATE email_change_requests SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
-    await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [change.user_id]);
+    await client.query(`WITH revoked AS (
+      UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL RETURNING id
+    ) DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id`, [change.user_id]);
     await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [change.user_id]);
     await client.query(
       'INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,$2,$3,$4,$5::jsonb)',
