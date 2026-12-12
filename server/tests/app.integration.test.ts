@@ -1930,3 +1930,60 @@ test('a 2FA recovery code can complete only one of two concurrent login challeng
     'only the successful challenge may create a session'
   );
 });
+
+
+test('authenticated password change invalidates every outstanding password reset link', async () => {
+  const username = 'password_change_reset_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const currentPassword = 'Current-Integration-Password-2026!';
+  await db.query('UPDATE users SET password_hash=$2,email_verified_at=now() WHERE id=$1', [userId, await argon2.hash(currentPassword)]);
+  const session = await createSessionCredentials(userId, email);
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = config.RESEND_API_KEY;
+  const originalEmailFrom = config.EMAIL_FROM;
+  let resetEmailHtml = '';
+  config.RESEND_API_KEY = 're_integration_test_key';
+  config.EMAIL_FROM = 'AVERON <test@example.test>';
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/emails')) {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { html?: string };
+      resetEmailHtml = payload.html ?? '';
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  try {
+    const requested = await app.inject({
+      method: 'POST', url: '/auth/password/forgot', payload: { email }, remoteAddress: '203.0.113.240'
+    });
+    assert.equal(requested.statusCode, 200, requested.body);
+    const tokenMatch = resetEmailHtml.match(/token=([A-Za-z0-9_-]{32,})/);
+    assert.ok(tokenMatch, 'recovery email must contain a password reset token');
+    const resetToken = decodeURIComponent(tokenMatch[1]!);
+
+    const changed = await app.inject({
+      method: 'POST', url: '/auth/password/change',
+      headers: { authorization: `Bearer ${session.accessToken}` },
+      payload: { currentPassword, newPassword: 'Changed-Integration-Password-2026!' },
+      remoteAddress: '203.0.113.241'
+    });
+    assert.equal(changed.statusCode, 200, changed.body);
+    assert.deepEqual(changed.json(), { changed: true, sessionsRevoked: true });
+    assert.equal((await db.query('SELECT 1 FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL', [userId])).rowCount, 0);
+
+    const staleReset = await app.inject({
+      method: 'POST', url: '/auth/password/reset',
+      payload: { token: resetToken, password: 'Attacker-Reset-Password-2026!' },
+      remoteAddress: '203.0.113.242'
+    });
+    assert.equal(staleReset.statusCode, 400, staleReset.body);
+    assert.equal(staleReset.json().error, 'invalid_or_expired_reset_token');
+    const user = await db.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id=$1', [userId]);
+    assert.ok(await argon2.verify(user.rows[0]!.password_hash, 'Changed-Integration-Password-2026!'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.RESEND_API_KEY = originalApiKey;
+    config.EMAIL_FROM = originalEmailFrom;
+  }
+});
