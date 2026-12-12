@@ -562,6 +562,13 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
   });
   assert.equal(bannedMessages.statusCode, 403, 'banned members must not read community message history');
 
+  const bannedMembers = await app.inject({
+    method: 'GET',
+    url: `/api/servers/${serverId}/members`,
+    headers: { authorization: `Bearer ${bannedToken}` }
+  });
+  assert.equal(bannedMembers.statusCode, 403, 'banned members must not list private community membership');
+
   const bannedManage = await app.inject({
     method: 'PATCH',
     url: `/api/servers/${serverId}`,
