@@ -227,6 +227,11 @@ export async function registerSocialRoutes(app: FastifyInstance) {
            AND dm.read_at IS NULL AND dm.deleted_at IS NULL
        ) unread ON true
        WHERE f.user_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id=$1 AND b.blocked_id=u.id)
+              OR (b.blocker_id=u.id AND b.blocked_id=$1)
+         )
        ORDER BY latest.created_at DESC NULLS LAST, u.username_normalized`,
       [me]
     );
