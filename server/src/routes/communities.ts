@@ -116,7 +116,13 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
       `SELECT s.id, s.owner_id AS "ownerId", s.name, s.description, s.visibility,
               s.created_at AS "createdAt", m.role, m.joined_at AS "joinedAt"
        FROM community_members m JOIN community_servers s ON s.id=m.server_id
-       WHERE m.user_id=$1 ORDER BY m.joined_at DESC`, [request.authUser!.id]
+       WHERE m.user_id=$1
+         AND NOT EXISTS (
+           SELECT 1 FROM community_bans b
+           WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+             AND (b.expires_at IS NULL OR b.expires_at>now())
+         )
+       ORDER BY m.joined_at DESC`, [request.authUser!.id]
     );
     return { servers: result.rows };
   });
