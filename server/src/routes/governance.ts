@@ -22,7 +22,16 @@ async function requireAuth(request: FastifyRequest, reply: any) {
 const paramsSchema=z.object({serverId:z.string().uuid()});
 const memberParams=z.object({serverId:z.string().uuid(),userId:z.string().uuid()});
 async function roleOf(serverId:string,userId:string):Promise<string|null>{
- const r=await db.query<{role:string}>('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]);
+ const r=await db.query<{role:string}>(
+  `SELECT m.role FROM community_members m
+   WHERE m.server_id=$1 AND m.user_id=$2
+     AND NOT EXISTS (
+       SELECT 1 FROM community_bans b
+       WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+         AND (b.expires_at IS NULL OR b.expires_at>now())
+     )`,
+  [serverId,userId]
+ );
  return r.rows[0]?.role??null;
 }
 const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
