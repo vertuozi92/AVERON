@@ -143,7 +143,12 @@ async function enforceVoiceRoomAccess(io: Server): Promise<void> {
           }
         }
       } catch {
-        // A temporary database error must not eject active voice participants.
+        // Access cannot be verified during a database outage. Close this room
+        // rather than leave potentially banned participants broadcasting.
+        for (const peer of [...room.peers.values()]) {
+          peer.socket.emit('averon:voice:kicked', { channelId, reason: 'access_validation_unavailable' });
+          await leaveVoice(io, peer.socket, peer.userId, channelId);
+        }
       }
     }
   } finally {
@@ -153,7 +158,7 @@ async function enforceVoiceRoomAccess(io: Server): Promise<void> {
 
 export function attachVoice(io: Server) {
   if (!accessCheckTimer) {
-    accessCheckTimer = setInterval(() => { void enforceVoiceRoomAccess(io); }, 15_000);
+    accessCheckTimer = setInterval(() => { void enforceVoiceRoomAccess(io); }, 5_000);
     accessCheckTimer.unref?.();
   }
   io.on('connection', (socket) => {
@@ -348,8 +353,15 @@ export function attachVoice(io: Server) {
       const transport = peer?.transports.get(parsed.data.transportId);
       const producerPeer = room && [...room.peers.values()].find((item) => item.producers.has(parsed.data.producerId));
       const producer = producerPeer?.producers.get(parsed.data.producerId);
-      if (!room || !peer || peer.channelId !== parsed.data.channelId || !transport || transport.appData.direction !== 'recv' || !producer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
+      if (!room || !peer || peer.channelId !== parsed.data.channelId || !transport || transport.appData.direction !== 'recv' || !producer || !producerPeer) { ack?.({ ok: false, error: 'producer_or_transport_not_found' }); return; }
       if (!await canJoinVoice(peer.serverId, peer.channelId, userId)) { await leaveVoice(io, socket, userId, peer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
+      // A room participant may have been banned after publishing. Do not allow
+      // new consumers to subscribe to media from a participant without access.
+      if (!await canJoinVoice(producerPeer.serverId, producerPeer.channelId, producerPeer.userId)) {
+        await leaveVoice(io, producerPeer.socket, producerPeer.userId, producerPeer.channelId);
+        ack?.({ ok: false, error: 'producer_or_transport_not_found' });
+        return;
+      }
       if (peer.consumers.size >= 32) { ack?.({ ok: false, error: 'consumer_limit_reached' }); return; }
       try {
         const rtpCapabilities = parsed.data.rtpCapabilities as RtpCapabilities;
