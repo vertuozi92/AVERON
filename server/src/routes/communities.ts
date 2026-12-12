@@ -43,7 +43,14 @@ const messageSchema = z.object({ content: z.string().trim().min(1).max(4000) }).
 
 async function memberRole(serverId: string, userId: string) {
   const result = await db.query<{ role: string }>(
-    'SELECT role FROM community_members WHERE server_id = $1 AND user_id = $2', [serverId, userId]
+    `SELECT m.role FROM community_members m
+     WHERE m.server_id=$1 AND m.user_id=$2
+       AND NOT EXISTS (
+         SELECT 1 FROM community_bans b
+         WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())
+       )`,
+    [serverId, userId]
   );
   return result.rows[0]?.role ?? null;
 }
@@ -156,7 +163,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.delete('/servers/:serverId/leave', { preHandler: requireAuth }, async (request, reply) => {
     const params=idParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
-    const role=await memberRole(params.data.serverId,request.authUser!.id);
+    const membership=await db.query<{role:string}>('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[params.data.serverId,request.authUser!.id]);
+    const role=membership.rows[0]?.role ?? null;
     if (!role) return reply.code(404).send({ error: 'membership_not_found' });
     if (role==='owner') return reply.code(409).send({ error: 'owner_cannot_leave_transfer_or_delete_server' });
     await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[params.data.serverId,request.authUser!.id]);
