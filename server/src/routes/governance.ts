@@ -51,7 +51,13 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const r=await db.query(
    `SELECT m.user_id AS "userId",u.username,u.avatar_url AS "avatarUrl",m.role,m.joined_at AS "joinedAt"
     FROM community_members m JOIN users u ON u.id=m.user_id
-    WHERE m.server_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,u.username_normalized`,
+    WHERE m.server_id=$1
+      AND NOT EXISTS (
+        SELECT 1 FROM community_bans b
+        WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+          AND (b.expires_at IS NULL OR b.expires_at>now())
+      )
+    ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,u.username_normalized`,
    [p.data.serverId]);
   return {members:r.rows};
  });
@@ -116,7 +122,17 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
    if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
    if(server.rows[0].owner_id!==request.authUser!.id){await client.query('ROLLBACK');return reply.code(403).send({error:'owner_only'});}
    if(b.data.userId===request.authUser!.id){await client.query('ROLLBACK');return reply.code(409).send({error:'already_owner'});}
-   const target=await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR UPDATE',[p.data.serverId,b.data.userId]);
+   const target=await client.query(
+    `SELECT m.role FROM community_members m
+     WHERE m.server_id=$1 AND m.user_id=$2
+       AND NOT EXISTS (
+         SELECT 1 FROM community_bans b
+         WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())
+       )
+     FOR UPDATE OF m`,
+    [p.data.serverId,b.data.userId]
+   );
    if(!target.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'target_must_be_member'});}
    await client.query("UPDATE community_members SET role='admin' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,request.authUser!.id]);
    await client.query("UPDATE community_members SET role='owner' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,b.data.userId]);
