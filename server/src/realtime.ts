@@ -110,8 +110,30 @@ export function attachRealtime(httpServer: HttpServer) {
 
     // Per-socket packet flood guard. Message content has an additional shared PostgreSQL limiter.
     const packetWindows = new Map<string, { startedAt: number; count: number }>();
-    socket.use(([event], next) => {
+    socket.use(async ([event], next) => {
       if (typeof event !== 'string') return next(new Error('invalid_event'));
+
+      // Validate the backing session before every client packet, not only on the
+      // 15-second timer. A revoked JWT must not remain usable between timer ticks.
+      try {
+        const active = await db.query(
+          `SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id
+           WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+             AND u.security_hold_at IS NULL`,
+          [user.sessionId, user.id]
+        );
+        if (!active.rowCount) {
+          socket.emit('averon:session:revoked');
+          socket.disconnect(true);
+          return next(new Error('session_revoked'));
+        }
+      } catch {
+        // Fail closed: without PostgreSQL we cannot prove this socket is authorized.
+        socket.emit('averon:session:validation-failed');
+        socket.disconnect(true);
+        return next(new Error('session_validation_unavailable'));
+      }
+
       const group = event.startsWith('averon:voice:') ? 'voice' : event === 'heartbeat' || event === 'averon:ping' ? 'heartbeat' : 'general';
       const limit = group === 'voice' ? 50 : group === 'heartbeat' ? 30 : 120;
       const now = Date.now();
@@ -142,7 +164,9 @@ export function attachRealtime(httpServer: HttpServer) {
           socket.disconnect(true);
         }
       } catch {
-        // A temporary database error must not disconnect every active user.
+        // Session status is unknown, so keep the socket closed until it reconnects.
+        socket.emit('averon:session:validation-failed');
+        socket.disconnect(true);
       }
     }, 15_000);
     sessionCheck.unref?.();
@@ -293,7 +317,9 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=z.object({messageId:z.string().uuid(),serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().min(1).max(4000)}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const member=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        const member=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+          AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+            AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
         if(!member.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const updated=await db.query(
           `UPDATE community_messages SET content=$5,edited_at=now()
@@ -310,7 +336,9 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=z.object({messageId:z.string().uuid(),serverId:z.string().uuid(),channelId:z.string().uuid()}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const member=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[parsed.data.serverId,user.id]);
+        const member=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+          AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+            AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
         if(!member.rowCount){ack?.({ok:false,error:'membership_required'});return;}
         const removed=await db.query(
           `UPDATE community_messages SET content='',deleted_at=now()
