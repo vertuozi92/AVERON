@@ -610,6 +610,21 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
   });
   assert.equal(bannedManage.statusCode, 403, 'a banned admin must not retain community management permissions');
 
+  const bannedReport = await app.inject({
+    method: 'POST',
+    url: '/api/reports',
+    headers: { authorization: `Bearer ${bannedToken}` },
+    payload: {
+      targetUserId: uploaderId,
+      category: 'spam',
+      description: 'A banned account must not use a stale membership to report messages',
+      serverId,
+      channelId,
+      communityMessageId: messageId
+    }
+  });
+  assert.equal(bannedReport.statusCode, 403, 'banned members must not submit community message reports');
+
   const bannedSocket = await connectSocket(bannedToken);
   try {
     const bannedJoin = await emitWithAck(bannedSocket, 'averon:channel:join', { serverId, channelId });
