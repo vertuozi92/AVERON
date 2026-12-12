@@ -1702,6 +1702,7 @@ test('concurrent email change confirmations consume the token and revoke session
   const newEmail = 'changed_' + randomUUID().slice(0, 8) + '@example.test';
   const userId = await createUser(username, email);
   const session = await createSessionCredentials(userId, email);
+  await db.query('INSERT INTO trusted_devices(user_id,session_id,label) VALUES($1,$2,$3)', [userId, session.sessionId, 'email-change test device']);
   const rawToken = randomUUID() + randomUUID();
   const tokenHash = createHash('sha256').update(rawToken).digest('hex');
   await db.query(
@@ -1731,6 +1732,7 @@ test('concurrent email change confirmations consume the token and revoke session
     1
   );
   assert.ok((await db.query('SELECT revoked_at FROM refresh_sessions WHERE id=$1', [session.sessionId])).rows[0]?.revoked_at);
+  assert.equal((await db.query('SELECT 1 FROM trusted_devices WHERE session_id=$1', [session.sessionId])).rowCount, 0, 'email change must remove trusted devices for revoked sessions');
   assert.equal(
     (await db.query("SELECT count(*)::int AS count FROM account_security_events WHERE user_id=$1 AND event_type='email_changed'", [userId])).rows[0]?.count,
     1
