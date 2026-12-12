@@ -585,6 +585,23 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
   });
   assert.equal(bannedMembers.statusCode, 403, 'banned members must not list private community membership');
 
+  const ownerToken = await createAccessToken(ownerId, 'community_owner@example.test');
+  const bannedRoleChange = await app.inject({
+    method: 'PATCH',
+    url: `/api/servers/${serverId}/members/${bannedId}/role`,
+    headers: { authorization: `Bearer ${ownerToken}` },
+    payload: { role: 'admin' }
+  });
+  assert.equal(bannedRoleChange.statusCode, 404, 'banned accounts must not be eligible for community role changes');
+
+  const bannedOwnershipTransfer = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/transfer-ownership`,
+    headers: { authorization: `Bearer ${ownerToken}` },
+    payload: { userId: bannedId }
+  });
+  assert.equal(bannedOwnershipTransfer.statusCode, 404, 'ownership must not be transferred to a banned account');
+
   const bannedManage = await app.inject({
     method: 'PATCH',
     url: `/api/servers/${serverId}`,
