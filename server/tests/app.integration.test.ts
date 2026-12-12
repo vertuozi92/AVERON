@@ -1987,3 +1987,37 @@ test('authenticated password change invalidates every outstanding password reset
     config.EMAIL_FROM = originalEmailFrom;
   }
 });
+
+
+test('concurrent refresh requests using the same token detect replay and revoke the session', async () => {
+  const username = 'refresh_replay_race_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const credentials = await createSessionCredentials(userId, email);
+  const refresh = () => app.inject({
+    method: 'POST',
+    url: '/auth/refresh',
+    payload: { refreshToken: credentials.refreshToken },
+    remoteAddress: '203.0.113.250',
+    headers: { 'user-agent': 'AVERON Integration Test Chrome Windows' }
+  });
+
+  const responses = await Promise.all([refresh(), refresh()]);
+  assert.equal(responses.filter((response) => response.statusCode === 200).length, 1, JSON.stringify(responses.map((response) => response.body)));
+  assert.equal(responses.filter((response) => response.statusCode === 401 && response.json().error === 'refresh_token_reuse_detected').length, 1, JSON.stringify(responses.map((response) => response.body)));
+
+  const session = await db.query<{ revoked_at: Date | null; token_hash: string }>(
+    'SELECT revoked_at,token_hash FROM refresh_sessions WHERE id=$1',
+    [credentials.sessionId]
+  );
+  assert.ok(session.rows[0]?.revoked_at, 'the session must be revoked after concurrent token replay');
+  const history = await db.query<{ reuse_detected_at: Date | null }>(
+    'SELECT reuse_detected_at FROM refresh_token_history WHERE session_id=$1 AND token_hash=$2',
+    [credentials.sessionId, createHash('sha256').update(credentials.refreshToken).digest('hex')]
+  );
+  assert.ok(history.rows[0]?.reuse_detected_at, 'the old refresh token must be marked as reused');
+  assert.equal(
+    (await db.query("SELECT count(*)::int AS count FROM account_security_events WHERE user_id=$1 AND event_type='refresh_token_reuse'", [userId])).rows[0]?.count,
+    1
+  );
+});
