@@ -216,6 +216,7 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=channelMessageSchema.safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
+        if(await rejectRestrictedMessaging(user.id)){ack?.({ok:false,error:'messaging_restricted'});return;}
         const membership=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
           AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
             AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
