@@ -304,6 +304,14 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
   assert.equal(download.headers['x-content-type-options'], 'nosniff');
 
   await db.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)', [recipientId, uploaderId]);
+  const blockedConversations = await app.inject({
+    method: 'GET',
+    url: '/api/conversations',
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(blockedConversations.statusCode, 200, blockedConversations.body);
+  assert.deepEqual(blockedConversations.json().conversations, [], 'blocked users and their message previews must not appear in conversations');
+
   const blockedDownload = await app.inject({
     method: 'GET',
     url: `/api/attachments/${attachmentId}`,
