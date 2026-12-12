@@ -454,8 +454,41 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       );
       const session = current.rows[0];
       if (!session) {
-        await client.query('ROLLBACK');
-        return reply.code(401).send({ error: 'invalid_refresh_token' });
+        // A concurrent refresh may have rotated this token while this request
+        // waited for the session row lock. Detect that replay here instead of
+        // treating it as an unrelated invalid token.
+        const rotated = await client.query<{ id: string }>(
+          'SELECT id FROM refresh_token_history WHERE session_id=$1 AND token_hash=$2 AND reuse_detected_at IS NULL LIMIT 1',
+          [candidate.rows[0]!.id, presentedHash]
+        );
+        const history = rotated.rows[0];
+        if (!history || !owner || owner.security_hold_at) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_refresh_token' });
+        }
+        const historyLock = await client.query(
+          'SELECT id FROM refresh_token_history WHERE id=$1 AND reuse_detected_at IS NULL FOR UPDATE',
+          [history.id]
+        );
+        const sessionLock = await client.query<{ revoked_at: Date | null; expires_at: Date }>(
+          'SELECT revoked_at,expires_at FROM refresh_sessions WHERE id=$1 FOR UPDATE',
+          [candidate.rows[0]!.id]
+        );
+        const lockedSession = sessionLock.rows[0];
+        if (!historyLock.rowCount || !lockedSession || lockedSession.revoked_at || new Date(lockedSession.expires_at).getTime() <= Date.now()) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_refresh_token' });
+        }
+        await client.query('UPDATE refresh_token_history SET reuse_detected_at=now() WHERE id=$1', [history.id]);
+        await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL', [candidate.rows[0]!.id]);
+        await client.query('DELETE FROM trusted_devices WHERE session_id=$1', [candidate.rows[0]!.id]);
+        await client.query(
+          "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'refresh_token_reuse',$2,$3,$4::jsonb)",
+          [candidate.rows[0]!.user_id,currentIp,currentUserAgent,JSON.stringify({ sessionId: candidate.rows[0]!.id, action: 'session_revoked', race: true })]
+        );
+        await client.query('COMMIT');
+        if (owner.email_verified_at) void notifySessionSecurity(app,owner,'AVERON: обнаружено повторное использование токена','Подозрительная активность в AVERON','Обнаружено повторное использование уже заменённого токена. Подозрительный сеанс автоматически завершён.');
+        return reply.code(401).send({ error: 'refresh_token_reuse_detected' });
       }
       if (!owner || owner.security_hold_at || session.revoked_at || new Date(session.expires_at).getTime() <= Date.now()) {
         await client.query('ROLLBACK');
