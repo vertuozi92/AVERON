@@ -548,6 +548,22 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
 
   await db.query("UPDATE community_members SET role='admin' WHERE server_id=$1 AND user_id=$2", [serverId, bannedId]);
 
+  const bannedServerList = await app.inject({
+    method: 'GET',
+    url: '/api/servers',
+    headers: { authorization: `Bearer ${bannedToken}` }
+  });
+  assert.equal(bannedServerList.statusCode, 200);
+  assert.deepEqual(bannedServerList.json().servers, [], 'banned communities must not remain visible in the member server list');
+
+  const memberRoster = await app.inject({
+    method: 'GET',
+    url: `/api/servers/${serverId}/members`,
+    headers: { authorization: `Bearer ${uploaderToken}` }
+  });
+  assert.equal(memberRoster.statusCode, 200, memberRoster.body);
+  assert.equal(memberRoster.json().members.some((member: { userId: string }) => member.userId === bannedId), false, 'banned accounts must not appear in the community roster');
+
   const bannedChannels = await app.inject({
     method: 'GET',
     url: `/api/servers/${serverId}/channels`,
