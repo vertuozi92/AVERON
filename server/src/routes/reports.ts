@@ -64,7 +64,16 @@ export async function registerReportRoutes(app:FastifyInstance) {
       const row=message.rows[0];
       if(!row||row.senderId!==value.targetUserId||!value.serverId||row.serverId!==value.serverId||(value.channelId&&row.channelId!==value.channelId))
         return reply.code(400).send({error:'community_message_reference_invalid'});
-      const member=await db.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',[value.serverId,me]);
+      const member=await db.query(
+        `SELECT 1 FROM community_members m
+         WHERE m.server_id=$1 AND m.user_id=$2
+           AND NOT EXISTS (
+             SELECT 1 FROM community_bans b
+             WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+               AND (b.expires_at IS NULL OR b.expires_at>now())
+           )`,
+        [value.serverId,me]
+      );
       if(!member.rowCount)return reply.code(403).send({error:'membership_required'});
     } else if(value.directMessageId) {
       const message=await db.query(
