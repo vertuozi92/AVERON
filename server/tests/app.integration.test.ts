@@ -2155,3 +2155,28 @@ test('concurrent refresh requests using the same token detect replay and revoke 
     1
   );
 });
+
+
+test('notification routes reject access tokens after their session is revoked', async () => {
+  const username = 'notification_revoked_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const session = await createSessionCredentials(userId, email);
+
+  const before = await app.inject({
+    method: 'GET',
+    url: '/api/notifications',
+    headers: { authorization: `Bearer ${session.accessToken}` }
+  });
+  assert.equal(before.statusCode, 200, before.body);
+
+  await db.query('UPDATE refresh_sessions SET revoked_at=now() WHERE id=$1', [session.sessionId]);
+
+  const after = await app.inject({
+    method: 'GET',
+    url: '/api/notifications',
+    headers: { authorization: `Bearer ${session.accessToken}` }
+  });
+  assert.equal(after.statusCode, 401, after.body);
+  assert.equal(after.json().error, 'session_revoked');
+});
