@@ -75,7 +75,11 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
       if(!locked.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'user_not_found'});}
       if(locked.rows[0].security_hold_at){await client.query('ROLLBACK');return reply.code(409).send({error:'security_hold_already_active'});}
       await client.query('UPDATE users SET security_hold_at=now(),security_hold_reason=$2,updated_at=now() WHERE id=$1',[userId,parsed.data.reason]);
-      const revoked=await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[userId]);
+      const revoked=await client.query(`WITH revoked AS (
+        UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL RETURNING id
+      ), removed_devices AS (
+        DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id RETURNING d.id
+      ) SELECT id FROM revoked`,[userId]);
       revokedCount=revoked.rowCount??0;
       await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'security_hold_activated',$2,$3,$4::jsonb)",[userId,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({reason:parsed.data.reason,revokedCount})]);
       await client.query('COMMIT');
@@ -108,7 +112,11 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
     const client=await db.connect();
     try {
       await client.query('BEGIN');
-      const revoked=await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[userId]);
+      const revoked=await client.query(`WITH revoked AS (
+        UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL RETURNING id
+      ), removed_devices AS (
+        DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id RETURNING d.id
+      ) SELECT id FROM revoked`,[userId]);
       await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'sessions_revoked_all',$2,$3,$4::jsonb)",[userId,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({revokedCount:revoked.rowCount??0})]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
       await client.query('COMMIT');
