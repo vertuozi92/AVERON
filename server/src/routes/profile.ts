@@ -121,14 +121,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     const result = await db.query(
       `SELECT id, username, email, bio, avatar_url AS "avatarUrl", status,
               created_at AS "createdAt", last_seen_at AS "lastSeenAt"
-       FROM users
-       WHERE id = $1
-         AND NOT EXISTS (
-           SELECT 1 FROM user_blocks b
-           WHERE (b.blocker_id=$2 AND b.blocked_id=users.id)
-              OR (b.blocker_id=users.id AND b.blocked_id=$2)
-         )
-       LIMIT 1`,
+       FROM users WHERE id = $1 LIMIT 1`,
       [userId]
     );
     if (!result.rows[0]) return reply.code(404).send({ error: 'user_not_found' });
@@ -172,7 +165,14 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     const result = await db.query(
       `SELECT id, username, bio, avatar_url AS "avatarUrl", status,
               created_at AS "createdAt", last_seen_at AS "lastSeenAt"
-       FROM users WHERE id = $1 LIMIT 1`,
+       FROM users
+       WHERE id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id=$2 AND b.blocked_id=users.id)
+              OR (b.blocker_id=users.id AND b.blocked_id=$2)
+         )
+       LIMIT 1`,
       [params.data.userId, request.authUser!.id]
     );
     if (!result.rows[0]) return reply.code(404).send({ error: 'user_not_found' });
