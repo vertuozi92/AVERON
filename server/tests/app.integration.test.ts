@@ -2180,3 +2180,29 @@ test('notification routes reject access tokens after their session is revoked', 
   assert.equal(after.statusCode, 401, after.body);
   assert.equal(after.json().error, 'session_revoked');
 });
+
+
+test('blocked users cannot view each other profiles through the profile API', async () => {
+  const viewerName = 'profile_block_viewer_' + randomUUID().slice(0, 8);
+  const targetName = 'profile_block_target_' + randomUUID().slice(0, 8);
+  const viewerId = await createUser(viewerName, viewerName + '@example.test');
+  const targetId = await createUser(targetName, targetName + '@example.test');
+  const token = await createAccessToken(viewerId, viewerName + '@example.test');
+
+  const visible = await app.inject({
+    method: 'GET',
+    url: `/api/users/${targetId}`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(visible.statusCode, 200, visible.body);
+
+  await db.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)', [viewerId, targetId]);
+
+  const hidden = await app.inject({
+    method: 'GET',
+    url: `/api/users/${targetId}`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(hidden.statusCode, 404, hidden.body);
+  assert.equal(hidden.json().error, 'user_not_found');
+});
