@@ -1164,3 +1164,33 @@ test('Socket.IO community message edit and delete reject members after an active
     await disconnectSocket(socket);
   }
 });
+
+
+test('Socket.IO community message send respects active messaging restrictions', async () => {
+  const ownerId = await createUser('socket_restricted_owner', 'socket_restricted_owner@example.test');
+  const memberId = await createUser('socket_restricted_member', 'socket_restricted_member@example.test');
+  const otherId = await createUser('socket_restricted_other', 'socket_restricted_other@example.test');
+  const { serverId, channelId } = await createCommunity(ownerId, memberId, otherId);
+  await db.query(
+    `INSERT INTO account_moderation_restrictions(user_id,restriction_type,reason,expires_at)
+     VALUES($1,'messaging','integration test restriction',now()+interval '1 hour')`,
+    [memberId]
+  );
+  const token = await createAccessToken(memberId, 'socket_restricted_member@example.test');
+  const socket = await connectSocket(token);
+  try {
+    const sent = await emitWithAck(socket, 'averon:message:send', {
+      serverId,
+      channelId,
+      content: 'must be blocked by the active messaging restriction'
+    });
+    assert.deepEqual(sent, { ok: false, error: 'messaging_restricted' });
+    const persisted = await db.query(
+      'SELECT 1 FROM community_messages WHERE server_id=$1 AND sender_id=$2',
+      [serverId, memberId]
+    );
+    assert.equal(persisted.rowCount, 0);
+  } finally {
+    await disconnectSocket(socket);
+  }
+});
