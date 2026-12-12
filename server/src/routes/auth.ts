@@ -889,6 +889,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         }
       }
       await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [request.authUser!.id, passwordHash]);
+      // A previously issued recovery link must not remain usable after an authenticated password change.
+      await client.query('DELETE FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL', [request.authUser!.id]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [request.authUser!.id]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [request.authUser!.id, 'password_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
