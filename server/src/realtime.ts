@@ -112,9 +112,22 @@ export function attachRealtime(httpServer: HttpServer) {
     const packetWindows = new Map<string, { startedAt: number; count: number }>();
     socket.use(async ([event], next) => {
       if (typeof event !== 'string') return next(new Error('invalid_event'));
+      const group = event.startsWith('averon:voice:') ? 'voice' : event === 'heartbeat' || event === 'averon:ping' ? 'heartbeat' : 'general';
+      const limit = group === 'voice' ? 50 : group === 'heartbeat' ? 30 : 120;
+      const now = Date.now();
+      const window = packetWindows.get(group);
+      if (!window || now - window.startedAt >= 10_000) {
+        packetWindows.set(group, { startedAt: now, count: 1 });
+      } else {
+        window.count += 1;
+        if (window.count > limit) {
+          socket.emit('averon:rate-limited', { event, retryAfterSeconds: Math.max(1, Math.ceil((window.startedAt + 10_000 - now) / 1000)) });
+          return next(new Error('rate_limited'));
+        }
+      }
 
-      // Validate the backing session before every client packet, not only on the
-      // 15-second timer. A revoked JWT must not remain usable between timer ticks.
+      // Validate the backing session before every accepted packet, not only on
+      // the 15-second timer. A revoked JWT must not work between timer ticks.
       try {
         const active = await db.query(
           `SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id
@@ -132,20 +145,6 @@ export function attachRealtime(httpServer: HttpServer) {
         socket.emit('averon:session:validation-failed');
         socket.disconnect(true);
         return next(new Error('session_validation_unavailable'));
-      }
-
-      const group = event.startsWith('averon:voice:') ? 'voice' : event === 'heartbeat' || event === 'averon:ping' ? 'heartbeat' : 'general';
-      const limit = group === 'voice' ? 50 : group === 'heartbeat' ? 30 : 120;
-      const now = Date.now();
-      const window = packetWindows.get(group);
-      if (!window || now - window.startedAt >= 10_000) {
-        packetWindows.set(group, { startedAt: now, count: 1 });
-        return next();
-      }
-      window.count += 1;
-      if (window.count > limit) {
-        socket.emit('averon:rate-limited', { event, retryAfterSeconds: Math.max(1, Math.ceil((window.startedAt + 10_000 - now) / 1000)) });
-        return next(new Error('rate_limited'));
       }
       return next();
     });
