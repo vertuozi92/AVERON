@@ -1744,6 +1744,7 @@ test('concurrent password reset confirmations consume the recovery token and rev
   const userId = await createUser(username, email);
   await db.query('UPDATE users SET email_verified_at=now() WHERE id=$1', [userId]);
   const session = await createSessionCredentials(userId, email);
+  await db.query('INSERT INTO trusted_devices(user_id,session_id,label) VALUES($1,$2,$3)', [userId, session.sessionId, 'password-change test device']);
   const originalFetch = globalThis.fetch;
   const originalApiKey = config.RESEND_API_KEY;
   const originalEmailFrom = config.EMAIL_FROM;
@@ -1970,6 +1971,7 @@ test('authenticated password change invalidates every outstanding password reset
     });
     assert.equal(changed.statusCode, 200, changed.body);
     assert.deepEqual(changed.json(), { changed: true, sessionsRevoked: true });
+    assert.equal((await db.query('SELECT 1 FROM trusted_devices WHERE user_id=$1', [userId])).rowCount, 0, 'password change must remove trusted devices for revoked sessions');
     assert.equal((await db.query('SELECT 1 FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL', [userId])).rowCount, 0);
 
     const staleReset = await app.inject({
@@ -1988,6 +1990,47 @@ test('authenticated password change invalidates every outstanding password reset
   }
 });
 
+
+test('logout and manual session revocation remove trusted-device records', async () => {
+  const username = 'session_device_cleanup_' + randomUUID().slice(0, 8);
+  const email = username + '@example.test';
+  const userId = await createUser(username, email);
+  const current = await createSessionCredentials(userId, email);
+  const logoutSession = await createSessionCredentials(userId, email);
+  const revokeSession = await createSessionCredentials(userId, email);
+  const otherSession = await createSessionCredentials(userId, email);
+  for (const session of [current, logoutSession, revokeSession, otherSession]) {
+    await db.query(
+      'INSERT INTO trusted_devices(user_id,session_id,label) VALUES($1,$2,$3)',
+      [userId, session.sessionId, 'integration device']
+    );
+  }
+
+  const loggedOut = await app.inject({
+    method: 'POST', url: '/auth/logout',
+    payload: { refreshToken: logoutSession.refreshToken },
+    remoteAddress: '203.0.113.251'
+  });
+  assert.equal(loggedOut.statusCode, 204, loggedOut.body);
+  assert.equal((await db.query('SELECT 1 FROM trusted_devices WHERE session_id=$1', [logoutSession.sessionId])).rowCount, 0);
+
+  const revokedOne = await app.inject({
+    method: 'DELETE', url: '/auth/sessions/' + revokeSession.sessionId,
+    headers: { authorization: `Bearer ${current.accessToken}` },
+    remoteAddress: '203.0.113.252'
+  });
+  assert.equal(revokedOne.statusCode, 200, revokedOne.body);
+  assert.equal((await db.query('SELECT 1 FROM trusted_devices WHERE session_id=$1', [revokeSession.sessionId])).rowCount, 0);
+
+  const revokedOthers = await app.inject({
+    method: 'DELETE', url: '/auth/sessions/others',
+    headers: { authorization: `Bearer ${current.accessToken}` },
+    remoteAddress: '203.0.113.253'
+  });
+  assert.equal(revokedOthers.statusCode, 200, revokedOthers.body);
+  assert.equal((await db.query('SELECT 1 FROM trusted_devices WHERE user_id=$1', [userId])).rowCount, 1, 'only the current session trusted device should remain');
+  assert.equal((await db.query('SELECT id FROM trusted_devices WHERE user_id=$1', [userId])).rows[0]?.id != null, true);
+});
 
 test('concurrent refresh requests using the same token detect replay and revoke the session', async () => {
   const username = 'refresh_replay_race_' + randomUUID().slice(0, 8);
