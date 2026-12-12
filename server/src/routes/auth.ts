@@ -549,7 +549,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/logout', async (request, reply) => {
     const parsed = refreshSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input' });
-    await db.query('UPDATE refresh_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL', [sha256(parsed.data.refreshToken)]);
+    await db.query(`WITH revoked AS (
+      UPDATE refresh_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL RETURNING id
+    ) DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id`, [sha256(parsed.data.refreshToken)]);
     return reply.code(204).send();
   });
 
@@ -924,7 +926,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [request.authUser!.id, passwordHash]);
       // A previously issued recovery link must not remain usable after an authenticated password change.
       await client.query('DELETE FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL', [request.authUser!.id]);
-      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [request.authUser!.id]);
+      await client.query(`WITH revoked AS (
+        UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL RETURNING id
+      ) DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id`, [request.authUser!.id]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [request.authUser!.id, 'password_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       await client.query('COMMIT');
@@ -1086,7 +1090,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       }
       const passwordHash = await argon2.hash(body.data.password, { type: argon2.argon2id });
       await client.query('UPDATE users SET password_hash=$2,security_hold_at=NULL,security_hold_reason=NULL WHERE id=$1', [reset.user_id, passwordHash]);
-      await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [reset.user_id]);
+      await client.query(`WITH revoked AS (
+        UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL RETURNING id
+      ) DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id`, [reset.user_id]);
       await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE id=$1', [reset.id]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [reset.user_id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [reset.user_id, 'password_reset', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
@@ -1120,7 +1126,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const limited = await enforceSensitiveActionLimit(app, request, reply, 'sessions-revoke-others', { userLimit: 5, userWindowSeconds: 900, ipLimit: 15, ipWindowSeconds: 900 });
     if (limited) return limited;
     const result = await db.query(
-      'UPDATE refresh_sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL',
+      `WITH revoked AS (
+         UPDATE refresh_sessions SET revoked_at=now()
+         WHERE user_id=$1 AND id<>$2 AND revoked_at IS NULL RETURNING id
+       ), removed_devices AS (
+         DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id RETURNING d.id
+       ) SELECT id FROM revoked`,
       [request.authUser!.id, (request.authUser as (AuthUser & { sessionId: string }))!.sessionId]
     );
     return { revoked: result.rowCount ?? 0 };
@@ -1132,7 +1143,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const limited = await enforceSensitiveActionLimit(app, request, reply, 'sessions-revoke-one', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 60, ipWindowSeconds: 3600 });
     if (limited) return limited;
     const result = await db.query(
-      'UPDATE refresh_sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL',
+      `WITH revoked AS (
+         UPDATE refresh_sessions SET revoked_at=now()
+         WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING id
+       ), removed_devices AS (
+         DELETE FROM trusted_devices d USING revoked r WHERE d.session_id=r.id RETURNING d.id
+       ) SELECT id FROM revoked`,
       [params.data.sessionId, request.authUser!.id]
     );
     if (!result.rowCount) return reply.code(404).send({ error: 'session_not_found' });
