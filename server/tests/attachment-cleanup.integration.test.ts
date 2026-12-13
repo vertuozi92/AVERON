@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, access, utimes } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, access, utimes, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { after, before, test } from 'node:test';
 import { removeAttachmentBatch, removeOrphanedAttachmentFiles } from '../src/attachment-cleanup.js';
+import { removeOrphanedAvatarFiles } from '../src/avatar-cleanup.js';
 
 const { Pool } = pg;
 const databaseUrl = process.env.DATABASE_URL;
@@ -18,6 +19,7 @@ const messages = `"${schema}".direct_messages`;
 const attachments = `"${schema}".direct_message_attachments`;
 const communityMessages = `"${schema}".community_messages`;
 const communityAttachments = `"${schema}".community_message_attachments`;
+const users = `"${schema}".users`;
 
 async function clientWithSchema() {
   const client = await pool.connect();
@@ -76,6 +78,7 @@ before(async () => {
     storage_key text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
   )`);
+  await pool.query(`CREATE TABLE ${users} (id uuid PRIMARY KEY, avatar_url text)`);
   await pool.query(`CREATE TABLE ${communityMessages} (
     id uuid PRIMARY KEY,
     deleted_at timestamptz
@@ -273,6 +276,43 @@ test('orphan sweep removes only old unreferenced attachment files', async () => 
   assert.equal(await exists(join(directory, communityOrphan.storageKey)), false);
   assert.equal(await exists(join(directory, recentKey)), true);
   assert.equal(await exists(join(directory, invalidKey)), true);
+});
+
+
+test('avatar orphan cleanup removes only old unreferenced managed avatar files', async () => {
+  const orphanName = `${randomUUID()}.jpg`;
+  const referencedName = `${randomUUID()}.png`;
+  const recentName = `${randomUUID()}.webp`;
+  const invalidName = 'avatar-leftover.txt';
+  const symlinkName = `${randomUUID()}.jpg`;
+  const publicApiUrl = 'https://api.example.test';
+  await writeFile(join(directory, orphanName), 'orphan avatar');
+  await writeFile(join(directory, referencedName), 'profile avatar');
+  await writeFile(join(directory, recentName), 'recent avatar');
+  await writeFile(join(directory, invalidName), 'not managed');
+  await writeFile(join(directory, 'symlink-target'), 'keep target');
+  await symlink(join(directory, 'symlink-target'), join(directory, symlinkName));
+  await pool.query(`INSERT INTO ${users}(id,avatar_url) VALUES($1,$2)`, [
+    randomUUID(),
+    `${publicApiUrl}/api/avatars/${referencedName}`
+  ]);
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  await utimes(join(directory, orphanName), old, old);
+  await utimes(join(directory, referencedName), old, old);
+  await utimes(join(directory, invalidName), old, old);
+  const client = await clientWithSchema();
+  try {
+    const removed = await removeOrphanedAvatarFiles(client, directory, publicApiUrl);
+    assert.equal(removed, 1);
+  } finally {
+    client.release();
+  }
+  assert.equal(await exists(join(directory, orphanName)), false);
+  assert.equal(await exists(join(directory, referencedName)), true);
+  assert.equal(await exists(join(directory, recentName)), true);
+  assert.equal(await exists(join(directory, invalidName)), true);
+  assert.equal(await exists(join(directory, symlinkName)), true);
+  assert.equal(await exists(join(directory, 'symlink-target')), true);
 });
 
 test('unsafe storage keys abort cleanup without deleting metadata', async () => {
