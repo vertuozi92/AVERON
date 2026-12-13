@@ -848,7 +848,7 @@ test('account deletion requires the current password and revokes the active sess
 
 test('authenticated password change invalidates outstanding password reset links', async () => {
   const email = 'password_change_reset_invalidation@example.test';
-  const userId = await createUser('password_change_reset_invalidation', email);
+  const userId = await createUser('pwd_reset_invalidate', email);
   const currentPassword = 'Current-Password-For-AVERON-2026!';
   const passwordHash = await argon2.hash(currentPassword);
   await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId,passwordHash]);
