@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
@@ -844,6 +844,51 @@ test('account deletion requires the current password and revokes the active sess
     headers: { authorization: `Bearer ${token}` }
   });
   assert.equal(staleToken.statusCode, 401);
+});
+
+test('password reset locks its token after five invalid 2FA attempts', async () => {
+  const userId = await createUser('reset_2fa_lock', 'reset_2fa_lock@example.test');
+  const currentPasswordHash = await argon2.hash('Current-Password-For-Reset-2026!');
+  await db.query(
+    'UPDATE users SET password_hash=$2,two_factor_enabled=true,two_factor_secret=$3 WHERE id=$1',
+    [userId,currentPasswordHash,'invalid-encrypted-secret']
+  );
+  const resetToken = randomUUID();
+  const tokenHash = createHash('sha256').update(resetToken).digest('hex');
+  await db.query(
+    'INSERT INTO password_reset_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
+    [userId,tokenHash]
+  );
+
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/password/reset',
+      payload: {
+        token: resetToken,
+        password: 'New-Unique-Password-For-AVERON-2026!',
+        code: '000000'
+      },
+      remoteAddress: '127.0.0.31'
+    });
+    assert.equal(response.statusCode, 401, response.body);
+    assert.equal(
+      response.json().error,
+      attempt === 5 ? 'two_factor_challenge_locked' : 'two_factor_verification_required'
+    );
+  }
+
+  const stored = await db.query<{ two_factor_attempts: number; consumed_at: Date | null }>(
+    'SELECT two_factor_attempts,consumed_at FROM password_reset_tokens WHERE token_hash=$1',
+    [tokenHash]
+  );
+  assert.equal(stored.rows[0]?.two_factor_attempts, 5);
+  assert.ok(stored.rows[0]?.consumed_at);
+  const account = await db.query<{ password_hash: string }>(
+    'SELECT password_hash FROM users WHERE id=$1',
+    [userId]
+  );
+  assert.equal(account.rows[0]?.password_hash, currentPasswordHash);
 });
 
 test('account deletion requires a valid second factor', async () => {
