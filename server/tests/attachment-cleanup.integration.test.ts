@@ -280,18 +280,19 @@ test('orphan sweep removes only old unreferenced attachment files', async () => 
 
 
 test('avatar orphan cleanup removes only old unreferenced managed avatar files', async () => {
+  const avatarDirectory = await mkdtemp(join(tmpdir(), 'averon-avatars-'));
   const orphanName = `${randomUUID()}.jpg`;
   const referencedName = `${randomUUID()}.png`;
   const recentName = `${randomUUID()}.webp`;
   const invalidName = 'avatar-leftover.txt';
   const symlinkName = `${randomUUID()}.jpg`;
   const publicApiUrl = 'https://api.example.test';
-  await writeFile(join(directory, orphanName), 'orphan avatar');
-  await writeFile(join(directory, referencedName), 'profile avatar');
-  await writeFile(join(directory, recentName), 'recent avatar');
-  await writeFile(join(directory, invalidName), 'not managed');
-  await writeFile(join(directory, 'symlink-target'), 'keep target');
-  await symlink(join(directory, 'symlink-target'), join(directory, symlinkName));
+  await writeFile(join(avatarDirectory, orphanName), 'orphan avatar');
+  await writeFile(join(avatarDirectory, referencedName), 'profile avatar');
+  await writeFile(join(avatarDirectory, recentName), 'recent avatar');
+  await writeFile(join(avatarDirectory, invalidName), 'not managed');
+  await writeFile(join(avatarDirectory, 'symlink-target'), 'keep target');
+  await symlink(join(directory, 'symlink-target'), join(avatarDirectory, symlinkName));
   await pool.query(`INSERT INTO ${users}(id,avatar_url) VALUES($1,$2)`, [
     randomUUID(),
     `${publicApiUrl}/api/avatars/${referencedName}`
@@ -302,7 +303,7 @@ test('avatar orphan cleanup removes only old unreferenced managed avatar files',
   await utimes(join(directory, invalidName), old, old);
   const client = await clientWithSchema();
   try {
-    const removed = await removeOrphanedAvatarFiles(client, directory, publicApiUrl);
+    const removed = await removeOrphanedAvatarFiles(client, avatarDirectory, publicApiUrl);
     assert.equal(removed, 1);
   } finally {
     client.release();
