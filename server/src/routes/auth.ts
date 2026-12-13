@@ -615,7 +615,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return { recoveryCodes:codes, remainingRecoveryCodes:codes.length };
   });
 
-  app.post('/2fa/setup', { preHandler: requireAuth }, async (request, reply) => {
+  app.post('/2fa/setup', { preHandler: requireAuth, config: { rateLimit: { max: 3, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const result = await db.query<{ email:string; two_factor_enabled:boolean }>('SELECT email,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]);
     const user = result.rows[0];
     if (!user) return reply.code(404).send({ error: 'user_not_found' });
@@ -627,7 +627,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return { secret, otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30` };
   });
 
-  app.post('/2fa/enable', { preHandler: requireAuth }, async (request, reply) => {
+  app.post('/2fa/enable', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ code:z.string().regex(/^\d{6}$/) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
     const result = await db.query<{ two_factor_pending_secret:string|null; two_factor_enabled:boolean }>(
