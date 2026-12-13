@@ -38,6 +38,7 @@ const schema = z.object({
   if (value.ENCRYPTION_KEY_PREVIOUS_ID && value.ENCRYPTION_KEY_PREVIOUS_ID === value.ENCRYPTION_KEY_ID) reject('ENCRYPTION_KEY_PREVIOUS_ID', 'Current and previous encryption key IDs must be different');
   if (value.RESEND_API_KEY && !/^re_[A-Za-z0-9_-]+$/.test(value.RESEND_API_KEY)) reject('RESEND_API_KEY', 'RESEND_API_KEY has an invalid format');
   if (production) {
+    if (!value.AV_SCAN_ENABLED) reject('AV_SCAN_ENABLED', 'AV_SCAN_ENABLED=true is required in production so attachment uploads fail closed');
     if (!value.ENCRYPTION_KEY) reject('ENCRYPTION_KEY', 'ENCRYPTION_KEY is required in production');
     if (!value.RESEND_API_KEY) reject('RESEND_API_KEY', 'RESEND_API_KEY is required in production for account recovery and security email');
     if (/\.local(?:>|$)/i.test(value.EMAIL_FROM)) reject('EMAIL_FROM', 'Production sender must use a real verified domain');
