@@ -1444,6 +1444,42 @@ test('concurrent two-factor disable requests serialize and record one audit even
   assert.equal(audit.rowCount, 1);
 });
 
+test('email change confirmation is single-use under concurrent GET and POST requests', async () => {
+  const email = 'email_change_race@example.test';
+  const userId = await createUser('email_change_race', email);
+  const token = randomUUID() + randomUUID();
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const pendingEmail = 'email_change_race_new@example.test';
+  await db.query(
+    `INSERT INTO email_change_requests(user_id,pending_email,pending_email_normalized,token_hash,expires_at)
+     VALUES($1,$2,$2,$3,now()+interval '30 minutes')`,
+    [userId, pendingEmail, tokenHash]
+  );
+  const accessToken = await createAccessToken(userId, email);
+  const headers = { authorization: `Bearer ${accessToken}` };
+  const responses = await Promise.all([
+    app.inject({ method: 'GET', url: `/auth/email/change/confirm?token=${encodeURIComponent(token)}` }),
+    app.inject({ method: 'POST', url: '/auth/email/change/confirm', headers, payload: { token } })
+  ]);
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 400]);
+  const account = await db.query<{ email: string; email_verified_at: Date | null }>(
+    'SELECT email,email_verified_at FROM users WHERE id=$1',
+    [userId]
+  );
+  assert.equal(account.rows[0]?.email, pendingEmail);
+  assert.ok(account.rows[0]?.email_verified_at);
+  const audit = await db.query(
+    "SELECT 1 FROM account_security_events WHERE user_id=$1 AND event_type='email_changed'",
+    [userId]
+  );
+  assert.equal(audit.rowCount, 1);
+  const sessions = await db.query<{ revoked_at: Date | null }>(
+    'SELECT revoked_at FROM refresh_sessions WHERE user_id=$1',
+    [userId]
+  );
+  assert.ok(sessions.rows.every((session) => session.revoked_at));
+});
+
 test('two-factor activation is rate limited after repeated attempts', async () => {
   const email = 'two_factor_enable_limit@example.test';
   const userId = await createUser('two_factor_enable_limit', email);
