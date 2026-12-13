@@ -227,6 +227,11 @@ export async function registerSocialRoutes(app: FastifyInstance) {
            AND dm.read_at IS NULL AND dm.deleted_at IS NULL
        ) unread ON true
        WHERE f.user_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id=$1 AND b.blocked_id=u.id)
+              OR (b.blocker_id=u.id AND b.blocked_id=$1)
+         )
        ORDER BY latest.created_at DESC NULLS LAST, u.username_normalized`,
       [me]
     );
@@ -279,6 +284,8 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_message', details: body.error.flatten() });
     const me = request.authUser!.id, other = params.data.userId;
+    const restriction = await rejectRestrictedMessaging(me);
+    if (restriction) return reply.code(403).send(restriction);
     const access = await db.query(`SELECT u.dm_privacy AS privacy,
       EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
       EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
@@ -309,6 +316,11 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const result=await db.query(
       `UPDATE direct_messages SET content=$3,edited_at=now()
        WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id=direct_messages.sender_id AND b.blocked_id=direct_messages.recipient_id)
+              OR (b.blocker_id=direct_messages.recipient_id AND b.blocked_id=direct_messages.sender_id)
+         )
        RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,
                  created_at AS "createdAt",read_at AS "readAt",edited_at AS "editedAt"`,
       [params.data.messageId,request.authUser!.id,body.data.content]
