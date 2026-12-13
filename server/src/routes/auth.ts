@@ -649,17 +649,43 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/2fa/disable', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ password:z.string().min(1).max(128), code:z.string().min(6).max(32) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error:'invalid_input' });
-    const result = await db.query<{ password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
-      'SELECT password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1', [request.authUser!.id]
-    );
-    const user = result.rows[0];
-    if (!user || !(await argon2.verify(user.password_hash, body.data.password))) return reply.code(401).send({ error:'invalid_credentials' });
-    if (!user.two_factor_enabled || !user.two_factor_secret) return reply.code(409).send({ error:'two_factor_not_enabled' });
-    let valid = false;
-    try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
-    if (!valid) return reply.code(401).send({ error:'invalid_two_factor_code' });
-    await db.query('UPDATE users SET two_factor_enabled=false,two_factor_secret=NULL,two_factor_pending_secret=NULL,two_factor_recovery_hashes=ARRAY[]::text[] WHERE id=$1', [request.authUser!.id]);
-    return { disabled:true };
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ password_hash:string; two_factor_secret:string|null; two_factor_enabled:boolean }>(
+        'SELECT password_hash,two_factor_secret,two_factor_enabled FROM users WHERE id=$1 FOR UPDATE', [request.authUser!.id]
+      );
+      const user = result.rows[0];
+      if (!user || !(await argon2.verify(user.password_hash, body.data.password))) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error:'invalid_credentials' });
+      }
+      if (!user.two_factor_enabled || !user.two_factor_secret) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error:'two_factor_not_enabled' });
+      }
+      let valid = false;
+      try { valid = verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
+      if (!valid) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error:'invalid_two_factor_code' });
+      }
+      await client.query(
+        'UPDATE users SET two_factor_enabled=false,two_factor_secret=NULL,two_factor_pending_secret=NULL,two_factor_recovery_hashes=ARRAY[]::text[] WHERE id=$1',
+        [request.authUser!.id]
+      );
+      await client.query(
+        "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'two_factor_disabled',$2,$3,$4::jsonb)",
+        [request.authUser!.id,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({action:'two_factor_disabled'})]
+      );
+      await client.query('COMMIT');
+      return { disabled:true };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   });
 
   app.post('/password/change', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
