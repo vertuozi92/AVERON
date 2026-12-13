@@ -764,12 +764,28 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           const consumed = await client.query('UPDATE users SET two_factor_recovery_hashes=array_remove(two_factor_recovery_hashes,$2) WHERE id=$1 AND $2=ANY(two_factor_recovery_hashes) RETURNING id', [reset.user_id, recoveryHash]);
           valid = !!consumed.rowCount;
         }
-        if (!valid) { await client.query('ROLLBACK'); return reply.code(401).send({ error: 'two_factor_verification_required' }); }
+        if (!valid) {
+          const failed = await client.query<{ two_factor_attempts: number }>(
+            `UPDATE password_reset_tokens
+             SET two_factor_attempts=LEAST(two_factor_attempts+1,5),
+                 consumed_at=CASE WHEN two_factor_attempts+1>=5 THEN now() ELSE consumed_at END
+             WHERE id=$1 AND consumed_at IS NULL
+             RETURNING two_factor_attempts`,
+            [reset.id]
+          );
+          const attempts = failed.rows[0]?.two_factor_attempts ?? 5;
+          await client.query(
+            "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'password_reset_2fa_failed',$2,$3,$4::jsonb)",
+            [reset.user_id,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({attempts,maximumAttempts:5})]
+          );
+          await client.query('COMMIT');
+          return reply.code(401).send({ error: attempts >= 5 ? 'two_factor_challenge_locked' : 'two_factor_verification_required' });
+        }
       }
       const passwordHash = await argon2.hash(body.data.password, { type: argon2.argon2id });
       await client.query('UPDATE users SET password_hash=$2,security_hold_at=NULL,security_hold_reason=NULL WHERE id=$1', [reset.user_id, passwordHash]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [reset.user_id]);
-      await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE id=$1', [reset.id]);
+      await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [reset.user_id]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [reset.user_id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [reset.user_id, 'password_reset', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       if (account.security_hold_at) await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'security_hold_released',$2,$3)", [reset.user_id, request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
