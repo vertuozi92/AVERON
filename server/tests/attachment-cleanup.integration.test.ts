@@ -292,15 +292,15 @@ test('avatar orphan cleanup removes only old unreferenced managed avatar files',
   await writeFile(join(avatarDirectory, recentName), 'recent avatar');
   await writeFile(join(avatarDirectory, invalidName), 'not managed');
   await writeFile(join(avatarDirectory, 'symlink-target'), 'keep target');
-  await symlink(join(directory, 'symlink-target'), join(avatarDirectory, symlinkName));
+  await symlink(join(avatarDirectory, 'symlink-target'), join(avatarDirectory, symlinkName));
   await pool.query(`INSERT INTO ${users}(id,avatar_url) VALUES($1,$2)`, [
     randomUUID(),
     `${publicApiUrl}/api/avatars/${referencedName}`
   ]);
   const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
-  await utimes(join(directory, orphanName), old, old);
-  await utimes(join(directory, referencedName), old, old);
-  await utimes(join(directory, invalidName), old, old);
+  await utimes(join(avatarDirectory, orphanName), old, old);
+  await utimes(join(avatarDirectory, referencedName), old, old);
+  await utimes(join(avatarDirectory, invalidName), old, old);
   const client = await clientWithSchema();
   try {
     const removed = await removeOrphanedAvatarFiles(client, avatarDirectory, publicApiUrl);
@@ -308,12 +308,13 @@ test('avatar orphan cleanup removes only old unreferenced managed avatar files',
   } finally {
     client.release();
   }
-  assert.equal(await exists(join(directory, orphanName)), false);
-  assert.equal(await exists(join(directory, referencedName)), true);
-  assert.equal(await exists(join(directory, recentName)), true);
-  assert.equal(await exists(join(directory, invalidName)), true);
-  assert.equal(await exists(join(directory, symlinkName)), true);
-  assert.equal(await exists(join(directory, 'symlink-target')), true);
+  assert.equal(await exists(join(avatarDirectory, orphanName)), false);
+  assert.equal(await exists(join(avatarDirectory, referencedName)), true);
+  assert.equal(await exists(join(avatarDirectory, recentName)), true);
+  assert.equal(await exists(join(avatarDirectory, invalidName)), true);
+  assert.equal(await exists(join(avatarDirectory, symlinkName)), true);
+  assert.equal(await exists(join(avatarDirectory, 'symlink-target')), true);
+  await rm(avatarDirectory, { recursive: true, force: true });
 });
 
 test('unsafe storage keys abort cleanup without deleting metadata', async () => {
