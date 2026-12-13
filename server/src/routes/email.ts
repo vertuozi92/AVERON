@@ -234,7 +234,6 @@ export async function registerEmailRoutes(app: FastifyInstance) {
     }).strict().safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
     const newEmail = body.data.newEmail.toLowerCase();
-    const newEmail = body.data.newEmail.toLowerCase();
     const token = randomBytes(32).toString('base64url');
     const client = await db.connect();
     let account: { id: string; email: string };
