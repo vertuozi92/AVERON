@@ -572,6 +572,69 @@ test('real community HTTP upload, Socket.IO delivery and download enforce member
 
 
 
+
+test('active messaging restrictions reject DM and community attachment uploads before writing files', async () => {
+  const ownerId = await createUser('restricted_upload_owner', 'restricted_upload_owner@example.test');
+  const memberId = await createUser('restricted_upload_member', 'restricted_upload_member@example.test');
+  const otherId = await createUser('restricted_upload_other', 'restricted_upload_other@example.test');
+  const recipientId = await createUser('restricted_upload_recipient', 'restricted_upload_recipient@example.test');
+  const { serverId, channelId } = await createCommunity(ownerId, memberId, otherId);
+  await db.query("UPDATE users SET dm_privacy='everyone' WHERE id=$1", [recipientId]);
+  await db.query(
+    `INSERT INTO account_moderation_restrictions(user_id,restriction_type,reason,expires_at)
+     VALUES($1,'messaging','integration test restriction',now()+interval '1 hour')`,
+    [memberId]
+  );
+
+  const token = await createAccessToken(memberId, 'restricted_upload_member@example.test');
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/octet-stream',
+    'x-file-type': 'text/plain',
+    'x-file-name': 'restricted-upload.txt'
+  };
+  const bytes = Buffer.from('restricted accounts must not stage attachments');
+  const filesBefore = await readdir(attachmentDirectory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+
+  const dmUpload = await app.inject({
+    method: 'POST',
+    url: `/api/messages/${recipientId}/attachments`,
+    headers,
+    payload: bytes
+  });
+  assert.equal(dmUpload.statusCode, 403);
+  assert.equal(dmUpload.json().error, 'messaging_restricted');
+
+  const communityUpload = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/channels/${channelId}/attachments`,
+    headers,
+    payload: bytes
+  });
+  assert.equal(communityUpload.statusCode, 403);
+  assert.equal(communityUpload.json().error, 'messaging_restricted');
+
+  const dmRows = await db.query(
+    'SELECT 1 FROM direct_message_attachments WHERE uploader_id=$1',
+    [memberId]
+  );
+  const communityRows = await db.query(
+    'SELECT 1 FROM community_message_attachments WHERE uploader_id=$1',
+    [memberId]
+  );
+  assert.equal(dmRows.rowCount, 0);
+  assert.equal(communityRows.rowCount, 0);
+  const filesAfter = await readdir(attachmentDirectory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  assert.deepEqual(filesAfter.sort(), filesBefore.sort());
+});
+
+
 test('database insert failures roll back metadata and remove newly-written DM and community files', async () => {
   const ownerId = await createUser('storage_failure_owner', 'storage_failure_owner@example.test');
   const uploaderId = await createUser('storage_failure_uploader', 'storage_failure_uploader@example.test');
