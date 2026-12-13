@@ -1389,6 +1389,35 @@ test('Socket.IO user blocks suppress presence and prevent direct-message edits',
 });
 
 
+test('two-factor activation is rate limited after repeated attempts', async () => {
+  const email = 'two_factor_enable_limit@example.test';
+  const userId = await createUser('two_factor_enable_limit', email);
+  await db.query(
+    'UPDATE users SET two_factor_pending_secret=$2 WHERE id=$1',
+    [userId, 'invalid-encrypted-pending-secret']
+  );
+  const token = await createAccessToken(userId, email);
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/2fa/enable',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { code: '000000' }
+    });
+    assert.equal(response.statusCode, 400, response.body);
+    assert.deepEqual(response.json(), { error: 'invalid_pending_secret' });
+  }
+
+  const limited = await app.inject({
+    method: 'POST',
+    url: '/auth/2fa/enable',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { code: '000000' }
+  });
+  assert.equal(limited.statusCode, 429, limited.body);
+});
+
 test('notification API rejects a JWT after its backing session is revoked', async () => {
   const userId = await createUser('notifications_revoked', 'notifications_revoked@example.test');
   const token = await createAccessToken(userId, 'notifications_revoked@example.test');
