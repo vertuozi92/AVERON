@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile, utimes } from 'node:fs/promises';
@@ -24,6 +24,7 @@ if (!databaseName.endsWith('_test')) {
 const { buildApp } = await import('../src/index.js');
 const { db } = await import('../src/db.js');
 const { config } = await import('../src/config.js');
+const { encryptSecret } = await import('../src/secret-crypto.js');
 const { attachRealtime } = await import('../src/realtime.js');
 const app = await buildApp();
 const migrationDirectory = new URL('../migrations/', import.meta.url);
@@ -1388,6 +1389,60 @@ test('Socket.IO user blocks suppress presence and prevent direct-message edits',
   }
 });
 
+
+test('concurrent two-factor disable requests serialize and record one audit event', async () => {
+  const email = 'two_factor_disable_race@example.test';
+  const userId = await createUser('two_factor_disable_race', email);
+  const password = 'Two-Factor-Disable-Password-2026!';
+  const secret = 'JBSWY3DPEHPK3PXP';
+  await db.query(
+    'UPDATE users SET password_hash=$2,two_factor_enabled=true,two_factor_secret=$3,two_factor_recovery_hashes=$4 WHERE id=$1',
+    [userId, await argon2.hash(password), encryptSecret(secret), ['unused-recovery-hash']]
+  );
+  const token = await createAccessToken(userId, email);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const secretBytes: number[] = [];
+  for (const character of secret) {
+    value = (value << 5) | alphabet.indexOf(character);
+    bits += 5;
+    if (bits >= 8) {
+      secretBytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  const counter = BigInt(Math.floor(Date.now() / 30000));
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(counter);
+  const digest = createHmac('sha1', Buffer.from(secretBytes)).update(message).digest();
+  const offset = digest[digest.length - 1]! & 15;
+  const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16)
+    | ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
+  const code = String(binary % 1_000_000).padStart(6, '0');
+
+  const sendDisable = () => app.inject({
+    method: 'POST',
+    url: '/auth/2fa/disable',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password, code },
+    remoteAddress: '127.0.0.44'
+  });
+  const responses = await Promise.all([sendDisable(), sendDisable()]);
+  assert.deepEqual(responses.map((response) => response.statusCode).sort(), [200, 409]);
+  const account = await db.query<{ two_factor_enabled: boolean; two_factor_secret: string | null; two_factor_recovery_hashes: string[] }>(
+    'SELECT two_factor_enabled,two_factor_secret,two_factor_recovery_hashes FROM users WHERE id=$1',
+    [userId]
+  );
+  assert.equal(account.rows[0]?.two_factor_enabled, false);
+  assert.equal(account.rows[0]?.two_factor_secret, null);
+  assert.deepEqual(account.rows[0]?.two_factor_recovery_hashes, []);
+  const audit = await db.query(
+    "SELECT 1 FROM account_security_events WHERE user_id=$1 AND event_type='two_factor_disabled'",
+    [userId]
+  );
+  assert.equal(audit.rowCount, 1);
+});
 
 test('two-factor activation is rate limited after repeated attempts', async () => {
   const email = 'two_factor_enable_limit@example.test';
