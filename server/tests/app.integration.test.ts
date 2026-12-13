@@ -846,6 +846,50 @@ test('account deletion requires the current password and revokes the active sess
   assert.equal(staleToken.statusCode, 401);
 });
 
+test('authenticated password change invalidates outstanding password reset links', async () => {
+  const email = 'password_change_reset_invalidation@example.test';
+  const userId = await createUser('password_change_reset_invalidation', email);
+  const currentPassword = 'Current-Password-For-AVERON-2026!';
+  const passwordHash = await argon2.hash(currentPassword);
+  await db.query('UPDATE users SET password_hash=$2 WHERE id=$1', [userId,passwordHash]);
+
+  const resetToken = randomUUID();
+  const tokenHash = createHash('sha256').update(resetToken).digest('hex');
+  await db.query(
+    'INSERT INTO password_reset_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'30 minutes\')',
+    [userId,tokenHash]
+  );
+  const accessToken = await createAccessToken(userId,email);
+  const response = await app.inject({
+    method: 'POST',
+    url: '/auth/password/change',
+    headers: { authorization: `Bearer ${accessToken}` },
+    payload: {
+      currentPassword,
+      newPassword: 'Brand-New-Unique-Password-AVERON-2026!'
+    }
+  });
+  assert.equal(response.statusCode,200,response.body);
+  assert.equal(response.json().changed,true);
+
+  const reset = await db.query<{ consumed_at: Date | null }>(
+    'SELECT consumed_at FROM password_reset_tokens WHERE token_hash=$1',
+    [tokenHash]
+  );
+  assert.ok(reset.rows[0]?.consumed_at);
+
+  const reuse = await app.inject({
+    method: 'POST',
+    url: '/auth/password/reset',
+    payload: {
+      token: resetToken,
+      password: 'Another-Unique-Password-AVERON-2026!'
+    }
+  });
+  assert.equal(reuse.statusCode,400,reuse.body);
+  assert.equal(reuse.json().error,'invalid_or_expired_reset_token');
+});
+
 test('password reset locks its token after five invalid 2FA attempts', async () => {
   const userId = await createUser('reset_2fa_lock', 'reset_2fa_lock@example.test');
   const currentPasswordHash = await argon2.hash('Current-Password-For-Reset-2026!');
