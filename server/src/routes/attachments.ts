@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { rejectRestrictedMessaging } from '../account-restrictions.js';
 import { checkApiActionLimit } from '../api-abuse-guard.js';
 import { scanUploadedFile } from '../file-safety.js';
 import { persistAttachmentFile } from '../attachment-storage.js';
@@ -49,6 +50,8 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     const recipientId = params.data.userId, uploaderId = request.authUser!.id;
     const limit = await checkApiActionLimit(uploaderId, request.ip, 'dm_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
+    const restriction = await rejectRestrictedMessaging(uploaderId);
+    if (restriction) return reply.code(403).send(restriction);
     const access = await db.query(`SELECT u.dm_privacy AS privacy,
       EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
       EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
@@ -89,6 +92,8 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
     }
     const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_attachment_upload', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
+    const restriction = await rejectRestrictedMessaging(request.authUser!.id);
+    if (restriction) return reply.code(403).send(restriction);
     const membership = await db.query(
       `SELECT 1 FROM community_members m JOIN community_channels c ON c.server_id=m.server_id
        WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'
