@@ -1235,3 +1235,60 @@ test('Socket.IO user blocks suppress presence and prevent direct-message edits',
     await disconnectSocket(recipientSocket);
   }
 });
+
+
+test('notification API rejects a JWT after its backing session is revoked', async () => {
+  const userId = await createUser('notifications_revoked', 'notifications_revoked@example.test');
+  const token = await createAccessToken(userId, 'notifications_revoked@example.test');
+  const session = await db.query<{ id: string }>(
+    'SELECT id FROM refresh_sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',
+    [userId]
+  );
+  assert.ok(session.rows[0]?.id);
+  await db.query('UPDATE refresh_sessions SET revoked_at=now() WHERE id=$1', [session.rows[0].id]);
+  const response = await app.inject({
+    method: 'GET',
+    url: '/api/notifications',
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(response.statusCode, 401);
+  assert.deepEqual(response.json(), { error: 'session_revoked' });
+});
+
+test('HTTP conversations and message edits respect blocks in either direction', async () => {
+  const senderId = await createUser('http_block_sender', 'http_block_sender@example.test');
+  const recipientId = await createUser('http_block_recipient', 'http_block_recipient@example.test');
+  await db.query(
+    'INSERT INTO friendships(user_id,friend_id) VALUES($1,$2),($2,$1)',
+    [senderId, recipientId]
+  );
+  const message = await db.query<{ id: string }>(
+    `INSERT INTO direct_messages(sender_id,recipient_id,content)
+     VALUES($1,$2,'message before block') RETURNING id`,
+    [senderId, recipientId]
+  );
+  await db.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)', [recipientId, senderId]);
+  const token = await createAccessToken(senderId, 'http_block_sender@example.test');
+
+  const conversations = await app.inject({
+    method: 'GET',
+    url: '/api/conversations',
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(conversations.statusCode, 200);
+  assert.equal(conversations.json().conversations.some((item: { userId: string }) => item.userId === recipientId), false);
+
+  const edited = await app.inject({
+    method: 'PATCH',
+    url: `/api/messages/${message.rows[0].id}`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: { content: 'must not be editable after block' }
+  });
+  assert.equal(edited.statusCode, 404);
+  assert.deepEqual(edited.json(), { error: 'message_not_found' });
+  const persisted = await db.query<{ content: string }>(
+    'SELECT content FROM direct_messages WHERE id=$1',
+    [message.rows[0].id]
+  );
+  assert.equal(persisted.rows[0]?.content, 'message before block');
+});
