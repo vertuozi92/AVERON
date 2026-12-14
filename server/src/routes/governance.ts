@@ -145,8 +145,11 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
    await client.query("UPDATE community_members SET role='admin' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,request.authUser!.id]);
    await client.query("UPDATE community_members SET role='owner' WHERE server_id=$1 AND user_id=$2",[p.data.serverId,b.data.userId]);
    await client.query('UPDATE community_servers SET owner_id=$2,updated_at=now() WHERE id=$1',[p.data.serverId,b.data.userId]);
+   await client.query(
+    'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [p.data.serverId,request.authUser!.id,b.data.userId,'ownership_transferred',JSON.stringify({previousOwnerId:request.authUser!.id})]
+   );
    await client.query('COMMIT');
-   await writeAudit(p.data.serverId,request.authUser!.id,b.data.userId,'ownership_transferred',{previousOwnerId:request.authUser!.id});
    return {transferred:true,ownerId:b.data.userId};
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
