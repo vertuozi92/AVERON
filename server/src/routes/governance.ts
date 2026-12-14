@@ -4,7 +4,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
-import { getRolePermissions, hasPermission, permissionKeys } from '../permissions.js';
+import { getRolePermissions, permissionKeys } from '../permissions.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -21,10 +21,6 @@ async function requireAuth(request: FastifyRequest, reply: any) {
 }
 const paramsSchema=z.object({serverId:z.string().uuid()});
 const memberParams=z.object({serverId:z.string().uuid(),userId:z.string().uuid()});
-async function roleOf(serverId:string,userId:string):Promise<string|null>{
- const r=await db.query<{role:string}>('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2',[serverId,userId]);
- return r.rows[0]?.role??null;
-}
 const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
 const roleRank:Record<string,number>={owner:4,admin:3,moderator:2,member:1};
 function cannotModerate(actorRole:string|null,targetRole:string|null){return !targetRole||targetRole==='owner'||(actorRole!=='owner'&&(roleRank[targetRole]??99)>=(roleRank[actorRole??'']??0));}
