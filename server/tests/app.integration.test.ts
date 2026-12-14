@@ -815,6 +815,27 @@ test('the attachment download route rejects unauthenticated requests', async () 
   assert.equal(response.json().error, 'unauthorized');
 });
 
+test('account deletion cannot remove the last platform administrator', async () => {
+  const email = 'delete_last_platform_admin@example.test';
+  const userId = await createUser('delete_last_platform_admin', email);
+  const password = 'Integration-Last-Admin-Password-2026!';
+  await db.query(
+    'UPDATE users SET is_platform_admin=true,password_hash=$2 WHERE id=$1',
+    [userId, await argon2.hash(password)]
+  );
+  const token = await createAccessToken(userId, email);
+  const response = await app.inject({
+    method: 'DELETE',
+    url: '/auth/account',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { password },
+    remoteAddress: '127.0.0.19'
+  });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.deepEqual(response.json(), { error: 'last_platform_admin' });
+  assert.equal((await db.query('SELECT 1 FROM users WHERE id=$1', [userId])).rowCount, 1);
+});
+
 test('account deletion requires the current password and revokes the active session', async () => {
   const userId = await createUser('delete_account_user', 'delete_account_user@example.test');
   const password = 'Integration-Delete-Password-2026!';
