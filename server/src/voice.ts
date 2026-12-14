@@ -353,21 +353,6 @@ export function attachVoice(io: Server) {
             return;
           }
           authorized = true;
-          if (parsed.data.action === 'kick') {
-            targetPeer.socket.emit('averon:voice:kicked', { channelId: parsed.data.channelId, reason: 'moderator_action' });
-            await leaveVoice(io, targetPeer.socket, targetPeer.userId, parsed.data.channelId);
-          } else {
-            targetPeer.moderatedMuted = parsed.data.action === 'mute';
-            for (const producer of targetPeer.producers.values()) {
-              if (producer.kind !== 'audio') continue;
-              if (targetPeer.moderatedMuted) await producer.pause();
-              else await producer.resume();
-            }
-            targetPeer.socket.emit('averon:voice:moderated-mute', { muted: targetPeer.moderatedMuted });
-            socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:participant-muted', {
-              userId: targetPeer.userId, muted: targetPeer.moderatedMuted
-            });
-          }
           await client.query('COMMIT');
         } catch (error) {
           await client.query('ROLLBACK');
@@ -378,6 +363,21 @@ export function attachVoice(io: Server) {
         if (!authorized) {
           ack?.({ ok: false, error: 'moderation_permission_required' });
           return;
+        }
+        if (parsed.data.action === 'kick') {
+          targetPeer.socket.emit('averon:voice:kicked', { channelId: parsed.data.channelId, reason: 'moderator_action' });
+          await leaveVoice(io, targetPeer.socket, targetPeer.userId, parsed.data.channelId);
+        } else {
+          targetPeer.moderatedMuted = parsed.data.action === 'mute';
+          for (const producer of targetPeer.producers.values()) {
+            if (producer.kind !== 'audio') continue;
+            if (targetPeer.moderatedMuted) await producer.pause();
+            else await producer.resume();
+          }
+          targetPeer.socket.emit('averon:voice:moderated-mute', { muted: targetPeer.moderatedMuted });
+          socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:participant-muted', {
+            userId: targetPeer.userId, muted: targetPeer.moderatedMuted
+          });
         }
         ack?.({ ok: true });
       } catch {
