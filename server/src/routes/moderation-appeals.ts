@@ -18,11 +18,6 @@ async function requireAuth(request: FastifyRequest, reply: any) {
     request.authUser={id:payload.sub,email:payload.email};
   } catch { return reply.code(401).send({error:'unauthorized'}); }
 }
-async function isPlatformAdmin(userId:string) {
-  const result=await db.query('SELECT is_platform_admin FROM users WHERE id=$1',[userId]);
-  return Boolean(result.rows[0]?.is_platform_admin);
-}
-
 export async function registerModerationAppealRoutes(app:FastifyInstance) {
   app.get('/me/restrictions',{preHandler:requireAuth},async(request)=>{
     const result=await db.query(`SELECT r.id,r.restriction_type AS "type",r.reason,r.starts_at AS "startsAt",r.expires_at AS "expiresAt",r.revoked_at AS "revokedAt",a.id AS "appealId",a.status AS "appealStatus",a.reason AS "appealReason",a.decision_note AS "appealDecisionNote" FROM account_moderation_restrictions r LEFT JOIN moderation_appeals a ON a.restriction_id=r.id WHERE r.user_id=$1 ORDER BY r.created_at DESC LIMIT 50`,[request.authUser!.id]);
