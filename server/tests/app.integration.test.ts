@@ -1444,6 +1444,45 @@ test('concurrent two-factor disable requests serialize and record one audit even
   assert.equal(audit.rowCount, 1);
 });
 
+test('passkey removal records its audit event atomically', async () => {
+  const email = 'passkey_remove_audit@example.test';
+  const userId = await createUser('passkey_remove_audit', email);
+  const accessToken = await createAccessToken(userId, email);
+  const passkey = await db.query<{ id: string }>(
+    `INSERT INTO passkeys(user_id,credential_id,public_key,counter,label)
+     VALUES($1,$2,$3,0,'integration passkey') RETURNING id`,
+    [userId, `integration-${randomUUID()}`, Buffer.from([1, 2, 3])]
+  );
+  const response = await app.inject({
+    method: 'DELETE',
+    url: `/auth/passkeys/${passkey.rows[0]!.id}`,
+    headers: { authorization: `Bearer ${accessToken}` }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { removed: true });
+  const removed = await db.query('SELECT 1 FROM passkeys WHERE id=$1', [passkey.rows[0]!.id]);
+  assert.equal(removed.rowCount, 0);
+  const audit = await db.query(
+    "SELECT 1 FROM account_security_events WHERE user_id=$1 AND event_type='passkey_removed'",
+    [userId]
+  );
+  assert.equal(audit.rowCount, 1);
+});
+
+test('trusted device endpoints reject sessions under a security hold', async () => {
+  const email = 'trusted_device_security_hold@example.test';
+  const userId = await createUser('trusted_device_hold', email);
+  const accessToken = await createAccessToken(userId, email);
+  await db.query('UPDATE users SET security_hold_at=now() WHERE id=$1', [userId]);
+  const response = await app.inject({
+    method: 'GET',
+    url: '/auth/trusted-devices',
+    headers: { authorization: `Bearer ${accessToken}` }
+  });
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().error, 'unauthorized');
+});
+
 test('email change confirmation is single-use under concurrent GET and POST requests', async () => {
   const email = 'email_change_race@example.test';
   const userId = await createUser('email_change_race', email);
