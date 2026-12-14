@@ -82,18 +82,41 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const b=z.object({role:z.enum(['admin','moderator','member'])}).strict().safeParse(request.body);
   if(!p.success)return reply.code(400).send({error:'invalid_member'});
   if(!b.success)return reply.code(400).send({error:'invalid_role'});
-  const actor=await roleOf(p.data.serverId,request.authUser!.id);
-  if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_roles'))return reply.code(403).send({error:'manage_permission_required'});
-  const target=await roleOf(p.data.serverId,p.data.userId);
-  if(!target)return reply.code(404).send({error:'member_not_found'});
-  if(target==='owner')return reply.code(409).send({error:'cannot_change_owner_role'});
-  if(b.data.role==='admin'&&actor!=='owner')return reply.code(403).send({error:'only_owner_can_manage_admins'});
-  if(actor==='admin'&&target==='admin')return reply.code(403).send({error:'only_owner_can_manage_admins'});
-  const r=await db.query(
-   'UPDATE community_members SET role=$3 WHERE server_id=$1 AND user_id=$2 RETURNING user_id AS "userId",role',
-   [p.data.serverId,p.data.userId,b.data.role]);
-  await writeAudit(p.data.serverId,request.authUser!.id,p.data.userId,'member_role_changed',{role:b.data.role,previousRole:target});
-  return {member:r.rows[0]};
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT owner_id FROM community_servers WHERE id=$1 FOR UPDATE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   const members=await client.query(
+    'SELECT user_id,role FROM community_members WHERE server_id=$1 AND user_id=ANY($2::uuid[]) FOR UPDATE',
+    [p.data.serverId,[request.authUser!.id,p.data.userId]]);
+   const actorMember=members.rows.find((row)=>row.user_id===request.authUser!.id);
+   const target=members.rows.find((row)=>row.user_id===p.data.userId);
+   if(!actorMember){await client.query('ROLLBACK');return reply.code(403).send({error:'membership_required'});}
+   if(!target){await client.query('ROLLBACK');return reply.code(404).send({error:'member_not_found'});}
+   const actorIsOwner=server.rows[0].owner_id===request.authUser!.id;
+   if(!actorIsOwner){
+    const permissionRow=await client.query(
+     'SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',
+     [p.data.serverId,actorMember.role]);
+    const defaults:Record<string,boolean>={manage_roles:actorMember.role==='admin'};
+    const permissions=permissionRow.rows[0]?.permissions??{};
+    if(!(permissions.manage_roles??defaults.manage_roles)){
+     await client.query('ROLLBACK');return reply.code(403).send({error:'manage_permission_required'});
+    }
+   }
+   if(target.role==='owner'){await client.query('ROLLBACK');return reply.code(409).send({error:'cannot_change_owner_role'});}
+   if(b.data.role==='admin'&&!actorIsOwner){await client.query('ROLLBACK');return reply.code(403).send({error:'only_owner_can_manage_admins'});}
+   if(actorMember.role==='admin'&&target.role==='admin'){await client.query('ROLLBACK');return reply.code(403).send({error:'only_owner_can_manage_admins'});}
+   const updated=await client.query(
+    'UPDATE community_members SET role=$3 WHERE server_id=$1 AND user_id=$2 RETURNING user_id AS "userId",role',
+    [p.data.serverId,p.data.userId,b.data.role]);
+   await client.query(
+    'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [p.data.serverId,request.authUser!.id,p.data.userId,'member_role_changed',JSON.stringify({role:b.data.role,previousRole:target.role})]);
+   await client.query('COMMIT');
+   return {member:updated.rows[0]};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 
  app.post('/servers/:serverId/transfer-ownership',{preHandler:requireAuth},async(request,reply)=>{
