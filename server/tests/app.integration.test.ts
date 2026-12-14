@@ -143,7 +143,10 @@ after(async () => {
   await closeRealtime?.();
   await app.close();
   if (createdUserIds.length) {
-    await db.query('UPDATE user_reports SET reviewed_by=NULL WHERE reviewed_by=ANY($1::uuid[])', [createdUserIds]);
+    await db.query(
+      'DELETE FROM user_reports WHERE reporter_id=ANY($1::uuid[]) OR target_user_id=ANY($1::uuid[]) OR reviewed_by=ANY($1::uuid[])',
+      [createdUserIds]
+    );
     await db.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [createdUserIds]);
   }
   await Promise.all(createdStorageKeys.map((key) => unlink(join(attachmentDirectory, key)).catch(() => undefined)));
@@ -1819,7 +1822,7 @@ test('platform report review commits reputation finding and audit atomically', a
      FROM user_reports r
      JOIN users u ON u.id=r.target_user_id
      JOIN account_reputation_events e ON e.source_report_id=r.id
-     WHERE r.id=$1`,
+     WHERE r.id=$1::uuid`,
     [report.rows[0]!.id, adminId]
   );
   assert.equal(state.rows[0]?.status, 'resolved');
