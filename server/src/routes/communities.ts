@@ -166,11 +166,18 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
     const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'community_join', { userLimit: 20, userWindowSeconds: 3600, ipLimit: 80, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
-    const server=await db.query("SELECT id FROM community_servers WHERE id=$1 AND visibility='public'",[params.data.serverId]);
-    if (!server.rowCount) return reply.code(404).send({ error: 'public_server_not_found' });
-    const banned=await db.query("SELECT 1 FROM community_bans WHERE server_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>now())",[params.data.serverId,request.authUser!.id]);
-    if (banned.rowCount) return reply.code(403).send({ error: 'banned_from_server' });
-    const joined = await db.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'member') ON CONFLICT DO NOTHING RETURNING user_id",[params.data.serverId,request.authUser!.id]);
+    const client=await db.connect();
+    let joined;
+    try {
+      await client.query('BEGIN');
+      const server=await client.query("SELECT id FROM community_servers WHERE id=$1 AND visibility='public' FOR UPDATE",[params.data.serverId]);
+      if (!server.rowCount) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'public_server_not_found' }); }
+      const banned=await client.query("SELECT 1 FROM community_bans WHERE server_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>now())",[params.data.serverId,request.authUser!.id]);
+      if (banned.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'banned_from_server' }); }
+      joined = await client.query("INSERT INTO community_members (server_id,user_id,role) VALUES ($1,$2,'member') ON CONFLICT DO NOTHING RETURNING user_id",[params.data.serverId,request.authUser!.id]);
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
     if (joined.rowCount) {
       try {
         const burst = await db.query<{ count: number }>(
@@ -186,11 +193,21 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.delete('/servers/:serverId/leave', { preHandler: requireAuth }, async (request, reply) => {
     const params=idParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
-    const role=await memberRole(params.data.serverId,request.authUser!.id);
-    if (!role) return reply.code(404).send({ error: 'membership_not_found' });
-    if (role==='owner') return reply.code(409).send({ error: 'owner_cannot_leave_transfer_or_delete_server' });
-    await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[params.data.serverId,request.authUser!.id]);
-    return { left: true };
+    const client=await db.connect();
+    try {
+      await client.query('BEGIN');
+      const server=await client.query('SELECT owner_id FROM community_servers WHERE id=$1 FOR UPDATE',[params.data.serverId]);
+      if (!server.rowCount) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'server_not_found' }); }
+      if (server.rows[0].owner_id===request.authUser!.id) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'owner_cannot_leave_transfer_or_delete_server' });
+      }
+      const membership=await client.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2 RETURNING user_id',[params.data.serverId,request.authUser!.id]);
+      if (!membership.rowCount) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'membership_not_found' }); }
+      await client.query('COMMIT');
+      return { left: true };
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
   });
 
   app.get('/servers/:serverId/channels', { preHandler: requireAuth }, async (request, reply) => {
