@@ -31,18 +31,37 @@ export function attachRealtime(httpServer: HttpServer) {
   const onlineCounts = new Map<string, number>();
   const handshakeWindows = new Map<string, { startedAt: number; count: number }>();
   const broadcastPresence = async (userId: string, online: boolean) => {
-    const friends = await db.query<{ friend_id: string }>(
-      `SELECT f.friend_id FROM friendships f
-       WHERE f.user_id=$1
-         AND NOT EXISTS (
-           SELECT 1 FROM user_blocks b
-           WHERE (b.blocker_id=$1 AND b.blocked_id=f.friend_id)
-              OR (b.blocker_id=f.friend_id AND b.blocked_id=$1)
-         )`,
-      [userId]
-    );
-    const event = { userId, status: online ? 'online' : 'offline', timestamp: new Date().toISOString() };
-    for (const friend of friends.rows) io.to(`user:${friend.friend_id}`).emit('averon:presence', event);
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const candidates = await client.query<{ friend_id: string }>(
+        'SELECT friend_id FROM friendships WHERE user_id=$1',
+        [userId]
+      );
+      const userIds = [...new Set([userId, ...candidates.rows.map((row) => row.friend_id)])];
+      await client.query(
+        'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',
+        [userIds]
+      );
+      const friends = await client.query<{ friend_id: string }>(
+        `SELECT f.friend_id FROM friendships f
+         WHERE f.user_id=$1
+           AND NOT EXISTS (
+             SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id=$1 AND b.blocked_id=f.friend_id)
+                OR (b.blocker_id=f.friend_id AND b.blocked_id=$1)
+           )`,
+        [userId]
+      );
+      const event = { userId, status: online ? 'online' : 'offline', timestamp: new Date().toISOString() };
+      for (const friend of friends.rows) io.to(`user:${friend.friend_id}`).emit('averon:presence', event);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   };
 
   // Deliver channel events only to sockets that belong to current, non-banned members.
