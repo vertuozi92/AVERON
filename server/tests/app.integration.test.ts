@@ -242,6 +242,13 @@ test('real HTTP upload and Socket.IO DM send bind an attachment exactly once', a
     assert.equal(sent.ok, true, sent.error);
     assert.ok(sent.message?.id);
 
+    const notification = await db.query<{ resource_id: string }>(
+      `SELECT resource_id FROM notifications
+       WHERE user_id=$1 AND kind='direct_message' AND resource_id=$2`,
+      [recipientId, sent.message!.id]
+    );
+    assert.equal(notification.rowCount, 1);
+
     const linked = await db.query<{ message_id: string | null }>(
       'SELECT message_id FROM direct_message_attachments WHERE id=$1',
       [attachmentId]
