@@ -25,10 +25,10 @@ async function isPlatformAdmin(userId:string) {
 
 export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
   app.get('/admin/security-alerts',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
-    const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.enum(['true','false']).transform(value=>value==='true').default(false)}).safeParse(request.query);
+        const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.enum(['true','false']).transform(value=>value==='true').default(false)}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_security_alert_query'});
-    const result=await db.query(
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,async client=>{
+    const result=await client.query(
       `SELECT e.id,e.signal_type AS "signalType",e.risk_points AS "riskPoints",
               e.details,e.created_at AS "createdAt",e.reviewed_at AS "reviewedAt",
               actor.username AS "actorUsername",subject.username AS "subjectUsername",
@@ -42,14 +42,18 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
       [q.data.includeReviewed,q.data.limit]
     );
     return {events:result.rows,scoreMeaning:'Сигналы требуют проверки и не являются доказательством нарушения.'};
+      return {events:result.rows,scoreMeaning:'Сигналы требуют проверки и не являются доказательством нарушения.'};
+    });
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    return outcome.value;
   });
 
 
   app.get('/admin/suspicious-accounts',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
-    const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.coerce.boolean().default(false)}).safeParse(request.query);
+        const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.coerce.boolean().default(false)}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_suspicious_activity_query'});
-    const result=await db.query(
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,async client=>{
+    const result=await client.query(
       `WITH actor_scores AS (
          SELECT actor_id AS user_id, LEAST(100,SUM(risk_points))::int AS risk_score,
                 COUNT(*)::int AS signal_count, MAX(created_at) AS last_signal_at
@@ -74,33 +78,34 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
        ORDER BY s.risk_score DESC,s.last_signal_at DESC LIMIT $2`,
       [q.data.includeReviewed,q.data.limit]
     );
-    const protective=await db.query(
+    const protective=await client.query(
       `SELECT e.id,e.subject_user_id AS "subjectUserId",u.username AS "subjectUsername",
               e.signal_type AS "signalType",e.details,e.created_at AS "createdAt"
        FROM suspicious_activity_events e JOIN users u ON u.id=e.subject_user_id
        WHERE e.signal_type IN ('coordinated_reports_target','login_attack_target') AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
-    const communityReviews=await db.query(
+    const communityReviews=await client.query(
       `SELECT e.id,e.community_id AS "communityId",s.name AS "communityName",
               e.details,e.created_at AS "createdAt"
        FROM suspicious_activity_events e JOIN community_servers s ON s.id=e.community_id
        WHERE e.signal_type='community_join_burst' AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
-    const loginIpSprays=await db.query(
+    const loginIpSprays=await client.query(
       `SELECT e.id,e.details,e.created_at AS "createdAt"
        FROM suspicious_activity_events e
        WHERE e.signal_type='login_ip_spray' AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
-    const apiRequestAnomalies=await db.query(
+    const apiRequestAnomalies=await client.query(
       `SELECT e.id,e.signal_type AS "signalType",e.details,e.created_at AS "createdAt"
        FROM suspicious_activity_events e
        WHERE e.signal_type IN ('api_error_burst','api_route_probe') AND e.reviewed_at IS NULL
        ORDER BY e.created_at DESC LIMIT 100`
     );
-    return {
+
+      return {
       accounts:result.rows,
       protectiveReviews:protective.rows,
       communityReviews:communityReviews.rows,
@@ -108,6 +113,9 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
       apiRequestAnomalies:apiRequestAnomalies.rows,
       scoreMeaning:'Review priority only. Signals are not proof of wrongdoing and do not trigger automatic penalties.'
     };
+    });
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    return outcome.value;
   });
 
   app.patch('/admin/suspicious-accounts/:userId/review',{preHandler:requireAuth},async(request,reply)=>{
