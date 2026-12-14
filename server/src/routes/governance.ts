@@ -199,9 +199,13 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const client=await db.connect();
   try{
    await client.query('BEGIN');
+   const inviteRef=await client.query('SELECT id,server_id FROM community_invites WHERE token_hash=$1',[hashToken(p.data.token)]);
+   if(!inviteRef.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'invite_invalid_or_expired'});}
+   const server=await client.query('SELECT id FROM community_servers WHERE id=$1 FOR UPDATE',[inviteRef.rows[0].server_id]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'invite_invalid_or_expired'});}
    const found=await client.query(
     `SELECT id,server_id,max_uses,uses,expires_at,revoked_at FROM community_invites
-     WHERE token_hash=$1 FOR UPDATE`,[hashToken(p.data.token)]);
+     WHERE id=$1 AND token_hash=$2 FOR UPDATE`,[inviteRef.rows[0].id,hashToken(p.data.token)]);
    const invite=found.rows[0];
    if(!invite||invite.revoked_at|| (invite.expires_at&&new Date(invite.expires_at).getTime()<=Date.now()) || (invite.max_uses!==null&&invite.uses>=invite.max_uses)){
     await client.query('ROLLBACK');return reply.code(404).send({error:'invite_invalid_or_expired'});
