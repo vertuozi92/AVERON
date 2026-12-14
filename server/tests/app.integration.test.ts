@@ -1708,3 +1708,48 @@ test('only the community owner can change role permission policies', async () =>
   assert.equal(policy.rowCount, 0);
 });
 
+test('platform admin review actions recheck privileges inside the write transaction', async () => {
+  const adminEmail = 'platform_admin_review@example.test';
+  const adminId = await createUser('platform_admin_review', adminEmail);
+  const targetId = await createUser('platform_admin_review_target', 'platform_admin_review_target@example.test');
+  await db.query('UPDATE users SET is_platform_admin=true WHERE id=$1', [adminId]);
+  const token = await createAccessToken(adminId, adminEmail);
+  const firstEvent = await db.query<{ id: string }>(
+    `INSERT INTO suspicious_activity_events(actor_id,signal_type,risk_points,details)
+     VALUES($1,'login_attack_target',10,'{}'::jsonb) RETURNING id`,
+    [targetId]
+  );
+
+  const reviewed = await app.inject({
+    method: 'PATCH',
+    url: `/api/admin/suspicious-activity/${firstEvent.rows[0]!.id}/review`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(reviewed.statusCode, 200, reviewed.body);
+  const firstState = await db.query<{ reviewed_by: string | null }>(
+    'SELECT reviewed_by FROM suspicious_activity_events WHERE id=$1',
+    [firstEvent.rows[0]!.id]
+  );
+  assert.equal(firstState.rows[0]?.reviewed_by, adminId);
+
+  await db.query('UPDATE users SET is_platform_admin=false WHERE id=$1', [adminId]);
+  const secondEvent = await db.query<{ id: string }>(
+    `INSERT INTO suspicious_activity_events(actor_id,signal_type,risk_points,details)
+     VALUES($1,'login_attack_target',10,'{}'::jsonb) RETURNING id`,
+    [targetId]
+  );
+  const rejected = await app.inject({
+    method: 'PATCH',
+    url: `/api/admin/suspicious-activity/${secondEvent.rows[0]!.id}/review`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(rejected.statusCode, 403, rejected.body);
+  assert.deepEqual(rejected.json(), { error: 'platform_admin_required' });
+  const secondState = await db.query<{ reviewed_at: Date | null; reviewed_by: string | null }>(
+    'SELECT reviewed_at,reviewed_by FROM suspicious_activity_events WHERE id=$1',
+    [secondEvent.rows[0]!.id]
+  );
+  assert.equal(secondState.rows[0]?.reviewed_at, null);
+  assert.equal(secondState.rows[0]?.reviewed_by, null);
+});
+
