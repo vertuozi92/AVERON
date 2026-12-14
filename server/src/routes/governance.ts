@@ -193,13 +193,31 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
 
  app.post('/servers/:serverId/members/:userId/kick',{preHandler:requireAuth},async(request,reply)=>{
   const p=memberParams.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_member'});
-  const actor=request.authUser!.id, actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
-  if(!await hasPermission(p.data.serverId,actor,'kick_members'))return reply.code(403).send({error:'kick_permission_required'});
-  if(!targetRole)return reply.code(404).send({error:'member_not_found'});
-  if(p.data.userId===actor||cannotModerate(actorRole,targetRole))return reply.code(403).send({error:'insufficient_role'});
-  await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
-  await writeAudit(p.data.serverId,actor,p.data.userId,'member_kicked',{});
-  return {kicked:true};
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT id FROM community_servers WHERE id=$1 FOR UPDATE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   const members=await client.query(
+    'SELECT user_id,role FROM community_members WHERE server_id=$1 AND user_id=ANY($2::uuid[]) FOR UPDATE',
+    [p.data.serverId,[request.authUser!.id,p.data.userId]]);
+   const actor=members.rows.find((row)=>row.user_id===request.authUser!.id);
+   const target=members.rows.find((row)=>row.user_id===p.data.userId);
+   if(!actor){await client.query('ROLLBACK');return reply.code(403).send({error:'kick_permission_required'});}
+   if(!target){await client.query('ROLLBACK');return reply.code(404).send({error:'member_not_found'});}
+   const policy=await client.query('SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',[p.data.serverId,actor.role]);
+   const allowed=policy.rows[0]?.permissions?.kick_members??(actor.role==='owner'||actor.role==='admin'||actor.role==='moderator');
+   if(!allowed){await client.query('ROLLBACK');return reply.code(403).send({error:'kick_permission_required'});}
+   if(p.data.userId===request.authUser!.id||cannotModerate(actor.role,target.role)){
+    await client.query('ROLLBACK');return reply.code(403).send({error:'insufficient_role'});
+   }
+   await client.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+   await client.query(
+    'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [p.data.serverId,request.authUser!.id,p.data.userId,'member_kicked','{}']);
+   await client.query('COMMIT');
+   return {kicked:true};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 
  app.post('/servers/:serverId/members/:userId/ban',{preHandler:requireAuth},async(request,reply)=>{
@@ -207,24 +225,37 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const b=z.object({reason:z.string().trim().max(500).default(''),durationHours:z.number().int().min(1).max(24*365).nullable().default(null)}).strict().safeParse(request.body??{});
   if(!p.success)return reply.code(400).send({error:'invalid_member'});
   if(!b.success)return reply.code(400).send({error:'invalid_ban'});
-  const actor=request.authUser!.id,actorRole=await roleOf(p.data.serverId,actor),targetRole=await roleOf(p.data.serverId,p.data.userId);
-  if(!await hasPermission(p.data.serverId,actor,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
-  if(p.data.userId===actor||cannotModerate(actorRole,targetRole))return reply.code(403).send({error:'insufficient_role'});
   const expires=b.data.durationHours===null?null:new Date(Date.now()+b.data.durationHours*3600000);
   const client=await db.connect();
   try{
    await client.query('BEGIN');
+   const server=await client.query('SELECT id FROM community_servers WHERE id=$1 FOR UPDATE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   const members=await client.query(
+    'SELECT user_id,role FROM community_members WHERE server_id=$1 AND user_id=ANY($2::uuid[]) FOR UPDATE',
+    [p.data.serverId,[request.authUser!.id,p.data.userId]]);
+   const actor=members.rows.find((row)=>row.user_id===request.authUser!.id);
+   const target=members.rows.find((row)=>row.user_id===p.data.userId);
+   if(!actor){await client.query('ROLLBACK');return reply.code(403).send({error:'ban_permission_required'});}
+   if(!target){await client.query('ROLLBACK');return reply.code(404).send({error:'member_not_found'});}
+   const policy=await client.query('SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',[p.data.serverId,actor.role]);
+   const allowed=policy.rows[0]?.permissions?.ban_members??(actor.role==='owner'||actor.role==='admin'||actor.role==='moderator');
+   if(!allowed){await client.query('ROLLBACK');return reply.code(403).send({error:'ban_permission_required'});}
+   if(p.data.userId===request.authUser!.id||cannotModerate(actor.role,target.role)){
+    await client.query('ROLLBACK');return reply.code(403).send({error:'insufficient_role'});
+   }
    await client.query(
     `INSERT INTO community_bans(server_id,user_id,reason,banned_by,expires_at)
      VALUES($1,$2,$3,$4,$5) ON CONFLICT(server_id,user_id) DO UPDATE SET
      reason=EXCLUDED.reason,banned_by=EXCLUDED.banned_by,expires_at=EXCLUDED.expires_at,created_at=now()`,
-    [p.data.serverId,p.data.userId,b.data.reason,actor,expires]);
+    [p.data.serverId,p.data.userId,b.data.reason,request.authUser!.id,expires]);
    await client.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2',[p.data.serverId,p.data.userId]);
+   await client.query(
+    'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [p.data.serverId,request.authUser!.id,p.data.userId,'member_banned',JSON.stringify({reason:b.data.reason,expiresAt:expires})]);
    await client.query('COMMIT');
-  }catch(error){await client.query('ROLLBACK');throw error;}
-  finally{client.release();}
-  await writeAudit(p.data.serverId,actor,p.data.userId,'member_banned',{reason:b.data.reason,expiresAt:expires});
-  return {banned:true,expiresAt:expires};
+   return {banned:true,expiresAt:expires};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 
  app.delete('/servers/:serverId/bans/:userId',{preHandler:requireAuth},async(request,reply)=>{
