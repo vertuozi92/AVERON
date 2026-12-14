@@ -300,11 +300,29 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       const challengeToken = await new SignJWT({ purpose: 'averon-2fa-login' })
         .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuedAt()
         .setExpirationTime('5m').sign(config.jwtSecret);
-      await db.query(
-        `INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '5 minutes')`,
-        [sha256(challengeToken), user.id]
-      );
-      await db.query(`DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day'`);
+      const challengeClient = await db.connect();
+      try {
+        await challengeClient.query('BEGIN');
+        const account = await challengeClient.query(
+          'SELECT id FROM users WHERE id=$1 AND password_hash=$2 AND security_hold_at IS NULL FOR SHARE',
+          [user.id, user.password_hash]
+        );
+        if (!account.rowCount) {
+          await challengeClient.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_credentials' });
+        }
+        await challengeClient.query(
+          'INSERT INTO two_factor_login_challenges (token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \'5 minutes\')',
+          [sha256(challengeToken), user.id]
+        );
+        await challengeClient.query("DELETE FROM two_factor_login_challenges WHERE expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day'");
+        await challengeClient.query('COMMIT');
+      } catch (error) {
+        await challengeClient.query('ROLLBACK');
+        throw error;
+      } finally {
+        challengeClient.release();
+      }
       return { requiresTwoFactor: true, challengeToken };
     }
     const previousDevice = await db.query(
