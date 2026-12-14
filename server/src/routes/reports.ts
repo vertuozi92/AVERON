@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { PoolClient } from 'pg';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -32,16 +33,19 @@ const reportBody=z.object({
 }).strict().refine(v=>!(v.communityMessageId&&v.directMessageId),{message:'Only one message reference is allowed'});
 
 const findingSchema=z.enum(['substantiated','unsubstantiated','inconclusive']);
-async function recordReputationFinding(reportId:string,actorId:string,targetUserId:string,finding:'substantiated'|'unsubstantiated'|'inconclusive'){
+async function applyReputationFinding(client:PoolClient,reportId:string,actorId:string,targetUserId:string,finding:'substantiated'|'unsubstantiated'|'inconclusive'){
   const delta=finding==='substantiated'?-12:0;
+  await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[targetUserId]);
+  const previous=await client.query<{delta:number}>('SELECT delta FROM account_reputation_events WHERE source_report_id=$1 FOR UPDATE',[reportId]);
+  const previousDelta=previous.rows[0]?.delta??0;
+  await client.query('INSERT INTO account_reputation_events(user_id,source_report_id,actor_id,finding,delta) VALUES($1,$2,$3,$4,$5) ON CONFLICT(source_report_id) DO UPDATE SET finding=EXCLUDED.finding,delta=EXCLUDED.delta,actor_id=EXCLUDED.actor_id,updated_at=now()',[targetUserId,reportId,actorId,finding,delta]);
+  await client.query('UPDATE users SET reputation_score=GREATEST(0,LEAST(100,reputation_score+$2)) WHERE id=$1',[targetUserId,delta-previousDelta]);
+}
+async function recordReputationFinding(reportId:string,actorId:string,targetUserId:string,finding:'substantiated'|'unsubstantiated'|'inconclusive'){
   const client=await db.connect();
   try{
     await client.query('BEGIN');
-    await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[targetUserId]);
-    const previous=await client.query<{delta:number}>('SELECT delta FROM account_reputation_events WHERE source_report_id=$1 FOR UPDATE',[reportId]);
-    const previousDelta=previous.rows[0]?.delta??0;
-    await client.query('INSERT INTO account_reputation_events(user_id,source_report_id,actor_id,finding,delta) VALUES($1,$2,$3,$4,$5) ON CONFLICT(source_report_id) DO UPDATE SET finding=EXCLUDED.finding,delta=EXCLUDED.delta,actor_id=EXCLUDED.actor_id,updated_at=now()',[targetUserId,reportId,actorId,finding,delta]);
-    await client.query('UPDATE users SET reputation_score=GREATEST(0,LEAST(100,reputation_score+$2)) WHERE id=$1',[targetUserId,delta-previousDelta]);
+    await applyReputationFinding(client,reportId,actorId,targetUserId,finding);
     await client.query('COMMIT');
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
@@ -203,11 +207,11 @@ export async function registerReportRoutes(app:FastifyInstance) {
         `INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details)
          VALUES($1,$2,'dm_report_reviewed',$3::jsonb)`,
         [request.authUser!.id,updated.rows[0].targetUserId,JSON.stringify({reportId:p.data.reportId,status:b.data.status,note:b.data.resolutionNote})]);
+      if(b.data.finding)await applyReputationFinding(client,p.data.reportId,request.authUser!.id,updated.rows[0].targetUserId,b.data.finding);
       return {report:updated.rows[0]} as const;
     });
     if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
     if('error' in outcome.value)return reply.code(outcome.value.error==='reported_account_deleted'?409:404).send({error:outcome.value.error});
-    if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,outcome.value.report.targetUserId,b.data.finding);
     return {report:outcome.value.report};
   });
 }
