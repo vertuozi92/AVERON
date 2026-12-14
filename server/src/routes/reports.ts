@@ -3,6 +3,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { withPlatformAdminTransaction } from '../platform-admin-transaction.js';
 import { hasPermission } from '../permissions.js';
 import { recordRiskSignal, recordCoordinatedReportSignal } from '../account-risk.js';
 
@@ -188,23 +189,25 @@ export async function registerReportRoutes(app:FastifyInstance) {
     const p=z.object({reportId:z.string().uuid()}).safeParse(request.params);
     const b=z.object({status:z.enum(['reviewing','resolved','dismissed']),resolutionNote:z.string().trim().max(1000).default(''),finding:findingSchema.optional()}).strict().safeParse(request.body);
     if(!p.success||!b.success||(b.success&&b.data.finding&&b.data.status!=='resolved'))return reply.code(400).send({error:'invalid_report_update'});
-    const admin=await db.query('SELECT is_platform_admin FROM users WHERE id=$1',[request.authUser!.id]);
-    if(!admin.rows[0]?.is_platform_admin)return reply.code(403).send({error:'platform_admin_required'});
-    const updated=await db.query(
-      `UPDATE user_reports SET status=$2,reviewed_by=$3,reviewed_at=now(),resolution_note=$4
-       WHERE id=$1 AND server_id IS NULL AND ($5::boolean=false OR target_user_id IS NOT NULL)
-       RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
-      [p.data.reportId,b.data.status,request.authUser!.id,b.data.resolutionNote,b.data.finding!==undefined]);
-    if(!updated.rowCount){
-      const existing=await db.query('SELECT target_user_id FROM user_reports WHERE id=$1 AND server_id IS NULL',[p.data.reportId]);
-      if(existing.rowCount&&existing.rows[0].target_user_id===null)return reply.code(409).send({error:'reported_account_deleted'});
-      return reply.code(404).send({error:'report_not_found'});
-    }
-    if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,updated.rows[0].targetUserId,b.data.finding);
-    await db.query(
-      `INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details)
-       VALUES($1,$2,'dm_report_reviewed',$3::jsonb)`,
-      [request.authUser!.id,updated.rows[0].targetUserId,JSON.stringify({reportId:p.data.reportId,status:b.data.status,note:b.data.resolutionNote})]);
-    return {report:updated.rows[0]};
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,async client=>{
+      const updated=await client.query(
+        `UPDATE user_reports SET status=$2,reviewed_by=$3,reviewed_at=now(),resolution_note=$4
+         WHERE id=$1 AND server_id IS NULL AND ($5::boolean=false OR target_user_id IS NOT NULL)
+         RETURNING id,status,reviewed_at AS "reviewedAt",resolution_note AS "resolutionNote",target_user_id AS "targetUserId"`,
+        [p.data.reportId,b.data.status,request.authUser!.id,b.data.resolutionNote,b.data.finding!==undefined]);
+      if(!updated.rowCount){
+        const existing=await client.query('SELECT target_user_id FROM user_reports WHERE id=$1 AND server_id IS NULL',[p.data.reportId]);
+        return {error:existing.rowCount&&existing.rows[0].target_user_id===null?'reported_account_deleted':'report_not_found'} as const;
+      }
+      await client.query(
+        `INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details)
+         VALUES($1,$2,'dm_report_reviewed',$3::jsonb)`,
+        [request.authUser!.id,updated.rows[0].targetUserId,JSON.stringify({reportId:p.data.reportId,status:b.data.status,note:b.data.resolutionNote})]);
+      return {report:updated.rows[0]} as const;
+    });
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    if('error' in outcome.value)return reply.code(outcome.value.error==='reported_account_deleted'?409:404).send({error:outcome.value.error});
+    if(b.data.finding)await recordReputationFinding(p.data.reportId,request.authUser!.id,outcome.value.report.targetUserId,b.data.finding);
+    return {report:outcome.value.report};
   });
 }
