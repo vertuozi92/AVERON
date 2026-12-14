@@ -65,8 +65,8 @@ function verifyTotp(secret: string, code: string) {
 function makeRecoveryCodes() {
   return Array.from({ length: 10 }, () => randomBytes(5).toString('hex').toUpperCase().match(/.{1,5}/g)!.join('-'));
 }
-async function issueLoginSession(user: { id: string; email: string; username: string }, request: FastifyRequest) {
-  const session = await createRefreshSession(user.id, request);
+async function issueLoginSession(user: { id: string; email: string; username: string }, request: FastifyRequest, expectedPasswordHash?: string) {
+  const session = await createRefreshSession(user.id, request, expectedPasswordHash);
   if (!session) return null;
   const accessToken = await issueAccessToken(user, session.sessionId);
   return { user: { id: user.id, username: user.username, email: user.email }, accessToken, refreshToken: session.refreshToken, tokenType: 'Bearer' };
@@ -78,15 +78,15 @@ async function issueAccessToken(user: { id: string; email: string }, sessionId: 
     .setExpirationTime(`${config.ACCESS_TOKEN_TTL_SECONDS}s`).sign(config.jwtSecret);
 }
 
-async function createRefreshSession(userId: string, request: FastifyRequest): Promise<{ refreshToken: string; sessionId: string } | null> {
+async function createRefreshSession(userId: string, request: FastifyRequest, expectedPasswordHash?: string): Promise<{ refreshToken: string; sessionId: string } | null> {
   const refreshToken = randomBytes(48).toString('base64url');
   const expiresAt = new Date(Date.now() + config.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
   const userAgent = (request.headers['user-agent'] || '').slice(0, 500);
   const ipAddress = request.ip;
   const result = await db.query<{ id: string }>(
     `INSERT INTO refresh_sessions (user_id, token_hash, expires_at, user_agent, ip_address, last_used_at)
-     SELECT $1, $2, $3, $4, $5, now() FROM users WHERE id=$1 AND security_hold_at IS NULL FOR SHARE RETURNING id`,
-    [userId, sha256(refreshToken), expiresAt, userAgent, ipAddress]
+     SELECT $1, $2, $3, $4, $5, now() FROM users WHERE id=$1 AND security_hold_at IS NULL AND ($6::text IS NULL OR password_hash=$6) FOR SHARE RETURNING id`,
+    [userId, sha256(refreshToken), expiresAt, userAgent, ipAddress, expectedPasswordHash ?? null]
   );
   const sessionId = result.rows[0]?.id;
   return sessionId ? { refreshToken, sessionId } : null;
@@ -312,7 +312,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       [user.id, ipAddress, userAgent]
     );
     await db.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]);
-    const session = await issueLoginSession(user, request);
+    const session = await issueLoginSession(user, request, user.password_hash);
     if (!session) return reply.code(401).send({ error: 'invalid_credentials' });
     const eventType = previousDevice.rowCount ? 'login_success' : 'new_device_login';
     await db.query(
@@ -474,7 +474,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   app.post('/2fa/verify-login', { config: { rateLimit: { max: 8, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const body = z.object({ challengeToken: z.string().min(20).max(2048), code: z.string().min(6).max(32) }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
-    let user: { id:string; username:string; email:string } | undefined;
+    let user: { id:string; username:string; email:string; password_hash:string } | undefined;
     const client = await db.connect();
     try {
       const { payload } = await jwtVerify(body.data.challengeToken, config.jwtSecret, { algorithms: ['HS256'] });
@@ -492,8 +492,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         client.release();
         return reply.code(401).send({ error: 'invalid_challenge' });
       }
-      const result = await client.query<{ id:string; username:string; email:string; two_factor_secret:string; two_factor_recovery_hashes:string[]; security_hold_at: Date | null; email_verified_at: Date | null }>(
-        'SELECT id, username, email, two_factor_secret, two_factor_recovery_hashes, security_hold_at, email_verified_at FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
+      const result = await client.query<{ id:string; username:string; email:string; password_hash:string; two_factor_secret:string; two_factor_recovery_hashes:string[]; security_hold_at: Date | null; email_verified_at: Date | null }>(
+        'SELECT id, username, email, password_hash, two_factor_secret, two_factor_recovery_hashes, security_hold_at, email_verified_at FROM users WHERE id=$1 AND two_factor_enabled=true FOR UPDATE',
         [payload.sub]
       );
       const account = result.rows[0];
@@ -532,7 +532,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       await client.query('UPDATE two_factor_login_challenges SET consumed_at=now() WHERE token_hash=$1', [sha256(body.data.challengeToken)]);
       await client.query('UPDATE users SET last_seen_at=now() WHERE id=$1', [account.id]);
       await client.query('COMMIT');
-      user = { id: account.id, username: account.username, email: account.email };
+      user = { id: account.id, username: account.username, email: account.email, password_hash: account.password_hash };
     } catch {
       await client.query('ROLLBACK').catch(() => undefined);
       client.release();
@@ -543,7 +543,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       "SELECT 1 FROM refresh_sessions WHERE user_id=$1 AND ip_address IS NOT DISTINCT FROM $2::inet AND COALESCE(user_agent,'')=$3 LIMIT 1",
       [user!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500)]
     );
-    const session = await issueLoginSession(user!, request);
+    const session = await issueLoginSession(user!, request, user!.password_hash);
     if (!session) return reply.code(401).send({ error: 'invalid_credentials' });
     try { await recordAuthLoginAttempt(user!.email, request.ip, user!.id, true); } catch (error) {
       app.log.warn({ err: error }, 'Failed to record successful two-factor login telemetry');
@@ -692,25 +692,34 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const body = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128), code: z.string().max(32).optional() }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input', details: body.error.flatten() });
     if (body.data.currentPassword === body.data.newPassword) return reply.code(400).send({ error: 'password_unchanged' });
-    const result = await db.query<{ password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
-      'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1', [request.authUser!.id]
-    );
-    const user = result.rows[0];
-    if (!user || !(await argon2.verify(user.password_hash, body.data.currentPassword))) return reply.code(401).send({ error: 'invalid_credentials' });
-    if (user.two_factor_enabled) {
-      let valid = false;
-      try { valid = !!body.data.code && !!user.two_factor_secret && verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
-      if (!valid) return reply.code(401).send({ error: 'invalid_two_factor_code' });
-    }
     const passwordSafety = await checkPasswordSafety(body.data.newPassword);
     if (!passwordSafety.allowed) return reply.code(400).send({ error: 'password_compromised', message: 'Этот пароль найден в известных утечках или входит в список слишком простых паролей. Выбери другой.' });
     const passwordHash = await argon2.hash(body.data.newPassword, { type: argon2.argon2id });
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+      // Keep the 2FA challenge lock order consistent with login verification.
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
+      const locked = await client.query<{ password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
+        'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 FOR UPDATE', [request.authUser!.id]
+      );
+      const user = locked.rows[0];
+      if (!user || !(await argon2.verify(user.password_hash, body.data.currentPassword))) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error: 'invalid_credentials' });
+      }
+      if (user.two_factor_enabled) {
+        let valid = false;
+        try { valid = !!body.data.code && !!user.two_factor_secret && verifyTotp(decryptSecret(user.two_factor_secret), body.data.code); } catch { valid = false; }
+        if (!valid) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_two_factor_code' });
+        }
+      }
       await client.query('UPDATE users SET password_hash=$2 WHERE id=$1', [request.authUser!.id, passwordHash]);
       await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [request.authUser!.id]);
       await client.query('UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [request.authUser!.id]);
+      // Clear any challenge inserted while this transaction was waiting for the account lock.
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
       await client.query('INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,$2,$3,$4)', [request.authUser!.id, 'password_changed', request.ip, (request.headers['user-agent'] || '').slice(0, 500)]);
       await client.query('COMMIT');
