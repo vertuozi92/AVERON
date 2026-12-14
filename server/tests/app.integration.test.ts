@@ -553,6 +553,20 @@ test('community message edits and deletes require current non-banned membership 
     assert.equal(response.statusCode, 403, response.body);
     assert.equal(response.json().error, 'membership_required');
   }
+  const history = await app.inject({
+    method: 'GET',
+    url: `/api/servers/${serverId}/channels/${channelId}/messages`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(history.statusCode, 403);
+  assert.equal(history.json().error, 'membership_required');
+  const channels = await app.inject({
+    method: 'GET',
+    url: `/api/servers/${serverId}/channels`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(channels.statusCode, 403);
+  assert.equal(channels.json().error, 'membership_required');
 
   const socket = await connectSocket(token);
   try {
