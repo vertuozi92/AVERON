@@ -812,7 +812,7 @@ test('the attachment download route rejects unauthenticated requests', async () 
   });
 
   assert.equal(response.statusCode, 401);
-  assert.equal(response.json().error, 'session_revoked');
+  assert.equal(response.json().error, 'unauthorized');
 });
 
 test('account deletion requires the current password and revokes the active session', async () => {
@@ -1480,7 +1480,7 @@ test('trusted device endpoints reject sessions under a security hold', async () 
     headers: { authorization: `Bearer ${accessToken}` }
   });
   assert.equal(response.statusCode, 401);
-  assert.equal(response.json().error, 'unauthorized');
+  assert.equal(response.json().error, 'session_revoked');
 });
 
 test('email change confirmation is single-use under concurrent GET and POST requests', async () => {
