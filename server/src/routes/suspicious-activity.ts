@@ -18,11 +18,6 @@ async function requireAuth(request: FastifyRequest, reply: any) {
     request.authUser={id:payload.sub,email:payload.email};
   } catch { return reply.code(401).send({error:'unauthorized'}); }
 }
-async function isPlatformAdmin(userId:string) {
-  const result=await db.query('SELECT is_platform_admin FROM users WHERE id=$1',[userId]);
-  return Boolean(result.rows[0]?.is_platform_admin);
-}
-
 export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
   app.get('/admin/security-alerts',{preHandler:requireAuth},async(request,reply)=>{
         const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(50),includeReviewed:z.enum(['true','false']).transform(value=>value==='true').default(false)}).safeParse(request.query);
@@ -42,7 +37,6 @@ export async function registerSuspiciousActivityRoutes(app:FastifyInstance) {
       [q.data.includeReviewed,q.data.limit]
     );
     return {events:result.rows,scoreMeaning:'Сигналы требуют проверки и не являются доказательством нарушения.'};
-      return {events:result.rows,scoreMeaning:'Сигналы требуют проверки и не являются доказательством нарушения.'};
     });
     if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
     return outcome.value;
