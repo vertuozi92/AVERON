@@ -1672,3 +1672,39 @@ test('community moderators cannot promote themselves or others to admin', async 
   assert.equal(roles.rows.find((row) => row.user_id === memberId)?.role, 'member');
 });
 
+
+test('only the community owner can change role permission policies', async () => {
+  const ownerId = await createUser('permission_policy_owner', 'permission_policy_owner@example.test');
+  const moderatorId = await createUser('permission_policy_moderator', 'permission_policy_moderator@example.test');
+  const memberId = await createUser('permission_policy_member', 'permission_policy_member@example.test');
+  const { serverId } = await createCommunity(ownerId, moderatorId, memberId);
+  await db.query("UPDATE community_members SET role='moderator' WHERE server_id=$1 AND user_id=$2", [serverId, moderatorId]);
+  await db.query(
+    `INSERT INTO community_role_permissions(server_id,role,permissions)
+     VALUES($1,'moderator',$2::jsonb)`,
+    [serverId, JSON.stringify({
+      manage_server: false, manage_channels: false, manage_roles: true,
+      create_invite: false, kick_members: false, ban_members: false,
+      moderate_voice: false, manage_reports: false
+    })]
+  );
+  const token = await createAccessToken(moderatorId, 'permission_policy_moderator@example.test');
+  const response = await app.inject({
+    method: 'PATCH',
+    url: `/api/servers/${serverId}/role-permissions/admin`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: {
+      manage_server: true, manage_channels: true, manage_roles: true,
+      create_invite: true, kick_members: true, ban_members: true,
+      moderate_voice: true, manage_reports: true
+    }
+  });
+  assert.equal(response.statusCode, 403, response.body);
+  assert.equal(response.json().error, 'owner_only');
+  const policy = await db.query(
+    "SELECT 1 FROM community_role_permissions WHERE server_id=$1 AND role='admin'",
+    [serverId]
+  );
+  assert.equal(policy.rowCount, 0);
+});
+
