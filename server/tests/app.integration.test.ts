@@ -1489,16 +1489,16 @@ test('security holds block every route module using session authentication', asy
   const accessToken = await createAccessToken(userId, email);
   await db.query('UPDATE users SET security_hold_at=now() WHERE id=$1', [userId]);
   const routes = [
-    '/attachments/' + randomUUID(),
-    '/servers',
-    '/email/status',
-    '/servers/' + randomUUID() + '/members',
-    '/me/restrictions',
-    '/admin/access',
-    '/me',
-    '/me/reputation',
-    '/privacy',
-    '/admin/security-alerts'
+    '/api/attachments/' + randomUUID(),
+    '/api/servers',
+    '/auth/email/status',
+    '/api/servers/' + randomUUID() + '/members',
+    '/api/me/restrictions',
+    '/api/admin/access',
+    '/api/me',
+    '/api/me/reputation',
+    '/api/privacy',
+    '/api/admin/security-alerts'
   ];
   for (const url of routes) {
     const response = await app.inject({
