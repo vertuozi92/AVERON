@@ -61,6 +61,14 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+      const lockedUsers = await client.query(
+        'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+        [[me, other]]
+      );
+      if (lockedUsers.rowCount !== 2) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
       await client.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [me, other]);
       await client.query('DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)', [me, other]);
       await client.query(`UPDATE friend_requests SET status='cancelled',updated_at=now()
@@ -293,15 +301,40 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const policy = access.rows[0];
     if (!policy || policy.blocked || !(policy.privacy === 'everyone' || (policy.privacy === 'friends' && policy.friends))) return reply.code(403).send({ error: 'direct_messages_not_allowed' });
 
-    const limited = await withMessageRateLimit(me, 'dm', body.data.content, async (client) => {
-      const result = await client.query(
-        `INSERT INTO direct_messages (sender_id, recipient_id, content)
-         VALUES ($1, $2, $3)
-         RETURNING id, sender_id AS "senderId", recipient_id AS "recipientId", content, created_at AS "createdAt"`,
-        [me, other, body.data.content]
-      );
-      return result.rows[0];
-    });
+    let limited;
+    try {
+      limited = await withMessageRateLimit(me, 'dm', body.data.content, async (client) => {
+        const lockedUsers = await client.query(
+          'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',
+          [[me, other]]
+        );
+        if (lockedUsers.rowCount !== 2) throw new Error('direct_messages_not_allowed');
+        const currentAccess = await client.query(
+          `SELECT u.dm_privacy AS privacy,
+             EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
+             EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
+           FROM users u WHERE u.id=$2`,
+          [me, other]
+        );
+        const currentPolicy = currentAccess.rows[0];
+        if (!currentPolicy || currentPolicy.blocked ||
+          !(currentPolicy.privacy === 'everyone' || (currentPolicy.privacy === 'friends' && currentPolicy.friends))) {
+          throw new Error('direct_messages_not_allowed');
+        }
+        const result = await client.query(
+          `INSERT INTO direct_messages (sender_id, recipient_id, content)
+           VALUES ($1, $2, $3)
+           RETURNING id, sender_id AS "senderId", recipient_id AS "recipientId", content, created_at AS "createdAt"`,
+          [me, other, body.data.content]
+        );
+        return result.rows[0];
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'direct_messages_not_allowed') {
+        return reply.code(403).send({ error: 'direct_messages_not_allowed' });
+      }
+      throw error;
+    }
     if (!limited.ok) {
       reply.header('Retry-After', String(limited.retryAfterSeconds));
       return reply.code(429).send({ error: limited.reason, retryAfterSeconds: limited.retryAfterSeconds });
