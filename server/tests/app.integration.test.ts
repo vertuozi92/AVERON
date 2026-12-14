@@ -418,6 +418,46 @@ test('real upload endpoints reject malformed files, enforce the size limit and f
   }
 });
 
+test('community channel mutations recheck role permissions inside the write transaction', async () => {
+  const ownerId = await createUser('channel_policy_owner', 'channel_policy_owner@example.test');
+  const moderatorId = await createUser('channel_policy_moderator', 'channel_policy_moderator@example.test');
+  const bannedId = await createUser('channel_policy_banned', 'channel_policy_banned@example.test');
+  const { serverId } = await createCommunity(ownerId, moderatorId, bannedId);
+  await db.query("UPDATE community_members SET role='moderator' WHERE server_id=$1 AND user_id=$2", [serverId, moderatorId]);
+  await db.query(
+    'INSERT INTO community_role_permissions(server_id,role,permissions) VALUES($1,$2,$3::jsonb)',
+    [serverId, 'moderator', JSON.stringify({ manage_channels: true })]
+  );
+  const token = await createAccessToken(moderatorId, 'channel_policy_moderator@example.test');
+  const headers = { authorization: `Bearer ${token}` };
+
+  const allowed = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/channels`,
+    headers,
+    payload: { name: 'Allowed channel', kind: 'text' }
+  });
+  assert.equal(allowed.statusCode, 201, allowed.body);
+  const createdChannelId = allowed.json().channel.id as string;
+  assert.equal((await db.query('SELECT 1 FROM moderation_audit_log WHERE server_id=$1 AND action=$2 AND details->>\'channelId\'=$3',
+    [serverId, 'channel_created', createdChannelId])).rowCount, 1);
+
+  await db.query(
+    'UPDATE community_role_permissions SET permissions=$3::jsonb WHERE server_id=$1 AND role=$2',
+    [serverId, 'moderator', JSON.stringify({ manage_channels: false })]
+  );
+  const denied = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/channels`,
+    headers,
+    payload: { name: 'Must not exist', kind: 'text' }
+  });
+  assert.equal(denied.statusCode, 403, denied.body);
+  assert.equal(denied.json().error, 'manage_permission_required');
+  assert.equal((await db.query('SELECT 1 FROM community_channels WHERE server_id=$1 AND name=$2',
+    [serverId, 'Must not exist'])).rowCount, 0);
+});
+
 test('real community HTTP upload, Socket.IO delivery and download enforce membership and bans', async () => {
   const ownerId = await createUser('community_owner', 'community_owner@example.test');
   const uploaderId = await createUser('community_uploader', 'community_uploader@example.test');
