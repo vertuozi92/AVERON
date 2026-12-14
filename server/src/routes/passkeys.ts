@@ -211,7 +211,7 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
             [sha256(challengeToken), passkey.account_id]
           );
           await client.query(
-            "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'passkey_login_2fa_required',$2,$3)",
+            "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'passkey_login',$2,$3)",
             [passkey.account_id, request.ip, userAgent]
           );
           await client.query('COMMIT');
