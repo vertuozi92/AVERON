@@ -45,11 +45,11 @@ export async function registerModerationAppealRoutes(app:FastifyInstance) {
   });
 
   app.get('/admin/restrictions',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
     const q=z.object({status:z.enum(['active','all']).default('active'),limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_restriction_query'});
-    const result=await db.query(`SELECT r.id,r.user_id AS "userId",u.username,r.restriction_type AS "type",r.reason,r.starts_at AS "startsAt",r.expires_at AS "expiresAt",r.revoked_at AS "revokedAt",r.created_at AS "createdAt" FROM account_moderation_restrictions r JOIN users u ON u.id=r.user_id WHERE ($1::text='all' OR (r.revoked_at IS NULL AND r.expires_at>now())) ORDER BY r.created_at DESC LIMIT $2`,[q.data.status,q.data.limit]);
-    return {restrictions:result.rows};
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,client=>client.query(`SELECT r.id,r.user_id AS "userId",u.username,r.restriction_type AS "type",r.reason,r.starts_at AS "startsAt",r.expires_at AS "expiresAt",r.revoked_at AS "revokedAt",r.created_at AS "createdAt" FROM account_moderation_restrictions r JOIN users u ON u.id=r.user_id WHERE ($1::text='all' OR (r.revoked_at IS NULL AND r.expires_at>now())) ORDER BY r.created_at DESC LIMIT $2`,[q.data.status,q.data.limit]));
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    return {restrictions:outcome.value.rows};
   });
 
   app.post('/admin/users/:userId/restrictions',{preHandler:requireAuth},async(request,reply)=>{
@@ -85,11 +85,11 @@ export async function registerModerationAppealRoutes(app:FastifyInstance) {
   });
 
   app.get('/admin/appeals',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
     const q=z.object({status:z.enum(['pending','reviewing','accepted','rejected']).optional(),limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_appeal_query'});
-    const result=await db.query(`SELECT a.id,a.restriction_id AS "restrictionId",a.appellant_id AS "appellantId",u.username,a.reason,a.status,a.decision_note AS "decisionNote",a.created_at AS "createdAt",r.reason AS "restrictionReason",r.expires_at AS "restrictionExpiresAt" FROM moderation_appeals a JOIN users u ON u.id=a.appellant_id JOIN account_moderation_restrictions r ON r.id=a.restriction_id WHERE ($1::text IS NULL OR a.status=$1) ORDER BY CASE a.status WHEN 'pending' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,a.created_at ASC LIMIT $2`,[q.data.status??null,q.data.limit]);
-    return {appeals:result.rows};
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,client=>client.query(`SELECT a.id,a.restriction_id AS "restrictionId",a.appellant_id AS "appellantId",u.username,a.reason,a.status,a.decision_note AS "decisionNote",a.created_at AS "createdAt",r.reason AS "restrictionReason",r.expires_at AS "restrictionExpiresAt" FROM moderation_appeals a JOIN users u ON u.id=a.appellant_id JOIN account_moderation_restrictions r ON r.id=a.restriction_id WHERE ($1::text IS NULL OR a.status=$1) ORDER BY CASE a.status WHEN 'pending' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,a.created_at ASC LIMIT $2`,[q.data.status??null,q.data.limit]));
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    return {appeals:outcome.value.rows};
   });
 
   app.patch('/admin/appeals/:appealId',{preHandler:requireAuth},async(request,reply)=>{
