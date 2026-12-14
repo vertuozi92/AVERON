@@ -319,10 +319,10 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
            AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,
         [params.data.serverId, request.authUser!.id]
       );
-      if (!membership.rowCount) throw new Error('community_membership_required');
+      if (!membership.rowCount) return { writeError: 'membership_required' as const };
       const currentChannel = await client.query("SELECT 1 FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text' FOR SHARE",
         [params.data.channelId, params.data.serverId]);
-      if (!currentChannel.rowCount) throw new Error('text_channel_not_found');
+      if (!currentChannel.rowCount) return { writeError: 'text_channel_not_found' as const };
       const result = await client.query(
         `INSERT INTO community_messages (channel_id,server_id,sender_id,content) VALUES ($1,$2,$3,$4)
          RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
@@ -331,10 +331,11 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
       return result.rows[0];
     });
     if (!limited.ok) {
-      if (limited.reason === 'community_membership_required') return reply.code(403).send({ error: 'membership_required' });
-      if (limited.reason === 'text_channel_not_found') return reply.code(404).send({ error: 'text_channel_not_found' });
       reply.header('Retry-After', String(limited.retryAfterSeconds));
       return reply.code(429).send({ error: limited.reason, retryAfterSeconds: limited.retryAfterSeconds });
+    }
+    if ('writeError' in limited.value) {
+      return reply.code(limited.value.writeError === 'membership_required' ? 403 : 404).send({ error: limited.value.writeError });
     }
     return reply.code(201).send({ message: limited.value });
   });
