@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { decryptSecret } from '../secret-crypto.js';
+import { withPlatformAdminTransaction } from '../platform-admin-transaction.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
