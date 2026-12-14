@@ -1643,6 +1643,14 @@ test('HTTP conversations and message edits respect blocks in either direction', 
   assert.equal(blockedSend.statusCode, 403, blockedSend.body);
   assert.deepEqual(blockedSend.json(), { error: 'direct_messages_not_allowed' });
 
+  const blockedFriendRequest = await app.inject({
+    method: 'POST',
+    url: `/api/friend-requests/${recipientId}`,
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(blockedFriendRequest.statusCode, 403, blockedFriendRequest.body);
+  assert.deepEqual(blockedFriendRequest.json(), { error: 'user_blocked' });
+
   const socket = await connectSocket(token);
   try {
     const realtimeSend = await emitWithAck(socket, 'averon:dm:send', {
