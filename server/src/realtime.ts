@@ -342,15 +342,22 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=z.object({messageId:z.string().uuid(),serverId:z.string().uuid(),channelId:z.string().uuid(),content:z.string().trim().min(1).max(4000)}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const member=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
-          AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
-            AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
-        if(!member.rowCount){ack?.({ok:false,error:'membership_required'});return;}
-        const updated=await db.query(
-          `UPDATE community_messages SET content=$5,edited_at=now()
-           WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
-           RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt",edited_at AS "editedAt"`,
-          [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id,parsed.data.content]);
+        const client=await db.connect();
+        let updated;
+        try{
+          await client.query('BEGIN');
+          const member=await client.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+            AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+              AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,[parsed.data.serverId,user.id]);
+          if(!member.rowCount){await client.query('ROLLBACK');ack?.({ok:false,error:'membership_required'});return;}
+          updated=await client.query(
+            `UPDATE community_messages SET content=$5,edited_at=now()
+             WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+             RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt",edited_at AS "editedAt"`,
+            [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id,parsed.data.content]);
+          await client.query('COMMIT');
+        }catch(error){await client.query('ROLLBACK');throw error;}
+        finally{client.release();}
         if(!updated.rowCount){ack?.({ok:false,error:'message_not_found'});return;}
         await emitToCommunityMembers(parsed.data.serverId,parsed.data.channelId,'averon:message:updated',{message:updated.rows[0]});
         ack?.({ok:true,message:updated.rows[0]});
@@ -361,15 +368,22 @@ export function attachRealtime(httpServer: HttpServer) {
       const parsed=z.object({messageId:z.string().uuid(),serverId:z.string().uuid(),channelId:z.string().uuid()}).safeParse(payload);
       if(!parsed.success){ack?.({ok:false,error:'invalid_payload'});return;}
       try{
-        const member=await db.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
-          AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
-            AND (b.expires_at IS NULL OR b.expires_at>now()))`,[parsed.data.serverId,user.id]);
-        if(!member.rowCount){ack?.({ok:false,error:'membership_required'});return;}
-        const removed=await db.query(
-          `UPDATE community_messages SET content='',deleted_at=now()
-           WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
-           RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
-          [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id]);
+        const client=await db.connect();
+        let removed;
+        try{
+          await client.query('BEGIN');
+          const member=await client.query(`SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+            AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+              AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,[parsed.data.serverId,user.id]);
+          if(!member.rowCount){await client.query('ROLLBACK');ack?.({ok:false,error:'membership_required'});return;}
+          removed=await client.query(
+            `UPDATE community_messages SET content='',deleted_at=now()
+             WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+             RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
+            [parsed.data.messageId,parsed.data.serverId,parsed.data.channelId,user.id]);
+          await client.query('COMMIT');
+        }catch(error){await client.query('ROLLBACK');throw error;}
+        finally{client.release();}
         if(!removed.rowCount){ack?.({ok:false,error:'message_not_found'});return;}
         await emitToCommunityMembers(parsed.data.serverId,parsed.data.channelId,'averon:message:deleted',{message:removed.rows[0]});
         ack?.({ok:true,message:removed.rows[0]});
