@@ -168,11 +168,9 @@ export async function registerReportRoutes(app:FastifyInstance) {
   });
 
   app.get('/admin/reports',{preHandler:requireAuth},async(request,reply)=>{
-    const admin=await db.query('SELECT is_platform_admin FROM users WHERE id=$1',[request.authUser!.id]);
-    if(!admin.rows[0]?.is_platform_admin)return reply.code(403).send({error:'platform_admin_required'});
     const q=z.object({status:z.enum(['open','reviewing','resolved','dismissed']).optional()}).safeParse(request.query);
     if(!q.success)return reply.code(400).send({error:'invalid_report_query'});
-    const result=await db.query(
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,client=>client.query(
       `SELECT r.id,r.reporter_id AS "reporterId",COALESCE(reporter.username, 'Удалённый пользователь') AS "reporterUsername",
               r.target_user_id AS "targetUserId",COALESCE(target.username, 'Удалённый пользователь') AS "targetUsername",
               r.direct_message_id AS "directMessageId",
@@ -185,8 +183,9 @@ export async function registerReportRoutes(app:FastifyInstance) {
        LEFT JOIN direct_messages dm ON dm.id=r.direct_message_id
        WHERE r.server_id IS NULL AND ($1::text IS NULL OR r.status=$1)
        ORDER BY r.created_at DESC LIMIT 200`,
-      [q.data.status??null]);
-    return {reports:result.rows};
+      [q.data.status??null]));
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    return {reports:outcome.value.rows};
   });
 
   app.patch('/admin/reports/:reportId',{preHandler:requireAuth},async(request,reply)=>{
