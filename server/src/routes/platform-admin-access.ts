@@ -57,15 +57,12 @@ function verifyTotp(secret: string, code: string): boolean {
   return false;
 }
 
-async function verifyAdminStepUp(userId: string, password: string, code?: string): Promise<boolean> {
-  const result = await db.query<{
-    password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null;
-  }>(
-    'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1',
-    [userId]
-  );
-  const user = result.rows[0];
-  if (!user || !(await argon2.verify(user.password_hash, password))) return false;
+async function verifyAdminStepUp(
+  user: { password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null },
+  password: string,
+  code?: string
+): Promise<boolean> {
+  if (!(await argon2.verify(user.password_hash, password))) return false;
   if (!user.two_factor_enabled) return !code;
   if (!code || !user.two_factor_secret) return false;
   try { return verifyTotp(decryptSecret(user.two_factor_secret), code); }
@@ -107,18 +104,24 @@ export async function registerPlatformAdminAccessRoutes(app: FastifyInstance) {
     if (!p.success || !b.success) return reply.code(400).send({ error: 'invalid_admin_grant' });
     const actorId = request.authUser!.id;
     if (p.data.userId === actorId) return reply.code(409).send({ error: 'self_promotion_forbidden' });
-    if (!await verifyAdminStepUp(actorId, b.data.password, b.data.code)) {
-      return reply.code(401).send({ error: 'step_up_authentication_failed' });
-    }
-
     const client = await db.connect();
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(74192031)');
-      const actor = await client.query('SELECT is_platform_admin FROM users WHERE id=$1 FOR UPDATE', [actorId]);
+      const actor = await client.query<{
+        is_platform_admin: boolean; password_hash: string;
+        two_factor_enabled: boolean; two_factor_secret: string | null;
+      }>(
+        'SELECT is_platform_admin,password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 FOR UPDATE',
+        [actorId]
+      );
       if (!actor.rows[0]?.is_platform_admin) {
         await client.query('ROLLBACK');
         return reply.code(403).send({ error: 'platform_admin_required' });
+      }
+      if (!await verifyAdminStepUp(actor.rows[0], b.data.password, b.data.code)) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error: 'step_up_authentication_failed' });
       }
       const target = await client.query('SELECT id,is_platform_admin FROM users WHERE id=$1 FOR UPDATE', [p.data.userId]);
       if (!target.rowCount) {
@@ -148,18 +151,24 @@ export async function registerPlatformAdminAccessRoutes(app: FastifyInstance) {
     if (!p.success || !b.success) return reply.code(400).send({ error: 'invalid_admin_revocation' });
     const actorId = request.authUser!.id;
     if (p.data.userId === actorId) return reply.code(409).send({ error: 'self_revocation_forbidden' });
-    if (!await verifyAdminStepUp(actorId, b.data.password, b.data.code)) {
-      return reply.code(401).send({ error: 'step_up_authentication_failed' });
-    }
-
     const client = await db.connect();
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(74192031)');
-      const actor = await client.query('SELECT is_platform_admin FROM users WHERE id=$1 FOR UPDATE', [actorId]);
+      const actor = await client.query<{
+        is_platform_admin: boolean; password_hash: string;
+        two_factor_enabled: boolean; two_factor_secret: string | null;
+      }>(
+        'SELECT is_platform_admin,password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 FOR UPDATE',
+        [actorId]
+      );
       if (!actor.rows[0]?.is_platform_admin) {
         await client.query('ROLLBACK');
         return reply.code(403).send({ error: 'platform_admin_required' });
+      }
+      if (!await verifyAdminStepUp(actor.rows[0], b.data.password, b.data.code)) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error: 'step_up_authentication_failed' });
       }
       const target = await client.query('SELECT id,is_platform_admin FROM users WHERE id=$1 FOR UPDATE', [p.data.userId]);
       if (!target.rows[0]?.is_platform_admin) {
