@@ -12,7 +12,6 @@ import type { Server, Socket } from 'socket.io';
 import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './db.js';
-import { hasPermission } from './permissions.js';
 
 type Ack = (result: Record<string, unknown> & { ok: boolean; error?: string }) => void;
 type Peer = {
@@ -301,40 +300,84 @@ export function attachVoice(io: Server) {
         if (!room || !actorPeer || !targetPeer || actorPeer.channelId !== parsed.data.channelId || targetPeer.channelId !== parsed.data.channelId) { ack?.({ ok: false, error: 'participant_not_found' }); return; }
         if (!await canJoinVoice(actorPeer.serverId, actorPeer.channelId, userId)) { await leaveVoice(io, socket, userId, actorPeer.channelId); ack?.({ ok: false, error: 'voice_channel_access_denied' }); return; }
         if (actorPeer.userId === targetPeer.userId) { ack?.({ ok: false, error: 'cannot_moderate_self' }); return; }
-        const roles = await db.query<{ actorRole: string | null; targetRole: string | null; serverId: string }>(
-          `SELECT c.server_id AS "serverId", actor.role AS "actorRole", target.role AS "targetRole"
-           FROM community_channels c
-           LEFT JOIN community_members actor ON actor.server_id=c.server_id AND actor.user_id=$2
-           LEFT JOIN community_members target ON target.server_id=c.server_id AND target.user_id=$3
-           WHERE c.id=$1 AND c.kind='voice'`,
-          [parsed.data.channelId, actorPeer.userId, targetPeer.userId]
-        );
-        const actorRole = roles.rows[0]?.actorRole;
-        const targetRole = roles.rows[0]?.targetRole;
-        const allowed = parsed.data.action === 'kick'
-          ? await hasPermission(roles.rows[0]?.serverId ?? '', actorPeer.userId, 'kick_members')
-          : await hasPermission(roles.rows[0]?.serverId ?? '', actorPeer.userId, 'moderate_voice');
-        if (!allowed || !targetRole) {
-          ack?.({ ok: false, error: 'moderation_permission_required' }); return;
-        }
-        const roleRank: Record<string, number> = { owner: 4, admin: 3, moderator: 2, member: 1 };
-        if (targetRole === 'owner' || (actorRole !== 'owner' && (roleRank[targetRole] ?? 99) >= (roleRank[actorRole ?? ''] ?? 0))) {
-          ack?.({ ok: false, error: 'insufficient_role' }); return;
-        }
-        if (parsed.data.action === 'kick') {
-          targetPeer.socket.emit('averon:voice:kicked', { channelId: parsed.data.channelId, reason: 'moderator_action' });
-          await leaveVoice(io, targetPeer.socket, targetPeer.userId, parsed.data.channelId);
-        } else {
-          targetPeer.moderatedMuted = parsed.data.action === 'mute';
-          for (const producer of targetPeer.producers.values()) {
-            if (producer.kind !== 'audio') continue;
-            if (targetPeer.moderatedMuted) await producer.pause();
-            else await producer.resume();
+        const client = await db.connect();
+        let authorized = false;
+        try {
+          await client.query('BEGIN');
+          const channel = await client.query<{ server_id: string }>(
+            "SELECT server_id FROM community_channels WHERE id=$1 AND kind='voice' FOR SHARE",
+            [parsed.data.channelId]
+          );
+          const serverId = channel.rows[0]?.server_id;
+          if (!serverId || serverId !== actorPeer.serverId || serverId !== targetPeer.serverId) {
+            await client.query('ROLLBACK');
+            ack?.({ ok: false, error: 'participant_not_found' });
+            return;
           }
-          targetPeer.socket.emit('averon:voice:moderated-mute', { muted: targetPeer.moderatedMuted });
-          socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:participant-muted', {
-            userId: targetPeer.userId, muted: targetPeer.moderatedMuted
-          });
+          await client.query('SELECT id FROM community_servers WHERE id=$1 FOR SHARE', [serverId]);
+          const memberships = await client.query<{ user_id: string; role: string }>(
+            `SELECT user_id,role FROM community_members
+             WHERE server_id=$1 AND user_id=ANY($2::uuid[])
+             ORDER BY user_id FOR UPDATE`,
+            [serverId, [actorPeer.userId, targetPeer.userId]]
+          );
+          const actorMembership = memberships.rows.find((row) => row.user_id === actorPeer.userId);
+          const targetMembership = memberships.rows.find((row) => row.user_id === targetPeer.userId);
+          if (!actorMembership || !targetMembership) {
+            await client.query('ROLLBACK');
+            ack?.({ ok: false, error: 'moderation_permission_required' });
+            return;
+          }
+          const permission = parsed.data.action === 'kick' ? 'kick_members' : 'moderate_voice';
+          const policy = await client.query<{ permissions: Record<string, boolean> | null }>(
+            'SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',
+            [serverId, actorMembership.role]
+          );
+          const defaults: Record<string, Record<string, boolean>> = {
+            owner: { kick_members: true, moderate_voice: true },
+            admin: { kick_members: true, moderate_voice: true },
+            moderator: { kick_members: true, moderate_voice: true },
+            member: { kick_members: false, moderate_voice: false }
+          };
+          const allowed = policy.rows[0]?.permissions?.[permission] ?? defaults[actorMembership.role]?.[permission] ?? false;
+          if (!allowed) {
+            await client.query('ROLLBACK');
+            ack?.({ ok: false, error: 'moderation_permission_required' });
+            return;
+          }
+          const roleRank: Record<string, number> = { owner: 4, admin: 3, moderator: 2, member: 1 };
+          if (targetMembership.role === 'owner' || (actorMembership.role !== 'owner' &&
+            (roleRank[targetMembership.role] ?? 99) >= (roleRank[actorMembership.role] ?? 0))) {
+            await client.query('ROLLBACK');
+            ack?.({ ok: false, error: 'insufficient_role' });
+            return;
+          }
+          authorized = true;
+          if (parsed.data.action === 'kick') {
+            targetPeer.socket.emit('averon:voice:kicked', { channelId: parsed.data.channelId, reason: 'moderator_action' });
+            await leaveVoice(io, targetPeer.socket, targetPeer.userId, parsed.data.channelId);
+          } else {
+            targetPeer.moderatedMuted = parsed.data.action === 'mute';
+            for (const producer of targetPeer.producers.values()) {
+              if (producer.kind !== 'audio') continue;
+              if (targetPeer.moderatedMuted) await producer.pause();
+              else await producer.resume();
+            }
+            targetPeer.socket.emit('averon:voice:moderated-mute', { muted: targetPeer.moderatedMuted });
+            socket.to(`voice:${parsed.data.channelId}`).emit('averon:voice:participant-muted', {
+              userId: targetPeer.userId, muted: targetPeer.moderatedMuted
+            });
+          }
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally {
+          client.release();
+        }
+        if (!authorized) {
+          ack?.({ ok: false, error: 'moderation_permission_required' });
+          return;
         }
         ack?.({ ok: true });
       } catch {
