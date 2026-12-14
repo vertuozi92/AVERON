@@ -122,7 +122,7 @@ export async function registerTrustedDeviceRoutes(app: FastifyInstance) {
       }
       await client.query(
         "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'device_trust_revoked',$2,$3,$4::jsonb)",
-        [request.trustedDeviceUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: result.rows[0].label })]
+        [request.trustedDeviceUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: result.rows[0]?.label ?? null })]
       );
       await client.query('COMMIT');
       return { revoked: true };
