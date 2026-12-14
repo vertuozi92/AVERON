@@ -78,24 +78,26 @@ const stepUpBody = z.object({
 
 export async function registerPlatformAdminAccessRoutes(app: FastifyInstance) {
   app.get('/admin/access', { preHandler: requireAuth }, async (request, reply) => {
-    const actor = await db.query('SELECT is_platform_admin FROM users WHERE id=$1', [request.authUser!.id]);
-    if (!actor.rows[0]?.is_platform_admin) return reply.code(403).send({ error: 'platform_admin_required' });
-    const [admins, audit] = await Promise.all([
-      db.query(
-        `SELECT id,username,email,created_at AS "createdAt"
-         FROM users WHERE is_platform_admin=true ORDER BY username_normalized`
-      ),
-      db.query(
-        `SELECT a.id,a.actor_id AS "actorId",actor.username AS "actorUsername",
-                a.target_user_id AS "targetUserId",target.username AS "targetUsername",
-                a.action,a.reason,a.created_at AS "createdAt"
-         FROM platform_admin_audit_log a
-         LEFT JOIN users actor ON actor.id=a.actor_id
-         LEFT JOIN users target ON target.id=a.target_user_id
-         ORDER BY a.created_at DESC LIMIT 100`
-      )
-    ]);
-    return { administrators: admins.rows, audit: audit.rows };
+    const outcome = await withPlatformAdminTransaction(request.authUser!.id, async client => {
+      const [admins, audit] = await Promise.all([
+        client.query(
+          `SELECT id,username,email,created_at AS "createdAt"
+           FROM users WHERE is_platform_admin=true ORDER BY username_normalized`
+        ),
+        client.query(
+          `SELECT a.id,a.actor_id AS "actorId",actor.username AS "actorUsername",
+                  a.target_user_id AS "targetUserId",target.username AS "targetUsername",
+                  a.action,a.reason,a.created_at AS "createdAt"
+           FROM platform_admin_audit_log a
+           LEFT JOIN users actor ON actor.id=a.actor_id
+           LEFT JOIN users target ON target.id=a.target_user_id
+           ORDER BY a.created_at DESC LIMIT 100`
+        )
+      ]);
+      return { administrators: admins.rows, audit: audit.rows };
+    });
+    if (!outcome.authorized) return reply.code(403).send({ error: 'platform_admin_required' });
+    return outcome.value;
   });
 
   app.post('/admin/access/:userId/grant', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '1 hour' } } }, async (request, reply) => {
