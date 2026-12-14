@@ -143,6 +143,7 @@ after(async () => {
   await closeRealtime?.();
   await app.close();
   if (createdUserIds.length) {
+    await db.query('UPDATE user_reports SET reviewed_by=NULL WHERE reviewed_by=ANY($1::uuid[])', [createdUserIds]);
     await db.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [createdUserIds]);
   }
   await Promise.all(createdStorageKeys.map((key) => unlink(join(attachmentDirectory, key)).catch(() => undefined)));
@@ -1813,7 +1814,7 @@ test('platform report review commits reputation finding and audit atomically', a
   const state = await db.query<{ status: string; reputation_score: number; delta: number; audit_count: number }>(
     `SELECT r.status,u.reputation_score,e.delta,
             (SELECT count(*)::int FROM moderation_audit_log l
-             WHERE l.actor_id=$2 AND l.action='dm_report_reviewed'
+             WHERE l.actor_id=$2::uuid AND l.action='dm_report_reviewed'
                AND l.details->>'reportId'=$1::text) AS audit_count
      FROM user_reports r
      JOIN users u ON u.id=r.target_user_id
