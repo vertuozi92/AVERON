@@ -26,12 +26,6 @@ async function roleOf(serverId:string,userId:string):Promise<string|null>{
  return r.rows[0]?.role??null;
 }
 const hashToken=(token:string)=>createHash('sha256').update(token).digest('hex');
-async function writeAudit(serverId:string|null,actorId:string,targetUserId:string|null,action:string,details:Record<string,unknown>={}){
- await db.query(
-  'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
-  [serverId,actorId,targetUserId,action,JSON.stringify(details)]
- );
-}
 const roleRank:Record<string,number>={owner:4,admin:3,moderator:2,member:1};
 function cannotModerate(actorRole:string|null,targetRole:string|null){return !targetRole||targetRole==='owner'||(actorRole!=='owner'&&(roleRank[targetRole]??99)>=(roleRank[actorRole??'']??0));}
 
