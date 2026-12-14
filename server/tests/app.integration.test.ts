@@ -1754,6 +1754,22 @@ test('platform admin review actions recheck privileges inside the write transact
   assert.equal(firstState.rows[0]?.reviewed_by, adminId);
 
   await db.query('UPDATE users SET is_platform_admin=false WHERE id=$1', [adminId]);
+  for (const url of [
+    '/api/admin/access',
+    '/api/admin/restrictions',
+    '/api/admin/appeals',
+    '/api/admin/security-alerts',
+    '/api/admin/suspicious-accounts',
+    '/api/admin/reports'
+  ]) {
+    const read = await app.inject({
+      method: 'GET',
+      url,
+      headers: { authorization: `Bearer ${token}` }
+    });
+    assert.equal(read.statusCode, 403, `${url}: ${read.body}`);
+    assert.deepEqual(read.json(), { error: 'platform_admin_required' });
+  }
   const secondEvent = await db.query<{ id: string }>(
     `INSERT INTO suspicious_activity_events(actor_id,signal_type,risk_points,details)
      VALUES($1,'login_attack_target',10,'{}'::jsonb) RETURNING id`,
