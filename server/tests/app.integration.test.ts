@@ -1483,6 +1483,34 @@ test('trusted device endpoints reject sessions under a security hold', async () 
   assert.equal(response.json().error, 'session_revoked');
 });
 
+test('security holds block every route module using session authentication', async () => {
+  const email = 'security_hold_route_matrix@example.test';
+  const userId = await createUser('security_hold_route_matrix', email);
+  const accessToken = await createAccessToken(userId, email);
+  await db.query('UPDATE users SET security_hold_at=now() WHERE id=$1', [userId]);
+  const routes = [
+    '/attachments/' + randomUUID(),
+    '/servers',
+    '/email/status',
+    '/servers/' + randomUUID() + '/members',
+    '/me/restrictions',
+    '/admin/access',
+    '/me',
+    '/me/reputation',
+    '/privacy',
+    '/admin/security-alerts'
+  ];
+  for (const url of routes) {
+    const response = await app.inject({
+      method: 'GET',
+      url,
+      headers: { authorization: `Bearer ${accessToken}` }
+    });
+    assert.equal(response.statusCode, 401, `${url}: ${response.body}`);
+    assert.equal(response.json().error, 'session_revoked', url);
+  }
+});
+
 test('email change confirmation is single-use under concurrent GET and POST requests', async () => {
   const email = 'email_change_race@example.test';
   const userId = await createUser('email_change_race', email);
