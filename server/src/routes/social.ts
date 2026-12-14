@@ -82,9 +82,33 @@ export async function registerSocialRoutes(app: FastifyInstance) {
   app.delete('/users/:userId/block', { preHandler: requireAuth }, async (request, reply) => {
     const params = userIdSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
-    const result = await db.query('DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2 RETURNING blocked_id', [request.authUser!.id, params.data.userId]);
-    if (!result.rowCount) return reply.code(404).send({ error: 'block_not_found' });
-    return { unblocked: true };
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const lockedUsers = await client.query(
+        'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+        [[request.authUser!.id, params.data.userId]]
+      );
+      if (lockedUsers.rowCount !== 2) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
+      const result = await client.query(
+        'DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2 RETURNING blocked_id',
+        [request.authUser!.id, params.data.userId]
+      );
+      if (!result.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'block_not_found' });
+      }
+      await client.query('COMMIT');
+      return { unblocked: true };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   });
   app.get('/users/search', { preHandler: requireAuth }, async (request, reply) => {
     const query = z.object({ q: z.string().trim().min(2).max(32) }).safeParse(request.query);
@@ -172,13 +196,28 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+      const candidate = await client.query<{ sender_id: string; receiver_id: string }>(
+        `SELECT sender_id, receiver_id FROM friend_requests
+         WHERE id = $1 AND receiver_id = $2 AND status = 'pending'`,
+        [params.data.requestId, request.authUser!.id]
+      );
+      const candidateRow = candidate.rows[0];
+      if (!candidateRow) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'request_not_found' }); }
+      const lockedUsers = await client.query(
+        'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',
+        [[candidateRow.sender_id, candidateRow.receiver_id]]
+      );
+      if (lockedUsers.rowCount !== 2) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'request_not_found' }); }
       const found = await client.query<{ sender_id: string; receiver_id: string }>(
         `SELECT sender_id, receiver_id FROM friend_requests
          WHERE id = $1 AND receiver_id = $2 AND status = 'pending' FOR UPDATE`,
         [params.data.requestId, request.authUser!.id]
       );
       const row = found.rows[0];
-      if (!row) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'request_not_found' }); }
+      if (!row || row.sender_id !== candidateRow.sender_id || row.receiver_id !== candidateRow.receiver_id) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'request_not_found' });
+      }
       const blocked = await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [row.sender_id, row.receiver_id]);
       if (blocked.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'user_blocked' }); }
       await client.query("UPDATE friend_requests SET status = 'accepted', updated_at = now() WHERE id = $1", [params.data.requestId]);
