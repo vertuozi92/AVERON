@@ -1634,6 +1634,27 @@ test('HTTP conversations and message edits respect blocks in either direction', 
   await db.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)', [recipientId, senderId]);
   const token = await createAccessToken(senderId, 'http_block_sender@example.test');
 
+  const blockedSend = await app.inject({
+    method: 'POST',
+    url: `/api/messages/${recipientId}`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: { content: 'must not send after block' }
+  });
+  assert.equal(blockedSend.statusCode, 403, blockedSend.body);
+  assert.deepEqual(blockedSend.json(), { error: 'direct_messages_not_allowed' });
+
+  const socket = await connectSocket(token);
+  try {
+    const realtimeSend = await emitWithAck(socket, 'averon:dm:send', {
+      recipientId,
+      content: 'must not send over realtime after block'
+    });
+    assert.equal(realtimeSend.ok, false);
+    assert.equal(realtimeSend.error, 'direct_messages_not_allowed');
+  } finally {
+    await disconnectSocket(socket);
+  }
+
   const conversations = await app.inject({
     method: 'GET',
     url: '/api/conversations',
