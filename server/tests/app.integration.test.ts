@@ -1631,3 +1631,44 @@ test('HTTP conversations and message edits respect blocks in either direction', 
   );
   assert.equal(persisted.rows[0]?.content, 'message before block');
 });
+
+
+test('community moderators cannot promote themselves or others to admin', async () => {
+  const ownerId = await createUser('role_guard_owner', 'role_guard_owner@example.test');
+  const moderatorId = await createUser('role_guard_moderator', 'role_guard_moderator@example.test');
+  const memberId = await createUser('role_guard_member', 'role_guard_member@example.test');
+  const { serverId } = await createCommunity(ownerId, moderatorId, memberId);
+  await db.query("UPDATE community_members SET role='moderator' WHERE server_id=$1 AND user_id=$2", [serverId, moderatorId]);
+  await db.query(
+    `INSERT INTO community_role_permissions(server_id,role,permissions)
+     VALUES($1,'moderator',$2::jsonb)`,
+    [serverId, JSON.stringify({
+      manage_server: false, manage_channels: false, manage_roles: true,
+      create_invite: false, kick_members: false, ban_members: false,
+      moderate_voice: false, manage_reports: false
+    })]
+  );
+  const token = await createAccessToken(moderatorId, 'role_guard_moderator@example.test');
+  const selfPromotion = await app.inject({
+    method: 'PATCH',
+    url: `/api/servers/${serverId}/members/${moderatorId}/role`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: { role: 'admin' }
+  });
+  assert.equal(selfPromotion.statusCode, 403, selfPromotion.body);
+  assert.equal(selfPromotion.json().error, 'only_owner_can_manage_admins');
+  const otherPromotion = await app.inject({
+    method: 'PATCH',
+    url: `/api/servers/${serverId}/members/${memberId}/role`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: { role: 'admin' }
+  });
+  assert.equal(otherPromotion.statusCode, 403, otherPromotion.body);
+  const roles = await db.query<{ user_id: string; role: string }>(
+    'SELECT user_id,role FROM community_members WHERE server_id=$1 AND user_id=ANY($2::uuid[])',
+    [serverId, [moderatorId, memberId]]
+  );
+  assert.equal(roles.rows.find((row) => row.user_id === moderatorId)?.role, 'moderator');
+  assert.equal(roles.rows.find((row) => row.user_id === memberId)?.role, 'member');
+});
+
