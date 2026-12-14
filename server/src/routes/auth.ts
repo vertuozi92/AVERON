@@ -718,6 +718,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       await client.query('BEGIN');
       // Keep the 2FA challenge lock order consistent with login verification.
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
+      // Match password-reset lock order: challenges -> reset tokens -> account row.
+      await client.query('SELECT id FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL FOR UPDATE', [request.authUser!.id]);
       const locked = await client.query<{ password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
         'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 FOR UPDATE', [request.authUser!.id]
       );
@@ -796,9 +798,20 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const tokenResult = await client.query<{ id: string; user_id: string }>(
-        'SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+      const candidate = await client.query<{ id: string; user_id: string }>(
+        'SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() LIMIT 1',
         [sha256(body.data.token)]
+      );
+      const candidateReset = candidate.rows[0];
+      if (!candidateReset) {
+        await client.query('ROLLBACK');
+        return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
+      }
+      // Use the same challenge -> reset token -> account lock order as password changes.
+      await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [candidateReset.user_id]);
+      const tokenResult = await client.query<{ id: string; user_id: string }>(
+        'SELECT id,user_id FROM password_reset_tokens WHERE id=$1 AND token_hash=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
+        [candidateReset.id, sha256(body.data.token)]
       );
       const reset = tokenResult.rows[0];
       if (!reset) {
