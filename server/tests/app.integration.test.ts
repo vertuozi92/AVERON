@@ -812,7 +812,7 @@ test('the attachment download route rejects unauthenticated requests', async () 
   });
 
   assert.equal(response.statusCode, 401);
-  assert.equal(response.json().error, 'unauthorized');
+  assert.equal(response.json().error, 'session_revoked');
 });
 
 test('account deletion requires the current password and revokes the active session', async () => {
