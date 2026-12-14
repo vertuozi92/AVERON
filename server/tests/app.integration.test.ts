@@ -458,6 +458,79 @@ test('community channel mutations recheck role permissions inside the write tran
     [serverId, 'Must not exist'])).rowCount, 0);
 });
 
+test('community join and invite acceptance reject active bans and leave protects the actual owner', async () => {
+  const ownerId = await createUser('community_join_owner', 'community_join_owner@example.test');
+  const visitorId = await createUser('community_join_visitor', 'community_join_visitor@example.test');
+  const ownerToken = await createAccessToken(ownerId, 'community_join_owner@example.test');
+  const visitorToken = await createAccessToken(visitorId, 'community_join_visitor@example.test');
+  const serverId = randomUUID();
+  await db.query(
+    "INSERT INTO community_servers(id,owner_id,name,description,visibility) VALUES($1,$2,$3,'Join race integration test','public')",
+    [serverId, ownerId, `join-test-${serverId.slice(0, 8)}`]
+  );
+  await db.query("INSERT INTO community_members(server_id,user_id,role) VALUES($1,$2,'owner')", [serverId, ownerId]);
+  await db.query(
+    'INSERT INTO community_bans(server_id,user_id,reason,banned_by) VALUES($1,$2,$3,$4)',
+    [serverId, visitorId, 'Active ban test', ownerId]
+  );
+
+  const deniedJoin = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/join`,
+    headers: { authorization: `Bearer ${visitorToken}` }
+  });
+  assert.equal(deniedJoin.statusCode, 403);
+  assert.equal(deniedJoin.json().error, 'banned_from_server');
+
+  const createdInvite = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/invites`,
+    headers: { authorization: `Bearer ${ownerToken}` },
+    payload: { expiresInHours: 24, maxUses: 5 }
+  });
+  assert.equal(createdInvite.statusCode, 201, createdInvite.body);
+  const inviteToken = createdInvite.json().invite.token as string;
+
+  const deniedInvite = await app.inject({
+    method: 'POST',
+    url: `/api/invites/${inviteToken}/accept`,
+    headers: { authorization: `Bearer ${visitorToken}` }
+  });
+  assert.equal(deniedInvite.statusCode, 403);
+  assert.equal(deniedInvite.json().error, 'banned_from_server');
+
+  const noMembership = await db.query(
+    'SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2',
+    [serverId, visitorId]
+  );
+  assert.equal(noMembership.rowCount, 0);
+
+  await db.query('DELETE FROM community_bans WHERE server_id=$1 AND user_id=$2', [serverId, visitorId]);
+  const joined = await app.inject({
+    method: 'POST',
+    url: `/api/servers/${serverId}/join`,
+    headers: { authorization: `Bearer ${visitorToken}` }
+  });
+  assert.equal(joined.statusCode, 200, joined.body);
+  assert.equal(joined.json().joined, true);
+
+  const left = await app.inject({
+    method: 'DELETE',
+    url: `/api/servers/${serverId}/leave`,
+    headers: { authorization: `Bearer ${visitorToken}` }
+  });
+  assert.equal(left.statusCode, 200, left.body);
+  assert.equal(left.json().left, true);
+
+  const ownerLeave = await app.inject({
+    method: 'DELETE',
+    url: `/api/servers/${serverId}/leave`,
+    headers: { authorization: `Bearer ${ownerToken}` }
+  });
+  assert.equal(ownerLeave.statusCode, 409);
+  assert.equal(ownerLeave.json().error, 'owner_cannot_leave_transfer_or_delete_server');
+});
+
 test('community message edits and deletes require current non-banned membership over HTTP and Socket.IO', async () => {
   const ownerId = await createUser('community_message_owner', 'community_message_owner@example.test');
   const memberId = await createUser('community_message_member', 'community_message_member@example.test');
