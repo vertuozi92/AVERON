@@ -130,6 +130,8 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
     let avatarFilename:string|null=null;
     try {
       await client.query('BEGIN');
+      // Serialize admin membership changes with grant/revoke operations before taking user-row locks.
+      await client.query('SELECT pg_advisory_xact_lock(74192031)');
       // Match the 2FA login lock order and serialize against new refresh sessions.
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
       const locked=await client.query<{
