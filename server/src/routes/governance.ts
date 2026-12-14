@@ -62,19 +62,28 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
    manage_server:z.boolean(),manage_channels:z.boolean(),manage_roles:z.boolean(),
    create_invite:z.boolean(),kick_members:z.boolean(),ban_members:z.boolean(),moderate_voice:z.boolean(),manage_reports:z.boolean()
   }).strict();
-  const b=permissionSchema.strict().safeParse(request.body);
+  const b=permissionSchema.safeParse(request.body);
   if(!p.success)return reply.code(400).send({error:'invalid_role'});
   if(!b.success)return reply.code(400).send({error:'invalid_permissions'});
-  const actorRole=await roleOf(p.data.serverId,request.authUser!.id);
-  if(actorRole!=='owner')return reply.code(403).send({error:'owner_only'});
-  await db.query(
-   `INSERT INTO community_role_permissions(server_id,role,permissions)
-    VALUES($1,$2,$3::jsonb) ON CONFLICT(server_id,role) DO UPDATE
-    SET permissions=EXCLUDED.permissions,updated_at=now()`,
-   [p.data.serverId,p.data.role,JSON.stringify(b.data)]
-  );
-  await writeAudit(p.data.serverId,request.authUser!.id,null,'role_permissions_changed',{role:p.data.role,permissions:b.data});
-  return {role:p.data.role,permissions:b.data};
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT owner_id FROM community_servers WHERE id=$1 FOR UPDATE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   if(server.rows[0].owner_id!==request.authUser!.id){await client.query('ROLLBACK');return reply.code(403).send({error:'owner_only'});}
+   await client.query(
+    `INSERT INTO community_role_permissions(server_id,role,permissions)
+     VALUES($1,$2,$3::jsonb) ON CONFLICT(server_id,role) DO UPDATE
+     SET permissions=EXCLUDED.permissions,updated_at=now()`,
+    [p.data.serverId,p.data.role,JSON.stringify(b.data)]
+   );
+   await client.query(
+    'INSERT INTO moderation_audit_log(server_id,actor_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [p.data.serverId,request.authUser!.id,null,'role_permissions_changed',JSON.stringify({role:p.data.role,permissions:b.data})]
+   );
+   await client.query('COMMIT');
+   return {role:p.data.role,permissions:b.data};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 
  app.patch('/servers/:serverId/members/:userId/role',{preHandler:requireAuth},async(request,reply)=>{
