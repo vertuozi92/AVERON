@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { PoolClient } from 'pg';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -50,6 +51,32 @@ async function memberRole(serverId: string, userId: string) {
 async function canManage(serverId: string, userId: string, permission: 'manage_server'|'manage_channels' = 'manage_server') {
   return hasPermission(serverId,userId,permission);
 }
+
+async function withCommunityPermissionTransaction<T>(
+  serverId: string, userId: string, permission: 'manage_server' | 'manage_channels',
+  operation: (client: PoolClient) => Promise<T>
+): Promise<{ authorized: false; reason: 'server_not_found' | 'permission_denied' } | { authorized: true; value: T }> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const server = await client.query('SELECT id,owner_id FROM community_servers WHERE id=$1 FOR UPDATE', [serverId]);
+    if (!server.rowCount) { await client.query('ROLLBACK'); return { authorized: false, reason: 'server_not_found' }; }
+    const membership = await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR UPDATE', [serverId, userId]);
+    const role = membership.rows[0]?.role as string | undefined;
+    if (!role) { await client.query('ROLLBACK'); return { authorized: false, reason: 'permission_denied' }; }
+    let allowed = server.rows[0].owner_id === userId || role === 'owner';
+    if (!allowed) {
+      const policy = await client.query('SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2', [serverId, role]);
+      const configured = policy.rows[0]?.permissions as Record<string, boolean> | undefined;
+      allowed = configured?.[permission] ?? role === 'admin';
+    }
+    if (!allowed) { await client.query('ROLLBACK'); return { authorized: false, reason: 'permission_denied' }; }
+    const value = await operation(client);
+    await client.query('COMMIT');
+    return { authorized: true, value };
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
+}
 async function writeCommunityAudit(serverId:string,actorId:string,action:string,details:Record<string,unknown>={}){
   await db.query(
     'INSERT INTO moderation_audit_log(server_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)',
@@ -92,16 +119,19 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     }).strict().refine((value) => Object.keys(value).length > 0).safeParse(request.body);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_server_update', details: body.error.flatten() });
-    if (!await canManage(params.data.serverId, request.authUser!.id, 'manage_server')) return reply.code(403).send({ error: 'manage_permission_required' });
-    const result = await db.query(
-      `UPDATE community_servers SET name=COALESCE($2,name), description=COALESCE($3,description),
-       visibility=COALESCE($4,visibility), updated_at=now()
-       WHERE id=$1 RETURNING id, owner_id AS "ownerId", name, description, visibility, updated_at AS "updatedAt"`,
-      [params.data.serverId, body.data.name ?? null, body.data.description ?? null, body.data.visibility ?? null]
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: 'server_not_found' });
-    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'server_settings_changed',{changes:body.data});
-    return { server: result.rows[0] };
+    const outcome = await withCommunityPermissionTransaction(params.data.serverId, request.authUser!.id, 'manage_server', async (client) => {
+      const result = await client.query(
+        `UPDATE community_servers SET name=COALESCE($2,name), description=COALESCE($3,description),
+         visibility=COALESCE($4,visibility), updated_at=now()
+         WHERE id=$1 RETURNING id, owner_id AS "ownerId", name, description, visibility, updated_at AS "updatedAt"`,
+        [params.data.serverId, body.data.name ?? null, body.data.description ?? null, body.data.visibility ?? null]
+      );
+      await client.query('INSERT INTO moderation_audit_log(server_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)',
+        [params.data.serverId, request.authUser!.id, 'server_settings_changed', JSON.stringify({ changes: body.data })]);
+      return result.rows[0];
+    });
+    if (!outcome.authorized) return reply.code(outcome.reason === 'server_not_found' ? 404 : 403).send({ error: outcome.reason === 'server_not_found' ? 'server_not_found' : 'manage_permission_required' });
+    return { server: outcome.value };
   });
 
   app.get('/servers', { preHandler: requireAuth }, async (request) => {
@@ -178,15 +208,19 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     const params=idParams.safeParse(request.params), body=createChannelSchema.safeParse(request.body);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_channel',details:body.error.flatten() });
-    if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
-    const result=await db.query(
-      `INSERT INTO community_channels (server_id,name,description,kind,position)
-       VALUES ($1,$2,$3,$4,$5)
-       RETURNING id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"`,
-      [params.data.serverId,body.data.name,body.data.description,body.data.kind,body.data.position]
-    );
-    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'channel_created',{channelId:result.rows[0].id,name:body.data.name,kind:body.data.kind});
-    return reply.code(201).send({ channel: result.rows[0] });
+    const outcome = await withCommunityPermissionTransaction(params.data.serverId, request.authUser!.id, 'manage_channels', async (client) => {
+      const result = await client.query(
+        `INSERT INTO community_channels (server_id,name,description,kind,position)
+         VALUES ($1,$2,$3,$4,$5)
+         RETURNING id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"`,
+        [params.data.serverId,body.data.name,body.data.description,body.data.kind,body.data.position]
+      );
+      await client.query('INSERT INTO moderation_audit_log(server_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)',
+        [params.data.serverId, request.authUser!.id, 'channel_created', JSON.stringify({ channelId: result.rows[0].id, name: body.data.name, kind: body.data.kind })]);
+      return result.rows[0];
+    });
+    if (!outcome.authorized) return reply.code(outcome.reason === 'server_not_found' ? 404 : 403).send({ error: outcome.reason === 'server_not_found' ? 'server_not_found' : 'manage_permission_required' });
+    return reply.code(201).send({ channel: outcome.value });
   });
 
   app.patch('/servers/:serverId/channels/:channelId', { preHandler: requireAuth }, async (request, reply) => {
@@ -194,25 +228,35 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     const body=z.object({name:z.string().trim().min(1).max(64).optional(),description:z.string().trim().max(240).optional(),position:z.number().int().min(0).max(10000).optional()}).strict().refine(v=>Object.keys(v).length>0).safeParse(request.body);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
     if (!body.success) return reply.code(400).send({ error: 'invalid_channel_update' });
-    if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
-    const result=await db.query(
-      `UPDATE community_channels SET name=COALESCE($3,name),description=COALESCE($4,description),
-       position=COALESCE($5,position),updated_at=now() WHERE server_id=$1 AND id=$2
-       RETURNING id,server_id AS "serverId",name,description,kind,position`,
-      [params.data.serverId,params.data.channelId,body.data.name??null,body.data.description??null,body.data.position??null]
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
-    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'channel_updated',{channelId:params.data.channelId,changes:body.data});
-    return { channel: result.rows[0] };
+    const outcome = await withCommunityPermissionTransaction(params.data.serverId, request.authUser!.id, 'manage_channels', async (client) => {
+      const result = await client.query(
+        `UPDATE community_channels SET name=COALESCE($3,name),description=COALESCE($4,description),
+         position=COALESCE($5,position),updated_at=now() WHERE server_id=$1 AND id=$2
+         RETURNING id,server_id AS "serverId",name,description,kind,position`,
+        [params.data.serverId,params.data.channelId,body.data.name??null,body.data.description??null,body.data.position??null]
+      );
+      if (!result.rowCount) return null;
+      await client.query('INSERT INTO moderation_audit_log(server_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)',
+        [params.data.serverId, request.authUser!.id, 'channel_updated', JSON.stringify({ channelId: params.data.channelId, changes: body.data })]);
+      return result.rows[0];
+    });
+    if (!outcome.authorized) return reply.code(outcome.reason === 'server_not_found' ? 404 : 403).send({ error: outcome.reason === 'server_not_found' ? 'server_not_found' : 'manage_permission_required' });
+    if (!outcome.value) return reply.code(404).send({ error: 'channel_not_found' });
+    return { channel: outcome.value };
   });
 
   app.delete('/servers/:serverId/channels/:channelId', { preHandler: requireAuth }, async (request, reply) => {
     const params=channelParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
-    if (!await canManage(params.data.serverId,request.authUser!.id,'manage_channels')) return reply.code(403).send({ error: 'manage_permission_required' });
-    const result=await db.query('DELETE FROM community_channels WHERE server_id=$1 AND id=$2 RETURNING id',[params.data.serverId,params.data.channelId]);
-    if (!result.rowCount) return reply.code(404).send({ error: 'channel_not_found' });
-    await writeCommunityAudit(params.data.serverId,request.authUser!.id,'channel_deleted',{channelId:params.data.channelId});
+    const outcome = await withCommunityPermissionTransaction(params.data.serverId, request.authUser!.id, 'manage_channels', async (client) => {
+      const result = await client.query('DELETE FROM community_channels WHERE server_id=$1 AND id=$2 RETURNING id', [params.data.serverId, params.data.channelId]);
+      if (!result.rowCount) return false;
+      await client.query('INSERT INTO moderation_audit_log(server_id,actor_id,action,details) VALUES($1,$2,$3,$4::jsonb)',
+        [params.data.serverId, request.authUser!.id, 'channel_deleted', JSON.stringify({ channelId: params.data.channelId })]);
+      return true;
+    });
+    if (!outcome.authorized) return reply.code(outcome.reason === 'server_not_found' ? 404 : 403).send({ error: outcome.reason === 'server_not_found' ? 'server_not_found' : 'manage_permission_required' });
+    if (!outcome.value) return reply.code(404).send({ error: 'channel_not_found' });
     return { deleted: true };
   });
 
