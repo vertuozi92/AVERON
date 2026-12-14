@@ -287,6 +287,23 @@ export function attachRealtime(httpServer: HttpServer) {
           if(!pending.rowCount){ack?.({ok:false,error:'attachment_not_found'});return;}
         }
         const limited=await withMessageRateLimit(user.id,'dm',parsed.data.content,async(client)=>{
+          const lockedUsers=await client.query(
+            'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',
+            [[user.id,parsed.data.recipientId]]
+          );
+          if(lockedUsers.rowCount!==2) throw new Error('direct_messages_not_allowed');
+          const currentAccess=await client.query(
+            `SELECT u.dm_privacy AS privacy,
+              EXISTS(SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2) AS friends,
+              EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)) AS blocked
+             FROM users u WHERE u.id=$2`,
+            [user.id,parsed.data.recipientId]
+          );
+          const currentPolicy=currentAccess.rows[0];
+          if(!currentPolicy || currentPolicy.blocked ||
+            !(currentPolicy.privacy==='everyone' || (currentPolicy.privacy==='friends' && currentPolicy.friends))) {
+            throw new Error('direct_messages_not_allowed');
+          }
           const inserted=await client.query(
             `INSERT INTO direct_messages(sender_id,recipient_id,content) VALUES($1,$2,$3)
              RETURNING id,sender_id AS "senderId",recipient_id AS "recipientId",content,created_at AS "createdAt",read_at AS "readAt"`,
@@ -315,7 +332,8 @@ export function attachRealtime(httpServer: HttpServer) {
         io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message});
         ack?.({ok:true,message});
       }catch(error){
-        ack?.({ok:false,error:error instanceof Error && error.message==='attachment_not_found'?'attachment_not_found':'internal_error'});
+        const reason=error instanceof Error?error.message:'';
+        ack?.({ok:false,error:reason==='attachment_not_found'?'attachment_not_found':reason==='direct_messages_not_allowed'?'direct_messages_not_allowed':'internal_error'});
       }
     });
 
