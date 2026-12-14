@@ -458,6 +458,52 @@ test('community channel mutations recheck role permissions inside the write tran
     [serverId, 'Must not exist'])).rowCount, 0);
 });
 
+test('community message edits and deletes require current non-banned membership over HTTP and Socket.IO', async () => {
+  const ownerId = await createUser('community_message_owner', 'community_message_owner@example.test');
+  const memberId = await createUser('community_message_member', 'community_message_member@example.test');
+  const bannedId = await createUser('community_message_banned', 'community_message_banned@example.test');
+  const { serverId, channelId } = await createCommunity(ownerId, memberId, bannedId);
+  const token = await createAccessToken(memberId, 'community_message_member@example.test');
+  const message = await db.query<{ id: string }>(
+    'INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4) RETURNING id',
+    [channelId, serverId, memberId, 'Message before membership removal']
+  );
+  await db.query('DELETE FROM community_members WHERE server_id=$1 AND user_id=$2', [serverId, memberId]);
+
+  for (const method of ['PATCH', 'DELETE'] as const) {
+    const response = await app.inject({
+      method,
+      url: `/api/servers/${serverId}/channels/${channelId}/messages/${message.rows[0]!.id}`,
+      headers: { authorization: `Bearer ${token}` },
+      ...(method === 'PATCH' ? { payload: { content: 'Unauthorized edit' } } : {})
+    });
+    assert.equal(response.statusCode, 403, response.body);
+    assert.equal(response.json().error, 'membership_required');
+  }
+
+  const socket = await connectSocket(token);
+  try {
+    const edit = await emitWithAck(socket, 'averon:message:edit', {
+      messageId: message.rows[0]!.id, serverId, channelId, content: 'Unauthorized realtime edit'
+    });
+    assert.equal(edit.ok, false);
+    assert.equal(edit.error, 'membership_required');
+    const remove = await emitWithAck(socket, 'averon:message:delete', {
+      messageId: message.rows[0]!.id, serverId, channelId
+    });
+    assert.equal(remove.ok, false);
+    assert.equal(remove.error, 'membership_required');
+  } finally {
+    await disconnectSocket(socket);
+  }
+
+  const unchanged = await db.query<{ content: string; deleted_at: Date | null }>(
+    'SELECT content,deleted_at FROM community_messages WHERE id=$1', [message.rows[0]!.id]
+  );
+  assert.equal(unchanged.rows[0]?.content, 'Message before membership removal');
+  assert.equal(unchanged.rows[0]?.deleted_at, null);
+});
+
 test('real community HTTP upload, Socket.IO delivery and download enforce membership and bans', async () => {
   const ownerId = await createUser('community_owner', 'community_owner@example.test');
   const uploaderId = await createUser('community_uploader', 'community_uploader@example.test');
