@@ -64,7 +64,7 @@ async function withCommunityPermissionTransaction<T>(
     const membership = await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR UPDATE', [serverId, userId]);
     const role = membership.rows[0]?.role as string | undefined;
     if (!role) { await client.query('ROLLBACK'); return { authorized: false, reason: 'permission_denied' }; }
-    let allowed = server.rows[0].owner_id === userId || role === 'owner';
+    let allowed = server.rows[0].owner_id === userId;
     if (!allowed) {
       const policy = await client.query('SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2', [serverId, role]);
       const configured = policy.rows[0]?.permissions as Record<string, boolean> | undefined;
