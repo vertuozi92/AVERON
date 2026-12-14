@@ -122,7 +122,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
          WHERE m.server_id=$1 AND m.user_id=$2 AND c.id=$3 AND c.kind='text'
            AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
              AND (b.expires_at IS NULL OR b.expires_at>now()))
-         FOR SHARE OF m`,
+         FOR SHARE OF m,c`,
         [params.data.serverId,request.authUser!.id,params.data.channelId]);
       if (!authorized.rowCount) {
         await client.query('ROLLBACK');
@@ -191,7 +191,7 @@ export async function registerAttachmentRoutes(app: FastifyInstance) {
              WHERE b.server_id=a.server_id AND b.user_id=$2
                AND (b.expires_at IS NULL OR b.expires_at>now())
            )
-         FOR SHARE OF a,m`,
+         FOR SHARE OF a,m,cm`,
         values
       )).rows[0];
 
