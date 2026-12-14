@@ -179,22 +179,96 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
         credential: { id: passkey.credential_id, publicKey: new Uint8Array(passkey.public_key), counter: Number(passkey.counter), transports: passkey.transports as any }
       });
       if (!verified.verified) return reply.code(401).send({error:'invalid_credentials'});
-      await db.query('UPDATE passkeys SET counter=GREATEST(counter,$1),last_used_at=now() WHERE id=$2',[verified.authenticationInfo.newCounter,passkey.id]);
+      const userAgent = (request.headers['user-agent'] || '').slice(0, 500);
       if (passkey.two_factor_enabled) {
-        const challengeToken = await new SignJWT({purpose:'averon-2fa-login'}).setProtectedHeader({alg:'HS256'}).setSubject(passkey.account_id).setIssuedAt().setExpirationTime('5m').sign(config.jwtSecret);
-        await db.query("INSERT INTO two_factor_login_challenges(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '5 minutes')",[sha256(challengeToken),passkey.account_id]);
-        return {requiresTwoFactor:true,challengeToken};
+        const challengeToken = await new SignJWT({ purpose: 'averon-2fa-login' })
+          .setProtectedHeader({ alg: 'HS256' })
+          .setSubject(passkey.account_id)
+          .setIssuedAt()
+          .setExpirationTime('5m')
+          .sign(config.jwtSecret);
+        const client = await db.connect();
+        try {
+          await client.query('BEGIN');
+          const account = await client.query(
+            'SELECT id FROM users WHERE id=$1 AND security_hold_at IS NULL FOR SHARE',
+            [passkey.account_id]
+          );
+          if (!account.rowCount) {
+            await client.query('ROLLBACK');
+            return reply.code(401).send({ error: 'invalid_credentials' });
+          }
+          const updated = await client.query(
+            'UPDATE passkeys SET counter=GREATEST(counter,$1),last_used_at=now() WHERE id=$2 AND user_id=$3 RETURNING id',
+            [verified.authenticationInfo.newCounter, passkey.id, passkey.account_id]
+          );
+          if (!updated.rowCount) {
+            await client.query('ROLLBACK');
+            return reply.code(401).send({ error: 'invalid_credentials' });
+          }
+          await client.query(
+            "INSERT INTO two_factor_login_challenges(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '5 minutes')",
+            [sha256(challengeToken), passkey.account_id]
+          );
+          await client.query(
+            "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'passkey_login_2fa_required',$2,$3)",
+            [passkey.account_id, request.ip, userAgent]
+          );
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw error;
+        } finally {
+          client.release();
+        }
+        return { requiresTwoFactor: true, challengeToken };
       }
+
       const refreshToken = randomBytes(48).toString('base64url');
-      const session = await db.query<{id:string}>(
-        'INSERT INTO refresh_sessions(user_id,token_hash,expires_at,user_agent,ip_address,last_used_at) SELECT $1,$2,$3,$4,$5,now() FROM users WHERE id=$1 AND security_hold_at IS NULL FOR SHARE RETURNING id',
-        [passkey.account_id,sha256(refreshToken),new Date(Date.now()+config.REFRESH_TOKEN_TTL_DAYS*86400000),(request.headers['user-agent']||'').slice(0,500),request.ip]
-      );
-      const sessionId=session.rows[0]?.id;
-      if(!sessionId) return reply.code(401).send({error:'invalid_credentials'});
-      const accessToken=await new SignJWT({email:passkey.email,sid:sessionId}).setProtectedHeader({alg:'HS256'}).setSubject(passkey.account_id).setIssuedAt().setExpirationTime(config.ACCESS_TOKEN_TTL_SECONDS+'s').sign(config.jwtSecret);
-      await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'passkey_login',$2,$3)",[passkey.account_id,request.ip,(request.headers['user-agent']||'').slice(0,500)]);
-      return {user:{id:passkey.account_id,username:passkey.username,email:passkey.email},accessToken,refreshToken,tokenType:'Bearer'};
+      const client = await db.connect();
+      let sessionId: string | undefined;
+      try {
+        await client.query('BEGIN');
+        const account = await client.query(
+          'SELECT id FROM users WHERE id=$1 AND security_hold_at IS NULL FOR SHARE',
+          [passkey.account_id]
+        );
+        if (!account.rowCount) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_credentials' });
+        }
+        const updated = await client.query(
+          'UPDATE passkeys SET counter=GREATEST(counter,$1),last_used_at=now() WHERE id=$2 AND user_id=$3 RETURNING id',
+          [verified.authenticationInfo.newCounter, passkey.id, passkey.account_id]
+        );
+        if (!updated.rowCount) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'invalid_credentials' });
+        }
+        const session = await client.query<{ id: string }>(
+          'INSERT INTO refresh_sessions(user_id,token_hash,expires_at,user_agent,ip_address,last_used_at) VALUES($1,$2,$3,$4,$5,now()) RETURNING id',
+          [passkey.account_id, sha256(refreshToken), new Date(Date.now() + config.REFRESH_TOKEN_TTL_DAYS * 86400000), userAgent, request.ip]
+        );
+        sessionId = session.rows[0]?.id;
+        if (!sessionId) throw new Error('Passkey session was not created');
+        await client.query(
+          "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent) VALUES($1,'passkey_login',$2,$3)",
+          [passkey.account_id, request.ip, userAgent]
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+      const accessToken = await new SignJWT({ email: passkey.email, sid: sessionId })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setSubject(passkey.account_id)
+        .setIssuedAt()
+        .setExpirationTime(config.ACCESS_TOKEN_TTL_SECONDS + 's')
+        .sign(config.jwtSecret);
+      return { user: { id: passkey.account_id, username: passkey.username, email: passkey.email }, accessToken, refreshToken, tokenType: 'Bearer' };
     } catch (error) {
       app.log.warn({err:error},'Passkey authentication failed');
       return reply.code(401).send({error:'invalid_credentials'});
