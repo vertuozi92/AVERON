@@ -243,6 +243,10 @@ export function attachRealtime(httpServer: HttpServer) {
              FOR SHARE OF m`,
             [parsed.data.serverId,user.id]);
           if(!authorized.rowCount) throw new Error('community_membership_required');
+          const currentChannel=await client.query(
+            "SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text' FOR SHARE",
+            [parsed.data.channelId,parsed.data.serverId]);
+          if(!currentChannel.rowCount) throw new Error('text_channel_not_found');
           const inserted=await client.query(
             `INSERT INTO community_messages(channel_id,server_id,sender_id,content) VALUES($1,$2,$3,$4)
              RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
@@ -251,9 +255,10 @@ export function attachRealtime(httpServer: HttpServer) {
           let attachment=null;
           if(parsed.data.attachmentId){
             const linked=await client.query(
-              `UPDATE community_message_attachments SET message_id=$1 WHERE id=$2 AND uploader_id=$3 AND message_id IS NULL
+              `UPDATE community_message_attachments SET message_id=$1
+               WHERE id=$2 AND server_id=$3 AND channel_id=$4 AND uploader_id=$5 AND message_id IS NULL
                RETURNING id,original_name AS "originalName",mime_type AS "mimeType",size_bytes AS "sizeBytes"`,
-              [message.id,parsed.data.attachmentId,user.id]);
+              [message.id,parsed.data.attachmentId,parsed.data.serverId,parsed.data.channelId,user.id]);
             attachment=linked.rows[0] ?? null;
             if(!attachment) throw new Error('attachment_not_found');
           }
