@@ -151,43 +151,87 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const params = userIdSchema.safeParse(request.params);
     if (!params.success || params.data.userId === request.authUser!.id) return reply.code(400).send({ error: 'invalid_user_id' });
     const targetId = params.data.userId;
-    const limit = await checkApiActionLimit(request.authUser!.id, request.ip, 'friend_request_create', { userLimit: 10, userWindowSeconds: 3600, ipLimit: 40, ipWindowSeconds: 3600 });
+    const senderId = request.authUser!.id;
+    const limit = await checkApiActionLimit(senderId, request.ip, 'friend_request_create', { userLimit: 10, userWindowSeconds: 3600, ipLimit: 40, ipWindowSeconds: 3600 });
     if (!limit.allowed) { reply.header('Retry-After', String(limit.retryAfterSeconds)); return reply.code(429).send({ error: 'api_action_rate_limited', retryAfterSeconds: limit.retryAfterSeconds }); }
-    const exists = await db.query('SELECT 1 FROM users WHERE id = $1', [targetId]);
-    if (!exists.rowCount) return reply.code(404).send({ error: 'user_not_found' });
-    const blocked = await db.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)', [request.authUser!.id, targetId]);
-    if (blocked.rowCount) return reply.code(403).send({ error: 'user_blocked' });
-    const friends = await db.query('SELECT 1 FROM friendships WHERE user_id = $1 AND friend_id = $2', [request.authUser!.id, targetId]);
-    if (friends.rowCount) return reply.code(409).send({ error: 'already_friends' });
-    const pending = await db.query(
-      `SELECT id FROM friend_requests WHERE status = 'pending'
-       AND ((sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1)) LIMIT 1`,
-      [request.authUser!.id, targetId]
-    );
-    if (pending.rowCount) return reply.code(409).send({ error: 'request_already_pending' });
-    const result = await db.query(
-      `INSERT INTO friend_requests (sender_id, receiver_id) VALUES ($1, $2)
-       RETURNING id, sender_id AS "senderId", receiver_id AS "receiverId", created_at AS "createdAt"`,
-      [request.authUser!.id, targetId]
-    );
+
+    const client = await db.connect();
+    let createdRequestId: string;
+    try {
+      await client.query('BEGIN');
+      const lockedUsers = await client.query(
+        'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',
+        [[senderId, targetId]]
+      );
+      if (lockedUsers.rowCount !== 2) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'user_not_found' });
+      }
+      const blocked = await client.query(
+        'SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',
+        [senderId, targetId]
+      );
+      if (blocked.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(403).send({ error: 'user_blocked' });
+      }
+      const friends = await client.query(
+        'SELECT 1 FROM friendships WHERE user_id=$1 AND friend_id=$2',
+        [senderId, targetId]
+      );
+      if (friends.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'already_friends' });
+      }
+      const pending = await client.query(
+        `SELECT id FROM friend_requests WHERE status='pending'
+         AND ((sender_id=$1 AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1))
+         LIMIT 1 FOR UPDATE`,
+        [senderId, targetId]
+      );
+      if (pending.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'request_already_pending' });
+      }
+      const result = await client.query<{ id: string }>(
+        'INSERT INTO friend_requests (sender_id, receiver_id) VALUES ($1, $2) RETURNING id',
+        [senderId, targetId]
+      );
+      createdRequestId = result.rows[0]!.id;
+      const actor = await client.query<{ username: string }>(
+        'SELECT username FROM users WHERE id=$1',
+        [senderId]
+      );
+      await client.query(
+        `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
+         VALUES($1,$2,'friend_request','Новая заявка в друзья',$3,$4)`,
+        [targetId, senderId, actor.rows[0]?.username || 'Пользователь', createdRequestId]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
     try {
       const burst = await db.query<{ count: number }>(
         "SELECT count(*)::int AS count FROM friend_requests WHERE sender_id=$1 AND created_at>now()-interval '1 hour'",
-        [request.authUser!.id]
+        [senderId]
       );
       if ((burst.rows[0]?.count ?? 0) >= 8) {
-        await recordRiskSignal(request.authUser!.id, 'friend_request_burst', 8, {
+        await recordRiskSignal(senderId, 'friend_request_burst', 8, {
           requestsInLastHour: burst.rows[0]?.count ?? 0
         });
       }
     } catch { /* Risk telemetry must never prevent a valid friend request. */ }
-    const actor = await db.query('SELECT username FROM users WHERE id = $1', [request.authUser!.id]);
-    await db.query(
-      `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
-       VALUES($1,$2,'friend_request','Новая заявка в друзья',$3,$4)`,
-      [targetId,request.authUser!.id,actor.rows[0]?.username || 'Пользователь',result.rows[0].id]
+
+    const created = await db.query(
+      'SELECT id, sender_id AS "senderId", receiver_id AS "receiverId", created_at AS "createdAt" FROM friend_requests WHERE id=$1',
+      [createdRequestId]
     );
-    return reply.code(201).send({ request: result.rows[0] });
+    return reply.code(201).send({ request: created.rows[0] });
   });
 
   app.post('/friend-requests/:requestId/accept', { preHandler: requireAuth }, async (request, reply) => {
