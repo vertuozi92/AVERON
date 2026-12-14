@@ -40,7 +40,7 @@ async function requireTrustedDeviceAuth(request: FastifyRequest, reply: any) {
   try {
     const { payload } = await jwtVerify(token, config.jwtSecret, { algorithms: ['HS256'] });
     if (typeof payload.sub !== 'string' || typeof payload.email !== 'string' || typeof payload.sid !== 'string') return reply.code(401).send({ error: 'unauthorized' });
-    const active = await db.query('SELECT 1 FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()', [payload.sid, payload.sub]);
+    const active = await db.query('SELECT 1 FROM refresh_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.security_hold_at IS NULL', [payload.sid, payload.sub]);
     if (!active.rowCount) return reply.code(401).send({ error: 'session_revoked' });
     request.trustedDeviceUser = { id: payload.sub, email: payload.email, sessionId: payload.sid };
   } catch { return reply.code(401).send({ error: 'unauthorized' }); }
@@ -75,24 +75,62 @@ export async function registerTrustedDeviceRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input' });
     const invalid = await verifyOwner(request.trustedDeviceUser!.id, parsed.data.password, parsed.data.code);
     if (invalid) return reply.code(401).send({ error: invalid });
-    const session = await db.query('SELECT id FROM refresh_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()', [request.trustedDeviceUser!.sessionId, request.trustedDeviceUser!.id]);
-    if (!session.rowCount) return reply.code(401).send({ error: 'session_revoked' });
-    const result = await db.query(
-      `INSERT INTO trusted_devices(user_id, session_id, label, last_seen_at)
-       VALUES($1,$2,$3,now())
-       ON CONFLICT (session_id) DO UPDATE SET label=EXCLUDED.label, last_seen_at=now()
-       RETURNING id, label AS "label", created_at AS "trustedAt", last_seen_at AS "lastSeenAt"`,
-      [request.trustedDeviceUser!.id, request.trustedDeviceUser!.sessionId, parsed.data.label]
-    );
-    await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'device_trusted',$2,$3,$4::jsonb)", [request.trustedDeviceUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: parsed.data.label })]);
-    return { device: result.rows[0] };
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const session = await client.query(
+        'SELECT s.id FROM refresh_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.security_hold_at IS NULL FOR UPDATE OF s',
+        [request.trustedDeviceUser!.sessionId, request.trustedDeviceUser!.id]
+      );
+      if (!session.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(401).send({ error: 'session_revoked' });
+      }
+      const result = await client.query(
+        `INSERT INTO trusted_devices(user_id, session_id, label, last_seen_at)
+         VALUES($1,$2,$3,now())
+         ON CONFLICT (session_id) DO UPDATE SET label=EXCLUDED.label, last_seen_at=now()
+         RETURNING id, label AS "label", created_at AS "trustedAt", last_seen_at AS "lastSeenAt"`,
+        [request.trustedDeviceUser!.id, request.trustedDeviceUser!.sessionId, parsed.data.label]
+      );
+      await client.query(
+        "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'device_trusted',$2,$3,$4::jsonb)",
+        [request.trustedDeviceUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: parsed.data.label })]
+      );
+      await client.query('COMMIT');
+      return { device: result.rows[0] };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   });
   app.delete('/trusted-devices/:deviceId', { preHandler: requireTrustedDeviceAuth }, async (request, reply) => {
     const params = z.object({ deviceId: z.string().uuid() }).safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_device_id' });
-    const result = await db.query('DELETE FROM trusted_devices WHERE id=$1 AND user_id=$2 RETURNING label, session_id', [params.data.deviceId, request.trustedDeviceUser!.id]);
-    if (!result.rowCount) return reply.code(404).send({ error: 'trusted_device_not_found' });
-    await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'device_trust_revoked',$2,$3,$4::jsonb)", [request.trustedDeviceUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: result.rows[0].label })]);
-    return { revoked: true };
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ label: string }>(
+        'DELETE FROM trusted_devices WHERE id=$1 AND user_id=$2 RETURNING label',
+        [params.data.deviceId, request.trustedDeviceUser!.id]
+      );
+      if (!result.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'trusted_device_not_found' });
+      }
+      await client.query(
+        "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'device_trust_revoked',$2,$3,$4::jsonb)",
+        [request.trustedDeviceUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: result.rows[0].label })]
+      );
+      await client.query('COMMIT');
+      return { revoked: true };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   });
 }
