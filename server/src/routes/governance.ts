@@ -32,22 +32,41 @@ function cannotModerate(actorRole:string|null,targetRole:string|null){return !ta
 export async function registerGovernanceRoutes(app:FastifyInstance){
  app.get('/servers/:serverId/members',{preHandler:requireAuth},async(request,reply)=>{
   const p=paramsSchema.safeParse(request.params); if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
-  if(!await roleOf(p.data.serverId,request.authUser!.id))return reply.code(403).send({error:'membership_required'});
-  const r=await db.query(
-   `SELECT m.user_id AS "userId",u.username,u.avatar_url AS "avatarUrl",m.role,m.joined_at AS "joinedAt"
-    FROM community_members m JOIN users u ON u.id=m.user_id
-    WHERE m.server_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,u.username_normalized`,
-   [p.data.serverId]);
-  return {members:r.rows};
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT id FROM community_servers WHERE id=$1 FOR SHARE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   const member=await client.query('SELECT 1 FROM community_members WHERE server_id=$1 AND user_id=$2 FOR SHARE',[p.data.serverId,request.authUser!.id]);
+   if(!member.rowCount){await client.query('ROLLBACK');return reply.code(403).send({error:'membership_required'});}
+   const r=await client.query(
+    `SELECT m.user_id AS "userId",u.username,u.avatar_url AS "avatarUrl",m.role,m.joined_at AS "joinedAt"
+     FROM community_members m JOIN users u ON u.id=m.user_id
+     WHERE m.server_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,u.username_normalized`,
+    [p.data.serverId]);
+   await client.query('COMMIT');
+   return {members:r.rows};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 
  app.get('/servers/:serverId/role-permissions',{preHandler:requireAuth},async(request,reply)=>{
   const p=paramsSchema.safeParse(request.params); if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
-  if(!await hasPermission(p.data.serverId,request.authUser!.id,'manage_roles'))return reply.code(403).send({error:'manage_roles_permission_required'});
-  const roles=['admin','moderator','member'] as const;
-  const permissions:Record<string,unknown>={};
-  for(const role of roles) permissions[role]=await getRolePermissions(p.data.serverId,role);
-  return {permissions,keys:permissionKeys};
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT id FROM community_servers WHERE id=$1 FOR SHARE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   const actor=await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR SHARE',[p.data.serverId,request.authUser!.id]);
+   if(!actor.rowCount){await client.query('ROLLBACK');return reply.code(403).send({error:'manage_roles_permission_required'});}
+   const policy=await client.query('SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',[p.data.serverId,actor.rows[0].role]);
+   const allowed=policy.rows[0]?.permissions?.manage_roles??(actor.rows[0].role==='owner'||actor.rows[0].role==='admin');
+   if(!allowed){await client.query('ROLLBACK');return reply.code(403).send({error:'manage_roles_permission_required'});}
+   const roles=['admin','moderator','member'] as const;
+   const permissions:Record<string,unknown>={};
+   for(const role of roles) permissions[role]=await getRolePermissions(p.data.serverId,role);
+   await client.query('COMMIT');
+   return {permissions,keys:permissionKeys};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 
  app.patch('/servers/:serverId/role-permissions/:role',{preHandler:requireAuth},async(request,reply)=>{
@@ -294,13 +313,24 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
 
  app.get('/servers/:serverId/bans',{preHandler:requireAuth},async(request,reply)=>{
   const p=paramsSchema.safeParse(request.params);if(!p.success)return reply.code(400).send({error:'invalid_server_id'});
-  if(!await hasPermission(p.data.serverId,request.authUser!.id,'ban_members'))return reply.code(403).send({error:'ban_permission_required'});
-  const r=await db.query(
-   `SELECT b.user_id AS "userId",u.username,b.reason,b.banned_by AS "bannedBy",
-    b.expires_at AS "expiresAt",b.created_at AS "createdAt"
-    FROM community_bans b JOIN users u ON u.id=b.user_id
-    WHERE b.server_id=$1 AND (b.expires_at IS NULL OR b.expires_at>now()) ORDER BY b.created_at DESC`,
-   [p.data.serverId]);
-  return {bans:r.rows};
+  const client=await db.connect();
+  try{
+   await client.query('BEGIN');
+   const server=await client.query('SELECT id FROM community_servers WHERE id=$1 FOR SHARE',[p.data.serverId]);
+   if(!server.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'server_not_found'});}
+   const actor=await client.query('SELECT role FROM community_members WHERE server_id=$1 AND user_id=$2 FOR SHARE',[p.data.serverId,request.authUser!.id]);
+   if(!actor.rowCount){await client.query('ROLLBACK');return reply.code(403).send({error:'ban_permission_required'});}
+   const policy=await client.query('SELECT permissions FROM community_role_permissions WHERE server_id=$1 AND role=$2',[p.data.serverId,actor.rows[0].role]);
+   const allowed=policy.rows[0]?.permissions?.ban_members??(actor.rows[0].role==='owner'||actor.rows[0].role==='admin'||actor.rows[0].role==='moderator');
+   if(!allowed){await client.query('ROLLBACK');return reply.code(403).send({error:'ban_permission_required'});}
+   const r=await client.query(
+    `SELECT b.user_id AS "userId",u.username,b.reason,b.banned_by AS "bannedBy",
+     b.expires_at AS "expiresAt",b.created_at AS "createdAt"
+     FROM community_bans b JOIN users u ON u.id=b.user_id
+     WHERE b.server_id=$1 AND (b.expires_at IS NULL OR b.expires_at>now()) ORDER BY b.created_at DESC`,
+    [p.data.serverId]);
+   await client.query('COMMIT');
+   return {bans:r.rows};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  });
 }
