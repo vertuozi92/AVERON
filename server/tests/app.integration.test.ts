@@ -1753,3 +1753,40 @@ test('platform admin review actions recheck privileges inside the write transact
   assert.equal(secondState.rows[0]?.reviewed_by, null);
 });
 
+
+test('platform report review commits reputation finding and audit atomically', async () => {
+  const adminEmail = 'platform_report_finding_admin@example.test';
+  const adminId = await createUser('platform_report_finding_admin', adminEmail);
+  const reporterId = await createUser('platform_report_finding_reporter', 'platform_report_finding_reporter@example.test');
+  const targetId = await createUser('platform_report_finding_target', 'platform_report_finding_target@example.test');
+  await db.query('UPDATE users SET is_platform_admin=true WHERE id=$1', [adminId]);
+  const report = await db.query<{ id: string }>(
+    `INSERT INTO user_reports(reporter_id,target_user_id,category,description)
+     VALUES($1,$2,'harassment','Integration test report') RETURNING id`,
+    [reporterId, targetId]
+  );
+  const token = await createAccessToken(adminId, adminEmail);
+  const response = await app.inject({
+    method: 'PATCH',
+    url: `/api/admin/reports/${report.rows[0]!.id}`,
+    headers: { authorization: `Bearer ${token}` },
+    payload: { status: 'resolved', resolutionNote: 'Reviewed', finding: 'substantiated' }
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  const state = await db.query<{ status: string; reputation_score: number; delta: number; audit_count: number }>(
+    `SELECT r.status,u.reputation_score,e.delta,
+            (SELECT count(*)::int FROM moderation_audit_log l
+             WHERE l.actor_id=$2 AND l.action='dm_report_reviewed'
+               AND l.details->>'reportId'=$1) AS audit_count
+     FROM user_reports r
+     JOIN users u ON u.id=r.target_user_id
+     JOIN account_reputation_events e ON e.source_report_id=r.id
+     WHERE r.id=$1`,
+    [report.rows[0]!.id, adminId]
+  );
+  assert.equal(state.rows[0]?.status, 'resolved');
+  assert.equal(state.rows[0]?.reputation_score, 38);
+  assert.equal(state.rows[0]?.delta, -12);
+  assert.equal(state.rows[0]?.audit_count, 1);
+});
+
