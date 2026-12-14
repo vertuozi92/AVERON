@@ -313,6 +313,16 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     const channel=await db.query("SELECT id FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text'",[params.data.channelId,params.data.serverId]);
     if (!channel.rowCount) return reply.code(404).send({ error: 'text_channel_not_found' });
     const limited = await withMessageRateLimit(request.authUser!.id, 'community', body.data.content, async (client) => {
+      const membership = await client.query(
+        `SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+         AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,
+        [params.data.serverId, request.authUser!.id]
+      );
+      if (!membership.rowCount) throw new Error('community_membership_required');
+      const currentChannel = await client.query("SELECT 1 FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text' FOR SHARE",
+        [params.data.channelId, params.data.serverId]);
+      if (!currentChannel.rowCount) throw new Error('text_channel_not_found');
       const result = await client.query(
         `INSERT INTO community_messages (channel_id,server_id,sender_id,content) VALUES ($1,$2,$3,$4)
          RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,created_at AS "createdAt"`,
@@ -321,6 +331,8 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
       return result.rows[0];
     });
     if (!limited.ok) {
+      if (limited.reason === 'community_membership_required') return reply.code(403).send({ error: 'membership_required' });
+      if (limited.reason === 'text_channel_not_found') return reply.code(404).send({ error: 'text_channel_not_found' });
       reply.header('Retry-After', String(limited.retryAfterSeconds));
       return reply.code(429).send({ error: limited.reason, retryAfterSeconds: limited.retryAfterSeconds });
     }
@@ -331,30 +343,56 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     const params=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),messageId:z.string().uuid()}).safeParse(request.params);
     const body=z.object({content:z.string().trim().min(1).max(4000)}).strict().safeParse(request.body);
     if(!params.success || !body.success) return reply.code(400).send({error:'invalid_message_update'});
-    if(!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({error:'membership_required'});
-    const result=await db.query(
-      `UPDATE community_messages SET content=$5,edited_at=now()
-       WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
-       RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,
-                 created_at AS "createdAt",edited_at AS "editedAt"`,
-      [params.data.messageId,params.data.serverId,params.data.channelId,request.authUser!.id,body.data.content]
-    );
-    if(!result.rowCount) return reply.code(404).send({error:'message_not_found'});
-    return {message:result.rows[0]};
+    const client = await db.connect();
+    let updated;
+    try {
+      await client.query('BEGIN');
+      const membership = await client.query(
+        `SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+         AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,
+        [params.data.serverId, request.authUser!.id]
+      );
+      if (!membership.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'membership_required' }); }
+      updated = await client.query(
+        `UPDATE community_messages SET content=$5,edited_at=now()
+         WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+         RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",content,
+                   created_at AS "createdAt",edited_at AS "editedAt"`,
+        [params.data.messageId,params.data.serverId,params.data.channelId,request.authUser!.id,body.data.content]
+      );
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+    if(!updated.rowCount) return reply.code(404).send({error:'message_not_found'});
+    return {message:updated.rows[0]};
   });
 
   app.delete('/servers/:serverId/channels/:channelId/messages/:messageId', { preHandler: requireAuth }, async (request, reply) => {
     const params=z.object({serverId:z.string().uuid(),channelId:z.string().uuid(),messageId:z.string().uuid()}).safeParse(request.params);
     if(!params.success) return reply.code(400).send({error:'invalid_message_id'});
-    if(!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({error:'membership_required'});
-    const result=await db.query(
-      `UPDATE community_messages SET content='',deleted_at=now()
-       WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
-       RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
-      [params.data.messageId,params.data.serverId,params.data.channelId,request.authUser!.id]
-    );
-    if(!result.rowCount) return reply.code(404).send({error:'message_not_found'});
-    return {message:result.rows[0]};
+    const client = await db.connect();
+    let removed;
+    try {
+      await client.query('BEGIN');
+      const membership = await client.query(
+        `SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+         AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,
+        [params.data.serverId, request.authUser!.id]
+      );
+      if (!membership.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'membership_required' }); }
+      removed = await client.query(
+        `UPDATE community_messages SET content='',deleted_at=now()
+         WHERE id=$1 AND server_id=$2 AND channel_id=$3 AND sender_id=$4 AND deleted_at IS NULL
+         RETURNING id,channel_id AS "channelId",server_id AS "serverId",sender_id AS "senderId",deleted_at AS "deletedAt"`,
+        [params.data.messageId,params.data.serverId,params.data.channelId,request.authUser!.id]
+      );
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+    if(!removed.rowCount) return reply.code(404).send({error:'message_not_found'});
+    return {message:removed.rows[0]};
   });
 
 }
