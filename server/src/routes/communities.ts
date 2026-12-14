@@ -213,12 +213,24 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
   app.get('/servers/:serverId/channels', { preHandler: requireAuth }, async (request, reply) => {
     const params=idParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_server_id' });
-    if (!await memberRole(params.data.serverId,request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
-    const result=await db.query(
-      `SELECT id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"
-       FROM community_channels WHERE server_id=$1 ORDER BY position,created_at`,[params.data.serverId]
-    );
-    return { channels: result.rows };
+    const client=await db.connect();
+    try {
+      await client.query('BEGIN');
+      const membership=await client.query(
+        `SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+         AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,
+        [params.data.serverId,request.authUser!.id]
+      );
+      if (!membership.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'membership_required' }); }
+      const result=await client.query(
+        `SELECT id,server_id AS "serverId",name,description,kind,position,created_at AS "createdAt"
+         FROM community_channels WHERE server_id=$1 ORDER BY position,created_at`,[params.data.serverId]
+      );
+      await client.query('COMMIT');
+      return { channels: result.rows };
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
   });
 
   app.post('/servers/:serverId/channels', { preHandler: requireAuth }, async (request, reply) => {
@@ -288,36 +300,50 @@ export async function registerCommunityRoutes(app: FastifyInstance) {
     }).safeParse(request.query);
     if (!params.success) return reply.code(400).send({ error: 'invalid_channel_id' });
     if (!query.success) return reply.code(400).send({ error: 'invalid_pagination' });
-    if (!await memberRole(params.data.serverId, request.authUser!.id)) return reply.code(403).send({ error: 'membership_required' });
-
-    const values = [params.data.serverId, params.data.channelId, query.data.before ?? null, query.data.since ?? null, query.data.q];
-    const filter = `m.server_id = $1 AND m.channel_id = $2
-      AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
-      AND ($4::timestamptz IS NULL OR m.created_at >= $4::timestamptz)
-      AND ($5 = '' OR m.content ILIKE '%' || $5 || '%')`;
-    const count = await db.query<{ total: string }>(`SELECT count(*)::text AS total FROM community_messages m WHERE ${filter}`, values);
-    const offset = query.data.before ? 0 : (query.data.page - 1) * query.data.limit;
-    const result = await db.query(
-      `SELECT m.id, m.sender_id AS "senderId", u.username AS "senderUsername",
-              u.avatar_url AS "senderAvatarUrl",
-              CASE WHEN m.deleted_at IS NULL THEN m.content ELSE '' END AS content,
-              m.created_at AS "createdAt", m.edited_at AS "editedAt",
-              (m.deleted_at IS NOT NULL) AS "deleted",
-              (SELECT json_build_object('id', a.id, 'originalName', a.original_name, 'mimeType', a.mime_type, 'sizeBytes', a.size_bytes)
-               FROM community_message_attachments a WHERE a.message_id = m.id AND m.deleted_at IS NULL LIMIT 1) AS attachment
-       FROM community_messages m JOIN users u ON u.id = m.sender_id
-       WHERE ${filter}
-       ORDER BY m.created_at DESC LIMIT $6 OFFSET $7`,
-      [...values, query.data.limit, offset]
-    );
-    const total = Number(count.rows[0]?.total ?? 0);
-    return {
-      messages: result.rows.reverse(),
-      total,
-      page: query.data.page,
-      pageSize: query.data.limit,
-      hasMore: query.data.before ? result.rowCount === query.data.limit : query.data.page * query.data.limit < total,
-    };
+    const client=await db.connect();
+    try {
+      await client.query('BEGIN');
+      const membership=await client.query(
+        `SELECT 1 FROM community_members m WHERE m.server_id=$1 AND m.user_id=$2
+         AND NOT EXISTS (SELECT 1 FROM community_bans b WHERE b.server_id=m.server_id AND b.user_id=m.user_id
+           AND (b.expires_at IS NULL OR b.expires_at>now())) FOR SHARE OF m`,
+        [params.data.serverId,request.authUser!.id]
+      );
+      if (!membership.rowCount) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'membership_required' }); }
+      const channel=await client.query(`SELECT 1 FROM community_channels WHERE id=$1 AND server_id=$2 AND kind='text' FOR SHARE`,
+        [params.data.channelId,params.data.serverId]);
+      if (!channel.rowCount) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'text_channel_not_found' }); }
+      const values = [params.data.serverId, params.data.channelId, query.data.before ?? null, query.data.since ?? null, query.data.q];
+      const filter = `m.server_id = $1 AND m.channel_id = $2
+        AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
+        AND ($4::timestamptz IS NULL OR m.created_at >= $4::timestamptz)
+        AND ($5 = '' OR m.content ILIKE '%' || $5 || '%')`;
+      const count = await client.query<{ total: string }>(`SELECT count(*)::text AS total FROM community_messages m WHERE ${filter}`, values);
+      const offset = query.data.before ? 0 : (query.data.page - 1) * query.data.limit;
+      const result = await client.query(
+        `SELECT m.id, m.sender_id AS "senderId", u.username AS "senderUsername",
+                u.avatar_url AS "senderAvatarUrl",
+                CASE WHEN m.deleted_at IS NULL THEN m.content ELSE '' END AS content,
+                m.created_at AS "createdAt", m.edited_at AS "editedAt",
+                (m.deleted_at IS NOT NULL) AS "deleted",
+                (SELECT json_build_object('id', a.id, 'originalName', a.original_name, 'mimeType', a.mime_type, 'sizeBytes', a.size_bytes)
+                 FROM community_message_attachments a WHERE a.message_id = m.id AND m.deleted_at IS NULL LIMIT 1) AS attachment
+         FROM community_messages m JOIN users u ON u.id = m.sender_id
+         WHERE ${filter}
+         ORDER BY m.created_at DESC LIMIT $6 OFFSET $7`,
+        [...values, query.data.limit, offset]
+      );
+      await client.query('COMMIT');
+      const total = Number(count.rows[0]?.total ?? 0);
+      return {
+        messages: result.rows.reverse(),
+        total,
+        page: query.data.page,
+        pageSize: query.data.limit,
+        hasMore: query.data.before ? result.rowCount === query.data.limit : query.data.page * query.data.limit < total,
+      };
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
   });
 
   app.post('/servers/:serverId/channels/:channelId/messages', { preHandler: requireAuth }, async (request, reply) => {
