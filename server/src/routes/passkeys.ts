@@ -101,11 +101,24 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
       const verified = await verifyRegistrationResponse({ response, expectedChallenge: async (challenge) => await consumeChallenge(request.authUser!.id,'register',challenge), expectedOrigin, expectedRPID: rpID, requireUserVerification: true });
       if (!verified.verified || !verified.registrationInfo) return reply.code(400).send({ error: 'registration_failed' });
       const credential = verified.registrationInfo.credential;
-      await db.query(
-        'INSERT INTO passkeys(user_id,credential_id,public_key,counter,transports,device_type,backed_up,label) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-        [request.authUser!.id, credential.id, Buffer.from(credential.publicKey), credential.counter, credential.transports || [], verified.registrationInfo.credentialDeviceType, verified.registrationInfo.credentialBackedUp, parsed.data.label]
-      );
-      await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'passkey_added',$2,$3,$4::jsonb)",[request.authUser!.id,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({label:parsed.data.label})]);
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          'INSERT INTO passkeys(user_id,credential_id,public_key,counter,transports,device_type,backed_up,label) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+          [request.authUser!.id, credential.id, Buffer.from(credential.publicKey), credential.counter, credential.transports || [], verified.registrationInfo.credentialDeviceType, verified.registrationInfo.credentialBackedUp, parsed.data.label]
+        );
+        await client.query(
+          "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'passkey_added',$2,$3,$4::jsonb)",
+          [request.authUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: parsed.data.label })]
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
       return { verified: true };
     } catch (error) {
       app.log.warn({err:error},'Passkey registration verification failed');
@@ -116,9 +129,30 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
   app.delete('/passkeys/:id', { preHandler: requireAuth }, async (request: any, reply) => {
     const id = z.string().uuid().safeParse(request.params.id);
     if (!id.success) return reply.code(400).send({error:'invalid_input'});
-    const result = await db.query('DELETE FROM passkeys WHERE id=$1 AND user_id=$2 RETURNING label',[id.data,request.authUser!.id]);
-    if (!result.rowCount) return reply.code(404).send({error:'passkey_not_found'});
-    await db.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'passkey_removed',$2,$3,$4::jsonb)",[request.authUser!.id,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({label:result.rows[0].label})]);
+    const client = await db.connect();
+    let removed: { label: string } | undefined;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ label: string }>(
+        'DELETE FROM passkeys WHERE id=$1 AND user_id=$2 RETURNING label',
+        [id.data, request.authUser!.id]
+      );
+      removed = result.rows[0];
+      if (!removed) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'passkey_not_found' });
+      }
+      await client.query(
+        "INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'passkey_removed',$2,$3,$4::jsonb)",
+        [request.authUser!.id, request.ip, (request.headers['user-agent'] || '').slice(0, 500), JSON.stringify({ label: removed.label })]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     return {removed:true};
   });
 
@@ -145,7 +179,7 @@ export async function registerPasskeyRoutes(app: FastifyInstance) {
         credential: { id: passkey.credential_id, publicKey: new Uint8Array(passkey.public_key), counter: Number(passkey.counter), transports: passkey.transports as any }
       });
       if (!verified.verified) return reply.code(401).send({error:'invalid_credentials'});
-      await db.query('UPDATE passkeys SET counter=$1,last_used_at=now() WHERE id=$2',[verified.authenticationInfo.newCounter,passkey.id]);
+      await db.query('UPDATE passkeys SET counter=GREATEST(counter,$1),last_used_at=now() WHERE id=$2',[verified.authenticationInfo.newCounter,passkey.id]);
       if (passkey.two_factor_enabled) {
         const challengeToken = await new SignJWT({purpose:'averon-2fa-login'}).setProtectedHeader({alg:'HS256'}).setSubject(passkey.account_id).setIssuedAt().setExpirationTime('5m').sign(config.jwtSecret);
         await db.query("INSERT INTO two_factor_login_challenges(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '5 minutes')",[sha256(challengeToken),passkey.account_id]);
