@@ -107,6 +107,12 @@ export async function registerAccountControlRoutes(app:FastifyInstance) {
     const client=await db.connect();
     try {
       await client.query('BEGIN');
+      // Serialize against concurrent login/session creation so no new session can slip past revoke-all.
+      const account = await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+      if (!account.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'account_not_found' });
+      }
       const revoked=await client.query('UPDATE refresh_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[userId]);
       await client.query("INSERT INTO account_security_events(user_id,event_type,ip_address,user_agent,details) VALUES($1,'sessions_revoked_all',$2,$3,$4::jsonb)",[userId,request.ip,(request.headers['user-agent']||'').slice(0,500),JSON.stringify({revokedCount:revoked.rowCount??0})]);
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1',[userId]);
