@@ -287,13 +287,33 @@ export async function registerSocialRoutes(app: FastifyInstance) {
   app.delete('/friends/:userId', { preHandler: requireAuth }, async (request, reply) => {
     const params = userIdSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid_user_id' });
-    const result = await db.query(
-      'DELETE FROM friendships WHERE user_id = $1 AND friend_id = $2 RETURNING user_id',
-      [request.authUser!.id, params.data.userId]
-    );
-    await db.query('DELETE FROM friendships WHERE user_id = $1 AND friend_id = $2', [params.data.userId, request.authUser!.id]);
-    if (!result.rowCount) return reply.code(404).send({ error: 'friend_not_found' });
-    return { removed: true };
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const lockedUsers = await client.query(
+        'SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+        [[request.authUser!.id, params.data.userId]]
+      );
+      if (lockedUsers.rowCount !== 2) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'friend_not_found' });
+      }
+      const result = await client.query(
+        'DELETE FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1) RETURNING user_id',
+        [request.authUser!.id, params.data.userId]
+      );
+      if (!result.rowCount) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'friend_not_found' });
+      }
+      await client.query('COMMIT');
+      return { removed: true };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   });
 
   app.get('/conversations', { preHandler: requireAuth }, async (request) => {
