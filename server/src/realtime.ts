@@ -323,17 +323,17 @@ export function attachRealtime(httpServer: HttpServer) {
             attachment=linked.rows[0] ?? null;
             if(!attachment) throw new Error('attachment_not_found');
           }
-          return {...message,attachment};
+          const actor=await client.query('SELECT username FROM users WHERE id=$1',[user.id]);
+          const notification=await client.query(
+            `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
+             VALUES($1,$2,'direct_message','Новое сообщение',$3,$4)
+             RETURNING id,kind,title,body,resource_id AS "resourceId",created_at AS "createdAt",read_at AS "readAt",actor_id AS "actorId"`,
+            [parsed.data.recipientId,user.id,actor.rows[0]?.username || 'Пользователь',message.id]);
+          return {message:{...message,attachment},notification:notification.rows[0]};
         });
         if(!limited.ok){ack?.({ok:false,error:limited.reason,retryAfterSeconds:limited.retryAfterSeconds});return;}
-        const message=limited.value;
-        const actor=await db.query('SELECT username FROM users WHERE id=$1',[user.id]);
-        const notification=await db.query(
-          `INSERT INTO notifications(user_id,actor_id,kind,title,body,resource_id)
-           VALUES($1,$2,'direct_message','Новое сообщение',$3,$4)
-           RETURNING id,kind,title,body,resource_id AS "resourceId",created_at AS "createdAt",read_at AS "readAt",actor_id AS "actorId"`,
-          [parsed.data.recipientId,user.id,actor.rows[0]?.username || 'Пользователь',message.id]);
-        io.to(`user:${parsed.data.recipientId}`).emit('averon:notification:new',{notification:notification.rows[0]});
+        const {message,notification}=limited.value;
+        io.to(`user:${parsed.data.recipientId}`).emit('averon:notification:new',{notification});
         io.to(`user:${user.id}`).to(`user:${parsed.data.recipientId}`).emit('averon:dm:new',{message});
         ack?.({ok:true,message});
       }catch(error){
