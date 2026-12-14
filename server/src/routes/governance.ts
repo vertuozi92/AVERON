@@ -87,7 +87,8 @@ export async function registerGovernanceRoutes(app:FastifyInstance){
   const target=await roleOf(p.data.serverId,p.data.userId);
   if(!target)return reply.code(404).send({error:'member_not_found'});
   if(target==='owner')return reply.code(409).send({error:'cannot_change_owner_role'});
-  if(actor==='admin'&&(target==='admin'||b.data.role==='admin'))return reply.code(403).send({error:'only_owner_can_manage_admins'});
+  if(b.data.role==='admin'&&actor!=='owner')return reply.code(403).send({error:'only_owner_can_manage_admins'});
+  if(actor==='admin'&&target==='admin')return reply.code(403).send({error:'only_owner_can_manage_admins'});
   const r=await db.query(
    'UPDATE community_members SET role=$3 WHERE server_id=$1 AND user_id=$2 RETURNING user_id AS "userId",role',
    [p.data.serverId,p.data.userId,b.data.role]);
