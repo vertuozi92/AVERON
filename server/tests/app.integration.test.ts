@@ -1798,7 +1798,7 @@ test('platform report review commits reputation finding and audit atomically', a
     `SELECT r.status,u.reputation_score,e.delta,
             (SELECT count(*)::int FROM moderation_audit_log l
              WHERE l.actor_id=$2 AND l.action='dm_report_reviewed'
-               AND l.details->>'reportId'=$1) AS audit_count
+               AND l.details->>'reportId'=$1::text) AS audit_count
      FROM user_reports r
      JOIN users u ON u.id=r.target_user_id
      JOIN account_reputation_events e ON e.source_report_id=r.id
