@@ -3,6 +3,7 @@ import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { withPlatformAdminTransaction } from '../platform-admin-transaction.js';
 
 type AuthUser = { id: string; email: string };
 declare module 'fastify' { interface FastifyRequest { authUser?: AuthUser } }
@@ -52,26 +53,34 @@ export async function registerModerationAppealRoutes(app:FastifyInstance) {
   });
 
   app.post('/admin/users/:userId/restrictions',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
     const p=z.object({userId:z.string().uuid()}).safeParse(request.params);
     const b=z.object({type:z.literal('messaging'),reason:z.string().trim().min(5).max(500),durationHours:z.number().int().min(1).max(720)}).strict().safeParse(request.body);
     if(!p.success||!b.success)return reply.code(400).send({error:'invalid_restriction'});
     if(p.data.userId===request.authUser!.id)return reply.code(400).send({error:'cannot_restrict_self'});
-    const target=await db.query('SELECT id FROM users WHERE id=$1',[p.data.userId]);
-    if(!target.rowCount)return reply.code(404).send({error:'user_not_found'});
-    const result=await db.query(`INSERT INTO account_moderation_restrictions(user_id,restriction_type,reason,created_by,expires_at) VALUES($1,$2,$3,$4,now()+($5::int*interval '1 hour')) RETURNING id,user_id AS "userId",restriction_type AS "type",reason,starts_at AS "startsAt",expires_at AS "expiresAt"`,[p.data.userId,b.data.type,b.data.reason,request.authUser!.id,b.data.durationHours]);
-    await db.query(`INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details) VALUES($1,$2,'account_restriction_created',$3::jsonb)`,[request.authUser!.id,p.data.userId,JSON.stringify({restrictionId:result.rows[0].id,type:b.data.type,durationHours:b.data.durationHours,reason:b.data.reason})]);
-    return reply.code(201).send({restriction:result.rows[0]});
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,async client=>{
+      const target=await client.query('SELECT id FROM users WHERE id=$1',[p.data.userId]);
+      if(!target.rowCount)return null;
+      const result=await client.query(`INSERT INTO account_moderation_restrictions(user_id,restriction_type,reason,created_by,expires_at) VALUES($1,$2,$3,$4,now()+($5::int*interval '1 hour')) RETURNING id,user_id AS "userId",restriction_type AS "type",reason,starts_at AS "startsAt",expires_at AS "expiresAt"`,[p.data.userId,b.data.type,b.data.reason,request.authUser!.id,b.data.durationHours]);
+      await client.query(`INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details) VALUES($1,$2,'account_restriction_created',$3::jsonb)`,[request.authUser!.id,p.data.userId,JSON.stringify({restrictionId:result.rows[0].id,type:b.data.type,durationHours:b.data.durationHours,reason:b.data.reason})]);
+      return result.rows[0];
+    });
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    if(!outcome.value)return reply.code(404).send({error:'user_not_found'});
+    return reply.code(201).send({restriction:outcome.value});
   });
 
   app.patch('/admin/restrictions/:restrictionId/revoke',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
     const p=z.object({restrictionId:z.string().uuid()}).safeParse(request.params);
     const b=z.object({note:z.string().trim().max(500).default('')}).strict().safeParse(request.body??{});
     if(!p.success||!b.success)return reply.code(400).send({error:'invalid_restriction_revoke'});
-    const result=await db.query(`UPDATE account_moderation_restrictions SET revoked_at=now(),revoked_by=$2,revoke_note=$3 WHERE id=$1 AND revoked_at IS NULL RETURNING id,user_id AS "userId"`,[p.data.restrictionId,request.authUser!.id,b.data.note]);
-    if(!result.rowCount)return reply.code(404).send({error:'active_restriction_not_found'});
-    await db.query(`INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details) VALUES($1,$2,'account_restriction_revoked',$3::jsonb)`,[request.authUser!.id,result.rows[0].userId,JSON.stringify({restrictionId:p.data.restrictionId,note:b.data.note})]);
+    const outcome=await withPlatformAdminTransaction(request.authUser!.id,async client=>{
+      const result=await client.query(`UPDATE account_moderation_restrictions SET revoked_at=now(),revoked_by=$2,revoke_note=$3 WHERE id=$1 AND revoked_at IS NULL RETURNING id,user_id AS "userId"`,[p.data.restrictionId,request.authUser!.id,b.data.note]);
+      if(!result.rowCount)return false;
+      await client.query(`INSERT INTO moderation_audit_log(actor_id,target_user_id,action,details) VALUES($1,$2,'account_restriction_revoked',$3::jsonb)`,[request.authUser!.id,result.rows[0].userId,JSON.stringify({restrictionId:p.data.restrictionId,note:b.data.note})]);
+      return true;
+    });
+    if(!outcome.authorized)return reply.code(403).send({error:'platform_admin_required'});
+    if(!outcome.value)return reply.code(404).send({error:'active_restriction_not_found'});
     return {revoked:true};
   });
 
@@ -84,13 +93,14 @@ export async function registerModerationAppealRoutes(app:FastifyInstance) {
   });
 
   app.patch('/admin/appeals/:appealId',{preHandler:requireAuth},async(request,reply)=>{
-    if(!await isPlatformAdmin(request.authUser!.id))return reply.code(403).send({error:'platform_admin_required'});
     const p=z.object({appealId:z.string().uuid()}).safeParse(request.params);
     const b=z.object({status:z.enum(['reviewing','accepted','rejected']),decisionNote:z.string().trim().max(1000).default('')}).strict().safeParse(request.body);
     if(!p.success||!b.success)return reply.code(400).send({error:'invalid_appeal_decision'});
     const client=await db.connect();
     try {
       await client.query('BEGIN');
+      const actor=await client.query('SELECT is_platform_admin FROM users WHERE id=$1 FOR UPDATE',[request.authUser!.id]);
+      if(!actor.rows[0]?.is_platform_admin){await client.query('ROLLBACK');return reply.code(403).send({error:'platform_admin_required'});}
       const appeal=await client.query(`SELECT a.id,a.restriction_id AS "restrictionId",a.status,r.user_id AS "targetUserId" FROM moderation_appeals a JOIN account_moderation_restrictions r ON r.id=a.restriction_id WHERE a.id=$1 FOR UPDATE OF a,r`,[p.data.appealId]);
       const row=appeal.rows[0];
       if(!row){await client.query('ROLLBACK');return reply.code(404).send({error:'appeal_not_found'});}
