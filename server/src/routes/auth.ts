@@ -718,12 +718,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       await client.query('BEGIN');
       // Keep the 2FA challenge lock order consistent with login verification.
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [request.authUser!.id]);
-      // Match password-reset lock order: challenges -> reset tokens -> account row.
-      await client.query('SELECT id FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL FOR UPDATE', [request.authUser!.id]);
       const locked = await client.query<{ password_hash: string; two_factor_enabled: boolean; two_factor_secret: string | null }>(
         'SELECT password_hash,two_factor_enabled,two_factor_secret FROM users WHERE id=$1 FOR UPDATE', [request.authUser!.id]
       );
       const user = locked.rows[0];
+      // Account row is locked before reset-token rows in both password flows.
+      await client.query('SELECT id FROM password_reset_tokens WHERE user_id=$1 AND consumed_at IS NULL FOR UPDATE', [request.authUser!.id]);
       if (!user || !(await argon2.verify(user.password_hash, body.data.currentPassword))) {
         await client.query('ROLLBACK');
         return reply.code(401).send({ error: 'invalid_credentials' });
@@ -807,8 +807,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         await client.query('ROLLBACK');
         return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
       }
-      // Use the same challenge -> reset token -> account lock order as password changes.
+      // Lock in a consistent order: 2FA challenges -> account -> reset tokens.
       await client.query('DELETE FROM two_factor_login_challenges WHERE user_id=$1', [candidateReset.user_id]);
+      const accountResult = await client.query<{ two_factor_enabled: boolean; two_factor_secret: string | null; two_factor_recovery_hashes: string[]; security_hold_at: Date | null }>(
+        'SELECT two_factor_enabled,two_factor_secret,two_factor_recovery_hashes,security_hold_at FROM users WHERE id=$1 FOR UPDATE', [candidateReset.user_id]
+      );
       const tokenResult = await client.query<{ id: string; user_id: string }>(
         'SELECT id,user_id FROM password_reset_tokens WHERE id=$1 AND token_hash=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',
         [candidateReset.id, sha256(body.data.token)]
@@ -818,9 +821,6 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         await client.query('ROLLBACK');
         return reply.code(400).send({ error: 'invalid_or_expired_reset_token' });
       }
-      const accountResult = await client.query<{ two_factor_enabled: boolean; two_factor_secret: string | null; two_factor_recovery_hashes: string[]; security_hold_at: Date | null }>(
-        'SELECT two_factor_enabled,two_factor_secret,two_factor_recovery_hashes,security_hold_at FROM users WHERE id=$1 FOR UPDATE', [reset.user_id]
-      );
       const account = accountResult.rows[0];
       if (!account) { await client.query('ROLLBACK'); return reply.code(400).send({ error: 'invalid_or_expired_reset_token' }); }
       if (account.two_factor_enabled) {
